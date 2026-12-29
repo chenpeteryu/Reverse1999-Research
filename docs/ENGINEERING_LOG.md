@@ -516,3 +516,7 @@ git diff --check -- app docs work/battle-analysis
 
 ## r98 队伍资源持续整局
 按用户裁定修正 stage10805.cpp 的来源刷新逻辑，已激活的队伍机制在角色死亡或退场后仍持续。测试 main.cpp 覆盖跨回合累计、分配、衰减及无被动对照。Debug 和 Release 测试通过。详见 docs/R95_MECHANICS.md 末节。
+
+## r99 特效运行时接口与制作交接
+
+新增 scripts/runtime_vfx_420.py、scripts/test_runtime_vfx_420.py 和 docs/R99_VFX_HANDOFF.md。五角色默认技能时间线产生 60 个制作任务，牙仙仪式另有一个外部引用待核查。源文件 597 个校验通过，隔离测试标记通过 CLI 与 WebView2 回归 94 项。正式帧尚未交付，未修改正式角色资源。
