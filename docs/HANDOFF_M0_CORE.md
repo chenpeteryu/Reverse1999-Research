@@ -1,4 +1,94 @@
-# M0 与本地战斗核心交接
+# Reverse1999-Research 总 Agent 交接手册
+
+## 接手先看
+
+- 项目根目录为 `D:\Codex Programes\Reverse1999-Research`。在本机先看 AGENTS.md、README.md、STATUS.md 和 reports 下最新调查，确认其他 agent 正在处理的文件。GitHub 仅保存经过审核的代码和文档，无法仅凭克隆恢复游戏数据、界面素材和完整测试环境。
+- [GitHub 私有仓库](https://github.com/chenpeteryu/Reverse1999-Research) 的所有者为 `chenpeteryu`，默认分支为 `main`，远端为 `origin`。[M0 首次提交 a183f30](https://github.com/chenpeteryu/Reverse1999-Research/commit/a183f30c65936f29da8a128a9895eba711d728b0) 收录 35 个文件。后文的 20 项变更记录对应 M0 开发前后差异，与首次入库范围不同。
+- 优先完成 10805 关的本地完整流程。先让数据适配器提供 World，再接入已取证的 Rules，然后接宿主、动画和统计。原版研究任务由其他 agent 负责，细分见 [研究清单](仍需研究的原版机制.md) 与 [开发计划](PLAN_LOCAL_BATTLE.md)。未确认公式不要用临时数值代替。
+- M0 验收记录包括 Debug、Release 构建和引擎测试通过，两个配置的示例回放逐字节一致，原界面回归 88 项通过、0 失败、18 张截图。298 个接受的效果类型中，181 个有处理器，117 个按 no-op 接受。此结果不能证明真实技能已完整还原。
+
+## 已裁定的局内行为
+
+1. 每回合开始先检查回合号是否超过有效上限。上限 20 允许完整执行第 20 回合，第 21 回合开始即结束。处理开始效果与补牌，敌方按行动点预排本回合行动并在头顶展示。双方共用行动点机制，各自维护预算，考虑连续行动等效果。
+2. 我方手动先行，关闭自动战斗。放牌、撤回和重排必须实时重算。“简化”牌放入时立即补偿 1 点，普通 1 费牌因此净耗 0，执行时不得重复返还。双方行动一经排定，中途行动点变化不增删或重排行动。
+3. 我方依序演出，敌方按预告直接执行，不另做出牌动作。敌方优先合法仪式，其余随机选合法牌。目标死亡后遵守嘲讽等限制随机重选合法目标。双方控制覆盖行动，受控的原行动完全停止，保留已结算部分。
+4. 行动及连锁结束后补位，敌人按配置顺序，我方三人关替补填入原槽，四五人关无替补。任一方没有剩余角色、双方全灭或超时都只显示“战斗结束”。暂不发放奖励。
+5. 必须另开实时统计窗口，按双方实例显示造成伤害、受到伤害、提供治疗，点击伤害展开精神、现实、本源等类型。计入护盾吸收、过量伤害和过量治疗。持续伤害归施加者，反伤归本次被攻击的反伤持有者。阵亡保留、替补分列、跨回合累计、新战斗清零。
+
+## GitHub 提交流程
+
+**禁止上传原版游戏资源及解包数据，即使仓库是私有的。** 包括 APK、客户端脚本及反编译文本、配置原表、角色和关卡数据、内嵌素材的 JSON、图片、模型、Spine、音频、抓包和提取报告。不要上传凭据、个人目录、构建结果、快照、补丁包或日志。禁止将上述内容改后缀、编码或嵌入源码、测试夹具和 Markdown 后提交。测试使用独立合成输入。
+
+根目录 .gitignore 已按目录排除 original、extracted、database、outputs、reports、work、app/data、app/resources、app/examples 等。它不会保护已跟踪文件，也无法判断源码中的嵌入内容。app/web 等目录仍需逐文件检查。不要用 `git add -A`、`git add .`、`git add -f` 或 `git commit -a`。不要运行 `github-tool sync`，本机版本会自动执行 `git add -A` 和合并拉取。仓库已建立，无需再运行 init 或 publish。
+
+### 1. 检查工具和远端
+
+以下命令使用同一个 PowerShell 会话。工具位于 `C:\Users\ROG\CodexTools\github-tool`，不依赖系统 PATH。`github-tool.cmd doctor` 可诊断安装，`github-tool.cmd gh` 可转发 GitHub CLI 命令。已有登录时跳过 setup。若登录失效，优先使用工具目录的 gh.exe 进行网页登录，不要把令牌打印、复制到文档或写入 git remote。
+
+```powershell
+Set-Location -LiteralPath 'D:\Codex Programes\Reverse1999-Research'
+$toolRoot = 'C:\Users\ROG\CodexTools\github-tool'
+$tool = Join-Path $toolRoot 'github-tool.cmd'
+$gh = Join-Path $toolRoot 'bin\gh.exe'
+$env:GH_CONFIG_DIR = Join-Path $toolRoot 'config'
+$repo = 'chenpeteryu/Reverse1999-Research'
+$helper = 'credential.https://github.com.helper=!C:/Users/ROG/CodexTools/github-tool/bin/gh.exe auth git-credential'
+& $tool doctor
+if ((& $gh api user --jq .login) -ne 'chenpeteryu') { throw '检查登录账号' }
+if ((& $gh repo view $repo --json visibility --jq .visibility) -ne 'PRIVATE') { throw '私有状态未确认' }
+if ((git remote get-url --push origin) -ne "https://github.com/$repo.git") { throw '推送地址不符' }
+if ((git remote get-url origin) -ne "https://github.com/$repo.git") { throw '拉取地址不符' }
+git status -sb -uno
+git -c credential.helper= -c $helper fetch origin main
+if ($LASTEXITCODE -ne 0) { throw '拉取失败' }
+if ((git branch --show-current) -ne 'main' -or (git rev-parse HEAD) -ne (git rev-parse origin/main)) { throw '先核对分支与未同步提交' }
+git diff --cached --quiet
+if ($LASTEXITCODE -ne 0) { throw '已有暂存内容，请与其他 agent 协调' }
+```
+
+如需恢复登录，运行 `& $gh auth login --hostname github.com --git-protocol https --web` 后重新核对。若只落后于远端，先确认没有会被覆盖的工作，再用 `git merge --ff-only origin/main`。若本地已有待推提交，逐笔检查 `git log --oneline origin/main..HEAD` 与 `git diff --stat origin/main HEAD`。不要自动合并、强推或重置他人的修改。
+
+### 2. 明确选择本轮文件，先审再提交
+
+以下为只更新交接手册的例子。按本轮实际文件改写 $files，每项只能是一个已确认的文件路径。多人同时编辑同一文件时用 `git add -p -- 路径` 逐块选择。若误暂存，使用 `git restore --staged -- 路径` 仅撤销自己的暂存，保留工作区改动。
+
+```powershell
+$files = @('docs/HANDOFF_M0_CORE.md')
+git add -- $files
+if ($LASTEXITCODE -ne 0) { throw '暂存失败' }
+git -c core.quotepath=false diff --cached --name-status
+git diff --cached --stat
+git diff --cached --check
+if ($LASTEXITCODE -ne 0) { throw '检查差异格式' }
+git diff --cached
+```
+
+人工核对所有新增、删除、改名和二进制项目。范围应限定为本轮源代码、工程文件、合成测试与脱敏文档。若资源或凭据已进入本地提交，停止推送，先核对所有待推提交历史。仅在后一个提交中删除文件无法清除旧提交中的内容。
+
+### 3. 验证、提交、推送、复核
+
+代码改动按下文执行相关回归。提交说明写明修改目的，交接记录列出文件、原因、验证和未完成项。经授权上传时再执行下面的推送。命令只向当前进程提供凭据助手，不改动全局 Git 配置。
+
+```powershell
+git commit -m 'docs: update battle core handoff'
+if ($LASTEXITCODE -ne 0) { throw '提交失败' }
+$sha = git rev-parse HEAD
+git show --stat --oneline $sha
+if ((git rev-parse "$sha^") -ne (git rev-parse origin/main)) { throw '存在其他待推提交，先逐笔检查' }
+git -c credential.helper= -c $helper push origin "$($sha):refs/heads/main"
+if ($LASTEXITCODE -ne 0) { throw '推送失败，不要强推' }
+$remoteSha = & $gh api "repos/$repo/commits/main" --jq .sha
+if ($remoteSha -ne $sha) { throw '远端与本次提交不一致，请核对' }
+git status -sb -uno
+```
+
+### 4. 本机回归与交接
+
+在项目根目录运行 `.\app\test.cmd Debug` 和 `.\app\test.cmd Release`。分别使用 `app\build\bin\<配置>\x64\re1999_cli.exe` 执行 `validate`、`effects`、`replay --replay app/examples/battle-replay.example.json --with-events`。界面变更再运行 `.\.venv\Scripts\python.exe app/tools/ui_regression.py --port 9368 --shots-dir work/ui-check`，有现存宿主时不要强关。记录退出码和实际覆盖范围。纯文档提交检查链接、差异和文件范围即可。
+
+本机修改程序后更新 STATUS.md、docs/ENGINEERING_LOG.md，接口变化同步 docs/BATTLE_ROUND_INTERFACE.md 与 docs/INTERFACE_CHANGES.md。它们可能引用本地取证材料，入库前需单独脱敏审查。给下一位负责人提供远端提交链接、逐文件修改目的、未完成问题和本地验证结果。
+
+## M0 核心实现与分工
 
 总 agent 请从 [battle_session.hpp](../app/src/engine/include/re1999/battle_session.hpp) 和 [可执行场景测试](../app/src/tests/battle_session_tests.cpp) 开始。当前 Windows 程序仍走预览或外部回放，已使用新的请求校验。独立 Session 已编入引擎并由测试驱动，尚未提供正式 Rules 实例，界面没有切到本地模拟。不要将测试 Script 配到生产环境。
 

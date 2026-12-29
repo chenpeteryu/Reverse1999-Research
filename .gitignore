@@ -4,3 +4,26 @@ extracted/
 build/
 __pycache__/
 tools/
+
+# Local-only research inputs, extractions, reports and runtime assets
+/acl-recovery/
+/database/
+/outputs/
+/reports/
+/work/
+/app/data/
+/app/resources/
+/app/examples/
+/app/third_party/webview2/
+*.apk
+*.obb
+*.bundle
+*.assets
+*.ab
+*.skel
+*.atlas
+*.zip
+*.7z
+*.tar
+.env
+.env.*
