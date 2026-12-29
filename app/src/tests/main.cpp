@@ -195,6 +195,44 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
             Check(HandLimit(1,false)==4 && HandLimit(3,true)==7 && HandLimit(4,false)==8, "stage: hand cap");
             auto rules = CreateStage10805(real, engine.Content());
             Check(bool(rules), "stage: factory");
+            Attributes mods;
+            mods.Add({{"attack",.25},{"attackFlat",10},{"power",.125},{"independent",.5}});
+            mods.Add({{"attack",.25},{"ritualPower",.25},{"extraPower",.5},{"independent",.25}});
+            Check(mods.Stat({{"attack",100}},"attack")==160 && mods.independent==1.875,"attributes: grouped and independent");
+            Check(mods.Power(true,false)==.375 && mods.Power(false,true)==.625,"attributes: power routing");
+            Check(Attributes::Advantage(1,4) && Attributes::Advantage(6,5) &&
+                  !Attributes::Advantage(4,1) && !Attributes::Advantage(1,0),"attributes: career pairs");
+            if (rules)
+            {
+                for (bool strong:{false,true}) for (bool critical:{false,true})
+                {
+                    auto scenario=world;
+                    Events log;
+                    rules->Begin(scenario,log);
+                    auto& units=scenario.battle.entities;
+                    units.front().career=1;
+                    for (auto& unit:units) if (unit.team=="enemy") unit.career=strong?4:0;
+                    scenario.mechanics["attributes"]["ally-1"]={{"spellPower",.25},{"crit",critical?2:-2},{"genesis",.5}};
+                    scenario.mechanics["timed"].push_back({{"target","ally-1"},{"id",9999},{"left",2},
+                        {"modifiers",{{"spellPower",.25},{"finalDamage",.25}}}});
+                    rules->Resolve(scenario,{"ally-1",30660111,"enemy-1",false},0,log);
+                    bool mainHit=false, bonusHit=false;
+                    for (const auto& event:log)
+                    {
+                        if (event.value("type","")!="damage") continue;
+                        const auto& trace=event.at("calculation");
+                        const bool origin=event.at("category")=="genesis";
+                        mainHit|=!origin; bonusHit|=origin;
+                        Check(event.at("critical")==critical && event.at("advantage")==(!origin && strong),
+                              "attributes: event flags");
+                        Check(trace.at("power")== (origin?1:1.5) && trace.at("restraint")==(!origin&&strong?1.3:1)
+                              && trace.at("final")== (origin?1:1.25) && trace.at("amount")==event.at("rawAmount"),
+                              "attributes: trace matches resolution");
+                        if (origin) Check(trace.at("bonus")==1.5,"attributes: separate origin zone");
+                    }
+                    Check(mainHit && bonusHit,"attributes: normal and origin");
+                }
+            }
             if (!rules) return;
             for (const auto& [key,c] : engine.Content().characters)
             {
@@ -260,6 +298,37 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 Check(w.mechanics.value("bloodEarned",0)==1 && w.mechanics.value("bloodRemainder",-1.0)==0,
                       "blood: 2100 self plus 30 percent of actual 3000, no overkill");
 
+                {
+                    auto healing=sample.world;
+                    healing.battle.entities.front().dead=false;
+                    healing.mechanics["hp"]["ally-1"]=100.0;
+                    healing.mechanics["timed"]=nlohmann::json::array();
+                    healing.mechanics["attributes"]["ally-1"]={{"healing",.5},{"healingReceived",-.5}};
+                    adapter->Resolve(healing,{"ally-1",30300121,"ally-1",false},0,events);
+                    Check(healing.mechanics["hp"]["ally-1"]==1000,"attributes: healing zones multiply");
+                }
+                if (catalog.characters.contains("character.3127") &&
+                    catalog.characters.at("character.3127").battleLogicStatus=="partial")
+                {
+                    auto shielded=BuildWorldFromContent(catalog,"stage.10805",{"character.3127"});
+                    auto shieldRules=CreateStage10805(shielded,catalog);
+                    Check(bool(shieldRules),"attributes: shield factory");
+                    if (!shieldRules) return;
+                    auto& arena=shielded.world;
+                    Events log;
+                    shieldRules->Begin(arena,log);
+                    arena.mechanics["attributes"]["ally-1"]={{"shield",.5},{"shieldReceived",.25},{"periodic",.5}};
+                    shieldRules->Resolve(arena,{"ally-1",31270121,"ally-1",false},0,log);
+                    const auto atk=catalog.characters.at("character.3127").stats.at("attack").get<double>();
+                    Check(arena.battle.entities.front().shieldValue==static_cast<std::int64_t>(atk*1.5*1.5*1.25),
+                          "attributes: outgoing and received shield");
+                    arena.mechanics["halo"]["enemy-1"]={{"source","ally-1"},{"attack",100},{"layers",2}};
+                    shieldRules->End(arena,log);
+                    bool tick=false;
+                    for (const auto& event:log)
+                        if (event.value("periodic",false)) tick=event.at("rawAmount")==12;
+                    Check(tick,"attributes: periodic multiplier and snapshot");
+                }
                 // Synthetic passive sets isolate the trigger from the character and card.
                 for (int passive:{0,31200142,31270141,31550140,31080141,31410141})
                 {

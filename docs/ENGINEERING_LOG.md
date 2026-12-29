@@ -508,3 +508,7 @@ git diff --check -- app docs work/battle-analysis
 
 ## r96 队伍资源来源检查
 修改 stage10805.cpp 与测试 main.cpp，修复启示缺少来源复查、诺谛卡漏登记和洞知眼冲突入场发点。文件职责、配置证据及假设见 docs/R95_MECHANICS.md 末节。Debug、Release 回归通过。
+
+
+## r97 战斗属性、乘区与飘字
+调整 stage10805.hpp、stage10805.cpp 和测试 main.cpp，合并常驻与限时修正，接入动态攻防、威力、克制、暴击、持续伤害、治疗和护盾。index.html、app.js、style.css 新增乘区明细与六种普通或本源伤害样式。说明、接入参数及证据见 docs/R97_ATTRIBUTES.md。Debug、Release 通过，WebView2 93 项通过，JS 12 组输入通过。只提交代码与文档。

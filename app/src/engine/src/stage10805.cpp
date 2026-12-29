@@ -7,12 +7,51 @@
 
 namespace re1999::battle::local
 {
+void Attributes::Add(const Json& modifiers)
+{
+    if (!modifiers.is_object()) return;
+    for (const auto& [key,value]:modifiers.items())
+    {
+        if (!value.is_number()) continue;
+        const double amount=value.get<double>();
+        if (key=="independent") independent*=std::max(0.0,1+amount);
+        else values[key]=values.value(key,0.0)+amount;
+    }
+}
+
+double Attributes::Stat(const Json& stats, const char* key) const
+{
+    return std::max(0.0,stats.value(key,0.0)*(1+Get(key))+values.value(std::string(key)+"Flat",0.0));
+}
+
+double Attributes::Power(bool ultimate, bool extra) const
+{
+    return Get("power")+Get(ultimate?"ritualPower":"spellPower")+(extra?Get("extraPower"):0);
+}
+
+bool Attributes::Advantage(std::int64_t from, std::int64_t to)
+{
+    return (from==1 && to==4) || (from>=2 && from<=4 && to==from-1)
+        || ((from==5 || from==7) && to==6) || (from==6 && to==5);
+}
+
+Json Hit::Trace() const
+{
+    return {{"attack",attack},{"defense",genesis?0.0:defense*(1-defenseDown)*(1-penetration)},
+        {"defenseDown",genesis?0.0:defenseDown},{"penetration",genesis?0.0:penetration},
+        {"rate",rate},{"bonus",std::max(0.0,1+(genesis?genesisBonus:bonus))},{"power",genesis?1:std::max(0.0,1+power)},
+        {"restraint",genesis?1:restraint},{"critical",critical},{"periodic",periodicFactor},
+        {"final",finalFactor},{"amount",Calculate()}};
+}
+
 double Hit::Calculate() const
 {
     const double base = genesis ? attack :
         attack - defense * (1 - defenseDown) * (1 - penetration);
-    const double factors = genesis ? 1 + genesisBonus : (1 + bonus) * (1 + power) * restraint;
-    return std::max(0.0, base) * rate * std::max(0.0, factors) * critical;
+    const auto positive=[](double v){return std::max(0.0,v);};
+    const double factors=genesis ? positive(1+genesisBonus) :
+        positive(1+bonus)*positive(1+power)*positive(restraint);
+    return positive(base)*positive(rate)*factors*positive(critical)*positive(finalFactor)*positive(periodicFactor);
 }
 
 int HandLimit(int front, bool reserve)
@@ -67,6 +106,41 @@ double Hp(const World& w, const EntityRuntime& u)
     if (w.mechanics.contains("hp") && w.mechanics.at("hp").contains(u.entityId))
         return w.mechanics.at("hp").at(u.entityId).get<double>();
     return static_cast<double>(u.currentHp);
+}
+
+Attributes Effects(const World& w,const std::string& id)
+{
+    Attributes result;
+    const auto& data=w.mechanics;
+    if (data.contains("attributes") && data.at("attributes").contains(id))
+        result.Add(data.at("attributes").at(id));
+    if (data.contains("timed"))
+        for (const auto& mark:data.at("timed"))
+            if (mark.at("target")==id && mark.contains("modifiers") && mark.value("left",1)>0)
+                result.Add(mark.at("modifiers"));
+    return result;
+}
+
+double TeamCrit(const World& w,const EntityRuntime& actor)
+{
+    const auto& data=w.mechanics;
+    const auto field=data.value("circle",Json::object());
+    const bool active=field.value("team","")==actor.team && field.value("id",0)==10006;
+    const double glow=actor.team=="ally" && data.value("mode","")=="glow" ?
+        std::min(.375,std::floor(data.value("glowBeforeDecay",0.0)*.5)/1000) : 0;
+    return (active ? .40 : 0)+glow;
+}
+
+Hit Periodic(const World& w,const std::string& source,const std::string& target,double base,double rate)
+{
+    const auto out=Effects(w,source), in=Effects(w,target);
+    Hit hit;
+    hit.attack=base;
+    hit.rate=rate;
+    hit.genesis=true;
+    hit.genesisBonus=out.Get("genesis")-in.Get("genesisReduction");
+    hit.periodicFactor=std::max(0.0,1+out.Get("periodic")-in.Get("periodicReduction"));
+    return hit;
 }
 
 double Modifier(const World& w, const std::string& unit, int id)
@@ -144,8 +218,11 @@ void Heal(World& w, Events& events, const std::string& source, EntityRuntime& ta
         return w.mechanics.contains(key) && w.mechanics.at(key).contains(target.entityId) &&
             w.mechanics.at(key).at(target.entityId).value("layers",0)>0;
     };
-    const double received=1-.5*Modifier(w,target.entityId,5112)-(burning("burn")?.15:0)-(burning("halo")?.25:0);
-    const double amount=std::max(0.0,base*factor*received);
+    const auto out=Effects(w,source), in=Effects(w,target.entityId);
+    const double received=1+in.Get("healingReceived")-.5*Modifier(w,target.entityId,5112)-(burning("burn")?.15:0)-(burning("halo")?.25:0);
+    const double healing=std::max(0.0,1+out.Get("healing"));
+    const double finalHeal=std::max(0.0,1+out.Get("finalHealing"));
+    const double amount=base*std::max(0.0,factor)*std::max(0.0,received)*healing*finalHeal;
     const double hp=std::min(static_cast<double>(target.maxHp),before+amount);
     const double excess=std::clamp(amount-(hp-before),0.0,amount);
     w.mechanics["hp"][target.entityId]=hp;
@@ -154,6 +231,8 @@ void Heal(World& w, Events& events, const std::string& source, EntityRuntime& ta
         static_cast<std::int64_t>(std::floor(amount)),0,static_cast<std::int64_t>(std::floor(excess))}.Emit(events);
     auto& event=events.back();
     event["critical"]=critical;
+    event["calculation"]={{"base",base},{"critical",factor},{"healing",healing},
+        {"received",std::max(0.0,received)},{"final",finalHeal},{"amount",amount}};
     event["rawAmount"]=amount;
     event["rawExcess"]=excess;
     event["rawEffective"]=hp-before;
@@ -170,7 +249,8 @@ void ApplySupport(World& w, Events& events, const Action& a, const Json& stats, 
 {
     const auto& actor=Unit(w,a.actor);
     const double maxHp=static_cast<double>(actor.maxHp);
-    const double attack=stats.at("attack").get<double>();
+    const auto out=Effects(w,a.actor);
+    const double attack=out.Stat(stats,"attack");
     const auto lowest=[&]() {
         EntityRuntime* best=nullptr;
         for (auto& u:w.battle.entities)
@@ -178,10 +258,10 @@ void ApplySupport(World& w, Events& events, const Action& a, const Json& stats, 
                 Hp(w,u)*static_cast<double>(best->maxHp)<Hp(w,*best)*static_cast<double>(u.maxHp))) best=&u;
         return best;
     };
-    const double chance=stats.value("crit",0.0)/1000 + stats.value("technic",0.0)/3000 + s.critBonus;
+    const double chance=stats.value("crit",0.0)/1000 + stats.value("technic",0.0)/3000 + s.critBonus+TeamCrit(w,actor)+out.Get("crit")+out.Get("healCrit");
     const bool critical=!s.noCrit && !s.missing && roll<std::clamp(chance,0.0,1.0);
     const double multiplier=critical ? (stats.value("critDmg",1000.0)/1000+
-        stats.value("technic",0.0)/2000) : 1;
+        stats.value("technic",0.0)/2000+out.Get("critDamage")) : 1;
     auto* weakest=lowest();
     for (auto& u:w.battle.entities)
     {
@@ -205,7 +285,7 @@ void ApplySupport(World& w, Events& events, const Action& a, const Json& stats, 
             const double missing=static_cast<double>(u.maxHp)-Hp(w,u);
             const double bonus=missing>static_cast<double>(u.maxHp)*.5 ? s.lowHpExtra : 0;
             Heal(w,events,a.actor,u,attack*(s.attack+bonus)+maxHp*s.maxHp+missing*s.missing
-                +stats.value("defense",0.0)*s.defense+stats.value("mdefense",0.0)*s.mdefense,
+                +out.Stat(stats,"defense")*s.defense+out.Stat(stats,"mdefense")*s.mdefense,
                 multiplier,critical);
             if (s.sturdy) AddSturdy(w,u.entityId,1);
         }
@@ -337,16 +417,24 @@ class StageRules final : public LocalRulesBase
         const int count=1+(points>=20 ? 5 : points>=12 ? 3 : points>=6 ? 2 : points>=3 ? 1 : 0)+d.value("extraNotes",0);
         double members=0;
         Json panel=Json::object();
+        Attributes average;
+        average.independent=0;
         for (const auto& u:w.battle.entities)
         {
             if (!Active(u)||u.team!="ally") continue;
             ++members;
             const auto& stats=units_.at(u.characterId).stats;
-            for (auto key:{"attack","crit","critDmg","technic","addDmg"})
+            const auto bonuses=Effects(w,u.entityId);
+            average.Add(bonuses.values);
+            average.independent+=bonuses.independent;
+            panel["attack"]=panel.value("attack",0.0)+bonuses.Stat(stats,"attack");
+            for (auto key:{"crit","critDmg","technic","addDmg"})
                 panel[key]=panel.value(key,0.0)+stats.value(key,key==std::string("critDmg") ? 1000.0 : 0.0);
         }
         if (!members) return;
         for (auto& v:panel) v=v.get<double>()/members;
+        for (auto& v:average.values) v=v.get<double>()/members;
+        average.independent/=members;
         events.push_back({{"type","improvised"},{"points",points},{"hits",count}});
         const double roll=std::generate_canonical<double,53>(w.random);
         for (int i=0;i<count;++i)
@@ -355,7 +443,7 @@ class StageRules final : public LocalRulesBase
             auto legal=Targets(w,note);
             if (legal.empty()) break;
             note.target=legal[Pick(w,legal.size())];
-            Attack(w,note,events,roll,&panel);
+            Attack(w,note,events,roll,&panel,&average);
         }
     }
 
@@ -427,6 +515,11 @@ public:
     {
         auto& b = w.battle;
         auto& data = w.mechanics;
+        for (const auto& u:b.entities)
+        {
+            const auto& stats=units_.at(u.characterId).stats;
+            if (stats.contains("modifiers")) data["attributes"][u.entityId]=stats.at("modifiers");
+        }
         StartTeam(w,events);
         // Snapshot order is insertion order. Check the turn limit in Session before ticking.
         if (!data.contains("timed")) data["timed"] = Json::array();
@@ -442,8 +535,8 @@ public:
                 {
                     const auto& panel=units_.at(Unit(w,source).characterId).stats;
                     const bool crit=std::generate_canonical<double,53>(w.random) <
-                        panel.value("crit",0.0)/1000+panel.value("technic",0.0)/3000;
-                    const auto factor=crit ? panel.value("critDmg",1000.0)/1000+panel.value("technic",0.0)/2000 : 1;
+                        panel.value("crit",0.0)/1000+panel.value("technic",0.0)/3000+Effects(w,source).Get("crit")+Effects(w,source).Get("healCrit")+TeamCrit(w,Unit(w,source));
+                    const auto factor=crit ? panel.value("critDmg",1000.0)/1000+panel.value("technic",0.0)/2000+Effects(w,source).Get("critDamage") : 1;
                     Heal(w,events,source,patient,mark.at("value").get<double>(),factor,crit,true);
                 }
             }
@@ -573,11 +666,12 @@ public:
         return result;
     }
 
-    void Attack(World& w, const Action& a, Events& events, double roll, const Json* shared=nullptr) const
+    void Attack(World& w, const Action& a, Events& events, double roll, const Json* shared=nullptr, const Attributes* team=nullptr) const
     {
         auto& data = w.mechanics;
         auto& actor = Unit(w, a.actor);
         const bool hero = !shared && actor.characterId == "character.37";
+        const auto out=team ? *team : Effects(w,a.actor);
         const auto& atk = shared ? *shared : units_.at(actor.characterId).stats;
         const auto field=data.value("circle",Json::object());
         const int friendly=field.value("team","")==actor.team ? field.value("id",0) : 0;
@@ -603,35 +697,41 @@ public:
         {
             auto& victim = Unit(w, target);
             const auto& def=units_.at(victim.characterId).stats;
-            const double chance = (atk.value("crit", 0.0) - def.value("recri", 0.0)) / 1000
+            const auto in=Effects(w,target);
+            const bool advantage=!shared && Attributes::Advantage(actor.career,victim.career);
+            const double chance = out.Get("crit")-in.Get("critResist")+(atk.value("crit", 0.0) - def.value("recri", 0.0)) / 1000
                 + atk.value("technic", 0.0) / 3000 + (hero ? 0.20 : 0)
-                + (friendly==10006 ? .40 : 0)
-                + (actor.team=="ally" && data.value("mode","")=="glow" ?
-                    std::min(.375,std::floor(data.value("glowBeforeDecay",0.0)*.5)/1000) : 0);
+                + TeamCrit(w,actor);
             const bool crit = roll < std::clamp(chance, 0.0, 1.0);
             const double critFactor = crit ? (atk.value("critDmg", 1000.0) - def.value("critDef", 0.0)) / 1000
-                + atk.value("technic", 0.0) / 2000 + (hero ? 0.15 : 0) : 1;
+                + atk.value("technic", 0.0) / 2000 + (hero ? 0.15 : 0)+out.Get("critDamage")-in.Get("critDefense")
+                +std::max(0.0,chance-1)*out.Get("overflowToCritDamage") : 1;
             if (target == targets.front()) events.at(castIndex)["critical"]=crit;
             const bool sturdy = data.contains("sturdy") && data.at("sturdy").value(victim.entityId,0)>0;
             const auto& id = victim.entityId;
-            const double panel = atk.at("attack").get<double>() * (boost ? 1.10 : 1);
+            const double panel = shared ? atk.at("attack").get<double>() : out.Stat(atk,"attack") * (boost ? 1.10 : 1);
             Hit hit;
             hit.attack = panel;
-            hit.defense = def.at(mental ? "mdefense" : "defense").get<double>();
+            hit.defense = in.Stat(def,mental ? "mdefense" : "defense");
             hit.rate = shared ? 2.0+.15*data.value("used",0) : rates_.at(skill);
-            hit.defenseDown=mental ? 0 : Modifier(w,id,30209000);
-            hit.penetration=Modifier(w,a.actor,30239006);
+            hit.defenseDown=std::min(1.0,in.Get(mental?"mentalDown":"realityDown")+(mental ? 0 : Modifier(w,id,30209000)));
+            hit.penetration=std::min(1.0,out.Get("penetration")+Modifier(w,a.actor,30239006));
+            hit.power=out.Power(a.ultimate,skill==follow || shared!=nullptr);
+            if (advantage) hit.restraint=std::max(0.0,1.30+out.Get("restraint")+in.Get("restraintTaken"));
+            hit.finalFactor=out.independent*in.independent*std::max(0.0,1+out.Get("finalDamage")-in.Get("finalReduction"));
             hit.bonus = (atk.value("addDmg", 0.0) - def.value("dropDmg", 0.0)) / 1000
                 + (friendly==10002 ? (mental ? .2 : .4) : 0)+bloodBonus
                 - (field.value("team","")==victim.team && field.value("id",0)==10004 ? .2 : 0)
                 + Modifier(w,a.actor,30239000) - Modifier(w,id,30239000)
-                + Modifier(w,id,30209000) - (sturdy ? 0.25 : 0);
-            hit.critical = critFactor;
-            // Both teams have no afflatus advantage against the neutral river bandit.
+                + Modifier(w,id,30209000) - (sturdy ? 0.25 : 0)
+                +out.Get("damage")-in.Get("reduction")+in.Get("taken")+out.Get(mental?"mental":"reality");
+            hit.critical = std::max(0.0,critFactor);
+
             auto& balances = data["hp"];
             double hp = balances.contains(id) ? balances.at(id).get<double>() : static_cast<double>(victim.currentHp);
             Ignite(w,a,victim,panel);
-            const auto deal = [&](double amount, const std::string& category, const std::string& source) {
+            const auto deal = [&](const Hit& resolved, const std::string& category, const std::string& source, bool isCrit) {
+                const double amount=resolved.Calculate();
                 const double absorbed=Shield(w,victim,amount);
                 const double lost=std::min(hp,amount-absorbed);
                 const double excess=amount-absorbed-lost;
@@ -639,18 +739,21 @@ public:
                 hp-=lost;
                 Amount{Amount::Kind::Damage, source, id, category, static_cast<std::int64_t>(std::floor(amount)),
                        static_cast<std::int64_t>(std::floor(absorbed)),static_cast<std::int64_t>(std::floor(excess))}.Emit(events);
-                events.back()["critical"] = crit && source==a.actor && (category!="genesis" || hero);
+                events.back()["critical"]=isCrit;
+                events.back()["advantage"]=!resolved.genesis && advantage;
+                events.back()["calculation"]=resolved.Trace();
                 events.back()["rawAmount"] = amount;
                 events.back()["rawExcess"] = excess;
             };
-            deal(hit.Calculate(), mental ? "mental" : "reality", a.actor);
+            deal(hit, mental ? "mental" : "reality", a.actor,crit);
             if (hero)
             {
                 // Same target even if the main hit already consumed all HP.
                 hit.genesis = true;
                 hit.rate = skill == follow ? 0.40 : skill % 10 == 3 ? 1.00 : skill % 10 == 2 ? 0.60 : 0.40;
-                hit.genesisBonus = amplify ? 1.0 : 0;
-                deal(hit.Calculate(), "genesis", a.actor);
+                hit.genesisBonus = (amplify ? 1.0 : 0)+out.Get("genesis")-in.Get("genesisReduction");
+                hit.finalFactor=1;
+                deal(hit, "genesis", a.actor,crit);
             }
             if (sturdy) AddSturdy(w,id,-1);
             if (actor.team == "enemy")
@@ -661,8 +764,11 @@ public:
                 });
                 for (const auto& mark : marks)
                     if (mark.at("id") == 2220004 && mark.at("target") == id)
-                        deal(def.at("attack").get<double>() * 0.20 * (1.0 + 0.10 * static_cast<double>(wounds)),
-                             "genesis", mark.at("source").get<std::string>());
+                    {
+                        const auto source=mark.at("source").get<std::string>();
+                        deal(Periodic(w,source,id,in.Stat(def,"attack"),.20*(1+.10*static_cast<double>(wounds))),
+                             "genesis",source,false);
+                    }
                 if (actor.characterId=="enemy.180201") data.at("timed").push_back({{"id", a.ultimate ? 5112 : 2220004}, {"target", id},
                                              {"source", a.actor}, {"left", 2}});
             }
@@ -722,11 +828,16 @@ public:
             if (skill/10==3127012)
             {
                 const auto rate=skill%10==1?1.50:skill%10==2?2.25:3.75;
-                const auto value=rate*units_.at(actor.characterId).stats.at("attack").get<double>();
+                const auto out=Effects(w,a.actor);
+                const auto base=rate*out.Stat(units_.at(actor.characterId).stats,"attack");
+                const double bonus=std::max(0.0,1+out.Get("shield"));
                 for (auto& u:w.battle.entities)
                     if (Active(u)&&u.team==actor.team)
                     {
+                        const double received=std::max(0.0,1+Effects(w,u.entityId).Get("shieldReceived"));
+                        const double value=base*bonus*received;
                         ApplyMark(w,events,a,u,31270001,3,value);
+                        events.back()["calculation"]={{"base",base},{"shield",bonus},{"received",received},{"amount",value}};
                         Shield(w,u,0);
                     }
             }
@@ -788,8 +899,9 @@ public:
                 const int layers=dot.at("layers").get<int>();
                 if (!layers) continue;
                 const auto base=std::string(key)=="halo"?dot.at("attack").get<double>():
-                    units_.at(u.characterId).stats.at("attack").get<double>();
-                const double amount=base*.04*layers;
+                    Effects(w,u.entityId).Stat(units_.at(u.characterId).stats,"attack");
+                const auto tick=Periodic(w,dot.at("source").get<std::string>(),u.entityId,base,.04*layers);
+                const double amount=tick.Calculate();
                 const double hp=Hp(w,u);
                 const auto absorbed=Shield(w,u,amount);
                 const auto lost=std::min(hp,amount-absorbed);
@@ -800,6 +912,7 @@ public:
                     static_cast<std::int64_t>(amount),static_cast<std::int64_t>(absorbed),
                     static_cast<std::int64_t>(amount-absorbed-lost)}.Emit(events);
                 events.back()["periodic"]=true;
+                events.back()["calculation"]=tick.Trace();
                 events.back()["rawAmount"]=amount;
                 dot["layers"]=layers/2;
             }

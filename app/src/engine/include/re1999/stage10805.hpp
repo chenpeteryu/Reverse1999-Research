@@ -11,7 +11,19 @@ struct Hit
     double rate = 1, bonus = 0, power = 0, restraint = 1, critical = 1;
     bool genesis = false;
     double genesisBonus = 0;
+    double finalFactor=1, periodicFactor=1;
     double Calculate() const;
+    Json Trace() const;
+};
+struct Attributes
+{
+    Json values=Json::object();
+    double independent=1;
+    void Add(const Json& modifiers);
+    double Get(const char* key) const { return values.value(key,0.0); }
+    double Stat(const Json& stats, const char* key) const;
+    double Power(bool ritual, bool extra) const;
+    static bool Advantage(std::int64_t from, std::int64_t to);
 };
 
 [[nodiscard]] int HandLimit(int front, bool reserve);

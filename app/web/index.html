@@ -155,6 +155,7 @@
           </div>
 
           <div class="btl-topright">
+            <button id="btn-calculations" class="btl-icon-btn" type="button" title="查看最近 120 次结算">∑<span>乘区</span></button>
             <button id="btn-battle-data" class="btl-icon-btn" type="button" title="接口与证据">≡<span>数据</span></button>
             <button id="btn-battle-stats" class="btl-icon-btn" type="button" title="打开/关闭独立统计窗口" disabled>▥<span>统计</span></button>
             <button id="btn-battle-formation" class="btl-icon-btn" type="button" title="返回编队">⇆<span>编队</span></button>
@@ -193,6 +194,10 @@
           </div>
 
           <div class="battle-log" id="battle-log" hidden></div>
+          <dialog id="calculation-detail">
+            <form method="dialog"><strong>结算明细</strong><button class="btn small">关闭</button></form>
+            <div class="calc-list"></div>
+          </dialog>
 
           <div class="btl-result" id="battle-result" hidden role="dialog" aria-modal="true" aria-labelledby="result-title">
             <div class="btl-result-card">
@@ -204,6 +209,7 @@
               <p class="btl-result-note" id="result-note">通用初版结算展示：结果、回合与存亡直接取自 BattleState / RoundPacket；未计算奖励，关卡专属结算界面后续接入。当前战斗状态由合成协议夹具回放得到，不代表原版游戏实际结果。</p>
               <div class="btl-result-actions">
                 <button id="btn-result-stats" class="btn ghost small" type="button">打开统计窗口</button>
+                <button id="btn-result-calculations" class="btn ghost small" type="button">结算明细</button>
                 <button id="btn-result-formation" class="btn ghost small" type="button">返回编队</button>
                 <button id="btn-result-stage" class="btn primary small" type="button">关卡选择 →</button>
               </div>

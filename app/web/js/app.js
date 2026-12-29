@@ -1871,6 +1871,41 @@
     return new Promise((resolve) => window.setTimeout(resolve, Math.max(0, Math.round(ms))));
   }
 
+  function damageStyle(event) {
+    const kind = event.category === "genesis" ? "origin" : event.advantage ? "advantage" : "ordinary";
+    return "damage " + kind + (event.critical ? " critical" : "");
+  }
+
+  function showCalculations() {
+    const dialog = document.getElementById("calculation-detail");
+    const list = dialog.querySelector(".calc-list");
+    const names = {attack:"攻击", defense:"有效防御", base:"基础量", rate:"倍率", bonus:"创伤区",
+      defenseDown:"降防比例", penetration:"穿透比例", power:"威力", restraint:"克制", critical:"暴击", periodic:"持续", final:"最终",
+      healing:"治疗", shield:"护盾", received:"接收", amount:"结果"};
+    const history = state.local.calculations || [];
+    list.replaceChildren();
+    if (!history.length) list.textContent = "尚无结算记录";
+    for (const event of history.slice().reverse()) {
+      const row = document.createElement("article");
+      const title = document.createElement("strong");
+      const kind = event.type === "status" ? "护盾" : event.type === "healing" ? "治疗" :
+        event.category === "genesis" ? "本源" : event.category === "mental" ? "精神" : "现实";
+      title.textContent = [event.source ?? event.mark?.source, "→", event.recipient ?? event.mark?.target,
+        kind, event.critical ? "暴击" : "", event.advantage ? "克制" : ""].join(" ");
+      row.append(title);
+      for (const [key, value] of Object.entries(event.calculation)) {
+        const item = document.createElement("span");
+        const scale = !["base","attack","defense","defenseDown","penetration","amount"].includes(key);
+        item.textContent = (names[key] || key) + (scale ? " ×" : " ") + Number(value.toFixed(4));
+        item.title = String(value);
+        row.append(item);
+      }
+      list.append(row);
+    }
+    list.scrollTop = 0;
+    dialog.showModal();
+  }
+
   function showLocalFloat(entityId, text, kind = "") {
     if (!dom.battleEffectLayer) return;
     const placement = state.actorPlacements instanceof Map ? state.actorPlacements.get(entityId) : null;
@@ -2026,7 +2061,7 @@
           const gross = event.gross ?? "";
           const detail = `伤害 ${actorId || "?"} → ${recipient}：gross=${gross}${event.absorbed !== undefined ? `，吸收 ${event.absorbed}` : ""}${event.excess !== undefined ? `，溢出 ${event.excess}` : ""}${event.category ? `，类型 ${event.category}` : ""}`;
           localLog(detail);
-          showLocalFloat(recipient, `${event.critical?"暴击 ":""}-${gross}`, "damage");
+          showLocalFloat(recipient, `${event.critical?"✦ ":""}${event.advantage?"↑ ":""}-${gross}`, damageStyle(event));
           const targetEntity = localEntityForEvent(previousState, newState, recipient);
           if (spineStage && targetEntity?.characterId) {
             const hit = characterById(targetEntity.characterId)?.animations?.hit || "";
@@ -2037,7 +2072,7 @@
           const recipient = event.recipient || event.target || actorId || "?";
           const gross = event.gross ?? "";
           localLog(`治疗 ${recipient}：gross=${gross}${event.excess !== undefined ? `，溢出 ${event.excess}` : ""}`);
-          showLocalFloat(recipient, `${event.critical?"暴击 ":""}+${Math.floor(event.rawEffective ?? gross)}`, "heal");
+          showLocalFloat(recipient, `${event.critical?"✦ ":""}+${Math.floor(event.rawEffective ?? gross)}`, event.critical ? "heal critical" : "heal");
           await localDelay(local.skipPresentation ? 0 : 120);
         }
         continue;
@@ -2451,6 +2486,7 @@
     }
     const previousState = local.state;
     local.lastEvents = Array.isArray(message.events) ? localCopy(message.events) : [];
+    local.calculations = [...(local.calculations || []), ...local.lastEvents.filter(e => e.calculation)].slice(-120);
     local.pendingState = nextState;
     local.presenting = true;
     local.skipPresentation = false;
@@ -4125,6 +4161,8 @@
     dom.formationBack.addEventListener("click", () => { void enterStageScreen(); });
     dom.startBattle.addEventListener("click", () => { void startLocalBattle(); });
     dom.battleStats?.addEventListener("click", toggleLocalStatsWindow);
+    document.getElementById("btn-calculations").addEventListener("click", showCalculations);
+    document.getElementById("btn-result-calculations").addEventListener("click", showCalculations);
     dom.resultStats?.addEventListener("click", toggleLocalStatsWindow);
     dom.skipPresentation?.addEventListener("click", skipLocalPresentation);
     dom.battleFormation.addEventListener("click", () => { showGlobalLoading(false); void enterFormationScreen(); });
