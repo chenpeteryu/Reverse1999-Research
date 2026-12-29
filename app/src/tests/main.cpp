@@ -234,6 +234,56 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 }
             }
             if (!rules) return;
+            {
+                auto scenario=world;
+                Events log;
+                rules->Begin(scenario,log);
+                auto& hero=scenario.battle.entities.front();
+                Check(hero.powerInfos.contains(1) && hero.powerInfos.at(1).max==5,"eureka: 37 base cap");
+                if (!hero.powerInfos.contains(1)) return;
+                hero.exPoint=5;
+                rules->Resolve(scenario,{"ally-1",30660131,"ally-1",true},0,log);
+                Check(Eureka(hero)==3 && !scenario.mechanics.contains("pool"),"eureka: ritual plus passive");
+                Check(!ChangeEureka(scenario,hero,-5,log,"test") && Eureka(hero)==3,"eureka: atomic spend");
+                hero.exPoint=5;
+                rules->Resolve(scenario,{"ally-1",30660131,"ally-1",true},0,log);
+                int follows=0;
+                for (const auto& ev:log)
+                    if (ev.value("type","")=="cast" && ev.value("skill",0)==30660181) ++follows;
+                Check(follows==1 && Eureka(hero)==0 && !scenario.mechanics.contains("pool"),
+                      "eureka: overflow discarded, follow once, no free inspiration");
+            }
+            if (engine.Content().characters.contains("character.3079") &&
+                engine.Content().characters.contains("character.3113"))
+            {
+                auto party=BuildWorldFromContent(engine.Content(),"stage.10805",
+                    {"character.37","character.3079","character.3113"});
+                auto powerRules=CreateStage10805(party,engine.Content());
+                Check(bool(powerRules),"eureka: mixed party");
+                if (!powerRules) return;
+                auto& state=party.world;
+                Events log;
+                powerRules->Begin(state,log);
+                auto& hero=state.battle.entities.at(0);
+                auto& six=state.battle.entities.at(1);
+                auto& aleph=state.battle.entities.at(2);
+                Check(Eureka(hero)==0 && six.powerInfos.at(1).max==6 &&
+                      aleph.powerInfos.at(1).max==7 && Eureka(aleph)==4,"eureka: independent caps");
+                ChangeEureka(state,six,4,log,"test");
+                powerRules->Resolve(state,{"ally-2",30790113,"enemy-1",false},0,log);
+                Check(Eureka(six)==6 && Eureka(hero)==0,"eureka: 6 threshold and clamp");
+                powerRules->Resolve(state,{"ally-2",30790121,"ally-1",false},0,log);
+                Check(Eureka(six)==1 && state.mechanics.at("pool")==5 &&
+                      state.mechanics.at("timed").back().at("id")==5022,"eureka: empower and inspiration");
+                Action extra{"ally-2",30790111,"enemy-1",false};
+                extra.payload["extraAction"]=true;
+                powerRules->Resolve(state,extra,0,log);
+                Check(Eureka(hero)==1 && Eureka(six)==2,"eureka: other ally extra action once");
+                ChangeEureka(state,six,4,log,"test");
+                six.exPoint=5;
+                powerRules->Resolve(state,{"ally-2",30790131,"enemy-1",true},0,log);
+                Check(Eureka(six)==0 && state.mechanics.at("pool")==11,"eureka: ritual cost");
+            }
             for (const auto& [key,c] : engine.Content().characters)
             {
                 if (c.team!="ally" || (c.battleLogicStatus!="partial" && c.battleLogicStatus!="local-v1")) continue;

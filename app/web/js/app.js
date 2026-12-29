@@ -1582,6 +1582,37 @@
     }
   }
 
+  function renderEureka(element, power) {
+    let bar = element.querySelector(".eureka-strip");
+    const max = Number(power?.max);
+    if (!Number.isSafeInteger(max) || max < 1 || max > 100) {
+      bar?.remove();
+      return "";
+    }
+    const num = Math.min(max, Math.max(0, Math.trunc(Number(power.num) || 0)));
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.className = "eureka-strip";
+      bar.setAttribute("role","meter");
+      bar.setAttribute("aria-label","灵光");
+      bar.setAttribute("aria-valuemin","0");
+      element.querySelector(".hp-track").after(bar);
+    }
+    const first = !bar.hasAttribute("aria-valuenow");
+    while (bar.childElementCount < max) bar.append(document.createElement("i"));
+    while (bar.childElementCount > max) bar.lastElementChild.remove();
+    bar.setAttribute("aria-valuemax", String(max));
+    bar.setAttribute("aria-valuenow", String(num));
+    bar.title = `灵光 ${num}/${max}`;
+    Array.from(bar.children).forEach((slot,i) => {
+      const lit = i < num;
+      if (slot.classList.contains("lit") === lit) return;
+      slot.className = lit ? "lit" : "";
+      if (!first) slot.classList.add(lit ? "gaining" : "spending");
+    });
+    return " · " + bar.title;
+  }
+
   function applyLocalHud(localState) {
     const battle = localState?.battle || {};
     const entities = new Map((battle.entities || []).map((entity) => [entity.entityId, entity]));
@@ -1605,8 +1636,11 @@
       const pips = element.querySelectorAll(".pips i");
       pips.forEach((pip, index) => pip.classList.toggle("lit", index < exPoint));
       const m=localState.mechanics || {};
-      const labels={600101:"愈合",30239000:"增伤减伤",30239006:"穿透",30209000:"降防易伤",5112:"重伤",2220004:"剧毒伤口",31270001:"护盾"};
+      const labels={5022:"咒语强化Ⅰ",600101:"愈合",30239000:"增伤减伤",30239006:"穿透",30209000:"降防易伤",5112:"重伤",2220004:"剧毒伤口",31270001:"护盾"};
       const badges=(m.timed||[]).filter(t=>t.target===entity.entityId && t.value!==0).map(t=>(labels[t.id]||t.id)+"·"+t.left);
+      const power=entity.powerInfos?.find(p=>p.powerId===1);
+      if (m.insight?.[entity.entityId]) badges.push("数维感知×"+m.insight[entity.entityId]);
+      if (entity.characterId==="character.37" && m.enlighten) badges.push("启迪×"+m.enlighten);
       for(const [name,n] of [["坚固",m.sturdy?.[entity.entityId]],["燃烧",m.burn?.[entity.entityId]?.layers],["光晕",m.halo?.[entity.entityId]?.layers]]) if(n) badges.push(name+"×"+n);
       let row=element.querySelector(".status-marks");
       if(!row) { row=document.createElement("small");row.className="status-marks";element.appendChild(row); }
@@ -1614,6 +1648,7 @@
       element.classList.toggle("heal-selectable",entity.team==="ally" && !entity.dead);
       const label = localEntityLabel(entity);
       element.title = `${label}（${entity.entityId}）：HP ${hp} / ${maxHp} · 激情点 ${exPoint}/5${shield > 0 ? `，护盾 ${shield}` : ""}${guard !== 0 ? `，Guard ${guard}` : ""}${entity.dead ? "（已阵亡）" : ""}（local_result 状态）`;
+      element.title += renderEureka(element,power);
     }
     updateLocalForecasts(localState);
   }
@@ -2023,6 +2058,12 @@
         localLog(`取消行动：${event.actor || action?.actor || "?"} 的预定行动取消，不播放攻击。`);
         showLocalFloat(event.actor || action?.actor, "行动取消", "cancelled");
         await localDelay(local.skipPresentation ? 0 : 200);
+        continue;
+      }
+      if (type === "powerChange") {
+        const owner = state.hudEntries.find(h=>h.entityId===event.actor);
+        if (owner && event.powerId===1) renderEureka(owner.element,{num:event.after,max:event.max});
+        localLog(`${event.actor} 灵光 ${event.before} → ${event.after}/${event.max}${event.overflow ? "，溢出 "+event.overflow : ""}${event.inspiration ? "，启示 +"+event.inspiration : ""}`);
         continue;
       }
       if (type === "replacement") {
@@ -3378,6 +3419,7 @@
       const pips = element.querySelectorAll(".pips i");
       pips.forEach((pip, index) => pip.classList.toggle("lit", index < exPoint));
       element.title = `${entity.entityId} · ${entity.characterId}：HP ${hp} / ${maxHp} · 激情点 ${exPoint}/5${shield > 0 ? `，护盾 ${shield}` : ""}${guard !== 0 ? `，Guard ${guard}` : ""}${entity.dead ? "（已死亡）" : ""}（权威回放 BattleState）`;
+      element.title += renderEureka(element,entity.powerInfos?.find(p=>p.powerId===1));
     }
   }
 

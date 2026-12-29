@@ -1,3 +1,7 @@
+## r100 五人机制审查与灵光
+
+新增 docs/R100_FIVE_CHARACTER_PLAN.md 和 docs/R100_EUREKA.md，记录五人 50 行基础技能与传承的缺口、触发依据、文件清单、接口及验证边界。改用实体灵光槽，修正 37 仪式与追击，接入 6 的部分效果和启示转换，按客户端布局绘制灵光条。Debug、Release 通过，窗口常规 95 项、混编 96 项通过。
+
 ## r99 特效运行时接口与制作交接
 
 新增 scripts/runtime_vfx_420.py、scripts/test_runtime_vfx_420.py 和 docs/R99_VFX_HANDOFF.md。五角色默认技能时间线产生 60 个制作任务，牙仙仪式另有一个外部引用待核查。源文件 597 个校验通过，隔离测试标记通过 CLI 与 WebView2 回归 94 项。正式帧尚未交付，未修改正式角色资源。

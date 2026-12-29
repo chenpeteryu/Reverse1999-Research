@@ -791,3 +791,26 @@ button { font: inherit; color: inherit; }
 .actor-hud.heal-target .hp-track { box-shadow:0 0 0 2px #92f7c7,0 0 10px #3eb99a; }
 .status-marks { color:#ffe7ad; font-size:11px; background:#102129d9; white-space:normal; }
 .status-marks:empty { display:none; }
+.actor-hud .eureka-strip {
+  display:flex; align-self:center; width:97%; height:clamp(5px,.65vh,8px);
+  gap:1px; margin-block:-1px; pointer-events:auto;
+}
+.eureka-strip i {
+  flex:1 1 0; position:relative; border-radius:1px;
+  background:rgba(0,0,0,.46); box-shadow:inset 0 0 0 1px rgba(255,255,255,.28);
+}
+.eureka-strip i.lit {
+  background:linear-gradient(#8293b5,#7d97b6); box-shadow:0 0 2px #172733;
+}
+.actor-hud.dead .eureka-strip { opacity:.45; }
+@media (prefers-reduced-motion:no-preference) {
+  .eureka-strip i.gaining { animation:eureka-open 1.7s ease-out; }
+  .eureka-strip i.spending { animation:eureka-close .5s ease-out; }
+}
+@keyframes eureka-open {
+  0% { background:#fff; box-shadow:0 0 7px #b9e4ff; }
+  22% { background:#98c6ea; box-shadow:0 0 3px #9fcffc; }
+}
+@keyframes eureka-close {
+  from { background:#b8d5f1; box-shadow:0 0 4px #9fcffc; }
+}

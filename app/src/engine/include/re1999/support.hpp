@@ -36,6 +36,7 @@ inline Support SupportFor(std::int64_t skill)
     case 3050013: s.target=T::Self; s.missing=.15; break;
     case 3030012: case 3047012: case 3053012:
         s.attack=scale(.8,1.2,2); s.sturdy=group==3047012; s.critBonus=group==3053012 ? .30 : 0; break;
+    case 3079012: s.target=T::Selected; break;
     case 3082012:
         s.target=T::Selected; s.maxHp=scale(.15,.25,.40); s.sturdy=true;
         s.secondHeal=scale(.10,.15,.25); s.secondSturdy=rank>1; break;

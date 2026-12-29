@@ -77,6 +77,16 @@ bool MakeUnit(const CharacterDef& character, const std::string& entityId, const 
     unit.maxHp = *maxHp;
     unit.currentHp = *maxHp;
     unit.career = CareerOf(character);
+    // Local powerId 1 only. Other power types have independent protocols.
+    if (character.definition.contains("identity"))
+    {
+        const auto& identity=character.definition.at("identity");
+        if (identity.contains("powerMax") && identity.at("powerMax").is_string())
+        {
+            const auto spec=identity.at("powerMax").get<std::string>();
+            if (spec=="1#5" || spec=="1#6") unit.powerInfos[1]={1,0,spec.back()-'0'};
+        }
+    }
     unit.position = position;
     unit.inList = true;
     unit.isSub = !active;

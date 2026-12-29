@@ -26,6 +26,10 @@ struct Attributes
     static bool Advantage(std::int64_t from, std::int64_t to);
 };
 
+// Single ledger for local powerId 1. A failed spend never grants inspiration.
+int Eureka(const EntityRuntime&);
+bool ChangeEureka(World&, EntityRuntime&, int delta, Events&, const char* reason);
+
 [[nodiscard]] int HandLimit(int front, bool reserve);
 [[nodiscard]] std::unique_ptr<Rules> CreateStage10805(const WorldBuildResult& built, const ContentCatalog& content);
 }
