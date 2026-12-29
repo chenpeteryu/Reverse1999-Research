@@ -234,27 +234,55 @@ class StageRules final : public LocalRulesBase
     std::map<std::string,std::set<int>> passive_;
     std::map<int,int> circles_;
 
-    void StartTeam(World& w, Events& events) const
+    void RefreshSources(World& w, Events& events) const
     {
         auto& d=w.mechanics;
         std::set<std::string> modes;
-        bool inspire=false;
+        bool inspire=false, extended=false;
         double teamMax=0;
         for (const auto& u:w.battle.entities)
         {
             if (!Active(u) || u.team!="ally") continue;
             teamMax+=static_cast<double>(u.maxHp);
             const auto& p=passive_.at(u.characterId);
-            if (p.contains(31250141)||p.contains(31260141)||p.contains(31610140)||p.contains(31670140))
+            if (p.contains(31200142)||p.contains(31250141)||p.contains(31260141)||p.contains(31610140)||p.contains(31670140))
                 modes.insert("blood");
             if (p.contains(31270141)||p.contains(31340140)||p.contains(31390140)||p.contains(31580141))
                 modes.insert("glow");
             if (p.contains(31550140)||p.contains(31590140)) modes.insert("eye");
             if (p.contains(31080141)||p.contains(31130141)||p.contains(31170141)||p.contains(31410141)) inspire=true;
+            extended |= p.contains(31410141);
+        }
+        const bool conflict=modes.size()>1;
+        if (conflict && !d.value("resourceConflict",false))
+            events.push_back({{"type","unverified"},{"reason","EXCLUSIVE_TEAM_RESOURCES"}});
+        d["resourceConflict"]=conflict;
+        d["mode"]=modes.size()==1 ? *modes.begin() : "";
+        d["inspire"]=inspire;
+        d["noteLimit"]=extended ? 8 : 5;
+        if (d["mode"]=="blood") d["teamMaxHp"]=teamMax;
+        if (!inspire)
+        {
+            for (auto& card:w.battle.hand) card.energy=0;
+            d.erase("pool");
+            d.erase("lastPlayer");
+            d["used"]=0;
+            d["extraNotes"]=0;
+        }
+    }
+
+    void StartTeam(World& w, Events& events) const
+    {
+        RefreshSources(w,events);
+        auto& d=w.mechanics;
+        for (const auto& u:w.battle.entities)
+        {
+            if (!Active(u)||u.team!="ally") continue;
+            const auto& p=passive_.at(u.characterId);
             if (!d["entered"].contains(u.entityId))
             {
                 d["entered"][u.entityId]=true;
-                if (p.contains(31550140)) d["eye"]=std::min(15,d.value("eye",0)+4);
+                if (d["mode"]=="eye" && p.contains(31550140)) d["eye"]=std::min(15,d.value("eye",0)+4);
                 if (p.contains(31080141)) d["pool"]=d.value("pool",0)+3;
             }
             if (p.contains(31130141))
@@ -263,13 +291,8 @@ class StageRules final : public LocalRulesBase
                 energy=std::min(7,(energy.is_number_integer()?energy.get<int>():0)+4);
             }
         }
-        if (modes.size()>1)
-            events.push_back({{"type","unverified"},{"reason","EXCLUSIVE_TEAM_RESOURCES"}});
-        d["mode"]=modes.size()==1 ? *modes.begin() : "";
-        d["inspire"]=inspire;
         d["used"]=0;
         d["extraNotes"]=0;
-        if (d["mode"]=="blood") d["teamMaxHp"]=teamMax;
         if (d["mode"]=="glow")
         {
             d["glowBeforeDecay"]=d.value("glow",0.0);
@@ -292,13 +315,14 @@ class StageRules final : public LocalRulesBase
             card.energy=0;
             if (card.skillId!=units_.at(Unit(w,card.uid).characterId).ultimate) choices.push_back(&card);
         }
+        if (!d.value("inspire",false)) return;
         int points=d.value("pool",0);
         while (points>0 && !choices.empty())
         {
             auto& card=*choices[Pick(w,choices.size())];
             ++card.energy;
             --points;
-            if (card.energy==5) std::erase(choices,&card);
+            if (card.energy>=d.value("noteLimit",5)) std::erase(choices,&card);
         }
         d["pool"]=points;
     }
@@ -306,6 +330,8 @@ class StageRules final : public LocalRulesBase
     void AfterAllies(World& w, Events& events) const override
     {
         auto& d=w.mechanics;
+        RefreshSources(w,events);
+        if (!d.value("inspire",false)) return;
         const int points=d.value("used",0);
         if (!points) return;
         const int count=1+(points>=20 ? 5 : points>=12 ? 3 : points>=6 ? 2 : points>=3 ? 1 : 0)+d.value("extraNotes",0);
@@ -481,6 +507,7 @@ public:
         std::vector<std::string> owners;
         CombineAdjacentCards(b.hand, Cards(), &owners);
         for (const auto& id : owners) Gain(Unit(w, id));
+        RefreshSources(w,events);
         Distribute(w);
     }
 
@@ -653,7 +680,8 @@ public:
         auto& actor = Unit(w, a.actor);
         const bool hero = actor.characterId == "character.37";
         auto& data = w.mechanics;
-        const int noted=a.payload.value("inspiration",0);
+        RefreshSources(w,events);
+        const int noted=actor.team=="ally" && data.value("inspire",false) ? a.payload.value("inspiration",0) : 0;
         if (noted>0)
         {
             data["used"]=data.value("used",0)+noted;
@@ -715,13 +743,14 @@ public:
                 data["circle"]={{"id",circle},{"source",a.actor},{"team",actor.team},{"left",3}};
                 events.push_back({{"type","field"},{"field",data.at("circle")}});
             }
-            if ((skill/10==3113011 || skill/10==3113012) && data.value("inspire",false))
+            if ((skill/10==3113011 || skill/10==3113012) && data.contains("energy") &&
+                data.at("energy").contains(a.actor))
             {
                 const int energy=data.at("energy").at(a.actor).get<int>();
                 if (energy>=2)
                 {
                     data["energy"][a.actor]=energy-2;
-                    data["pool"]=data.value("pool",0)+2;
+                    if (data.value("inspire",false)) data["pool"]=data.value("pool",0)+2;
                     if (skill/10==3113011) data["extraNotes"]=data.value("extraNotes",0)+1;
                 }
             }
@@ -740,6 +769,7 @@ public:
             }
             data["eureka"] = eureka;
         }
+        RefreshSources(w,events);
         std::erase_if(w.battle.hand, [&](const auto& card) { return Unit(w, card.uid).dead; });
         return true;
     }

@@ -504,3 +504,7 @@ git diff --check -- app docs work/battle-analysis
 ## r95 治疗与队伍资源
 
 详见 docs/R95_MECHANICS.md 的文件清单、接入方式和客户端核验依据。Debug、Release 测试通过，窗口回归通过 90 项。薪血只统计产出，上限待核对。排除本地生成的资源映射，避免同步解包数据。
+
+
+## r96 队伍资源来源检查
+修改 stage10805.cpp 与测试 main.cpp，修复启示缺少来源复查、诺谛卡漏登记和洞知眼冲突入场发点。文件职责、配置证据及假设见 docs/R95_MECHANICS.md 末节。Debug、Release 回归通过。

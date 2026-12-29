@@ -259,6 +259,42 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 adapter->Resolve(w,{"enemy-1",222000311,"ally-1",false},0,events);
                 Check(w.mechanics.value("bloodEarned",0)==1 && w.mechanics.value("bloodRemainder",-1.0)==0,
                       "blood: 2100 self plus 30 percent of actual 3000, no overkill");
+
+                // Synthetic passive sets isolate the trigger from the character and card.
+                for (int passive:{0,31200142,31270141,31550140,31080141,31410141})
+                {
+                    catalog.characters.at("character.3125").definition["passives"]=nlohmann::json::array();
+                    catalog.characters.at("character.3030").definition["passives"]=nlohmann::json::array({passive});
+                    catalog.characters.at("character.3024").definition["passives"]=nlohmann::json::array({passive});
+                    auto gated=BuildWorldFromContent(catalog,"stage.10805",{"character.3030","character.3024","character.3125"});
+                    auto gatedRules=CreateStage10805(gated,catalog);
+                    auto& state=gated.world;
+                    auto& m=state.mechanics;
+                    Events log;
+                    m["pool"]=1;
+                    gatedRules->Begin(state,log);
+                    const bool enabled=passive==31080141 || passive==31410141;
+                    Check(m.value("inspire",false)==enabled,"resource: inspiration provider");
+                    Check(m.value("mode","")==std::string(passive==31200142?"blood":passive==31270141?"glow":
+                          passive==31550140?"eye":""),"resource: only registered passives enable team counters");
+                    Check(m.value("noteLimit",0)==(passive==31410141?8:5),"resource: card cap");
+                    int assigned=0;
+                    for (const auto& card:state.battle.hand) assigned+=card.energy;
+                    Check(assigned==(passive==31080141?7:enabled?1:0),"resource: gated distribution");
+                    auto& payer=state.battle.entities.at(2);
+                    payer.maxHp=payer.currentHp=21000;
+                    Action cost{"ally-3",31250111,"enemy-1",false};
+                    cost.payload["inspiration"]=1;
+                    gatedRules->Resolve(state,cost,0,log);
+                    Check(m.value("bloodRemainder",0.0)==(passive==31200142?2100:0),"resource: two sources count once");
+                    Check(m.value("used",0)==(enabled?1:0),"resource: reject notes without source");
+                    state.battle.entities.at(0).dead=true;
+                    state.battle.entities.at(1).dead=true;
+                    const auto before=log.size();
+                    gatedRules->AfterAllies(state,log);
+                    Check(!m.value("inspire",false) && m.value("mode","")==""
+                        && log.size()==before && m.value("used",0)==0,"resource: last provider left");
+                }
             }
             for (unsigned seed=0; seed<12; ++seed)
             {

@@ -25,3 +25,15 @@
 
 
 复查 extracted/420-lua-src 下 FightBloodPoolData 从 proto 读取 value 和 max。FightWorkCreateBloodPool333 和 FightWorkBloodPoolMaxChange334 将 effectNum1 加到上限，FightWorkBloodPoolValueChange335 将其加到当前值。FightBloodPoolView 预览限制在 0 到 max 之间。skill_eff_desc_config.lua 第 16295 至 16299 行上限说明为空，fight_const_config 未见对应系数。主动烧血全额按用户裁定，配置明确限制的是受击部分。以上为客户端反编译证据，不能代替服务端公式。
+
+
+## r96 队伍资源触发条件修订
+
+以此节为准。依据本地 4.2.0-190 的 database/characters 中 skills 的 passive 组及 effect 行。运行时按被动 ID 注册，不解析描述。app/src/engine/src/stage10805.cpp 的 RefreshSources 在回合开始、分牌前、行动边界与即兴前检查己方在场被动。普通掉血、施加状态、消耗灵光均不自动开启资源。相同累计效果只启用一次，角色各自的入场奖励单独处理。
+
+- 薪血 31200142、31250141、31260141、31610140、31670140。补登诺谛卡，仅涉及累计开关。
+- 余辉 31270141、31340140、31390140、31580141。燃烧和光晕状态独立结算。
+- 洞知眼 31550140、31590140。冲突时不发入场洞知点。
+- 启示 31080141、31130141、31170141、31410141。鹭鸶剪使单牌上限变为 8，其余默认 5。灵光与启示独立。新增消耗点时必须检查累计被动。
+
+暂定后备未上场不生效，最后一个来源离场停止累计，保留休眠的薪血、余辉、洞知数值，清除未分配和卡上启示并停止即兴。未核对原版退场行为。当前读取配置中的被动集合，未细分洞悉解锁或临时封印。app/src/tests/main.cpp 用合成被动组合隔离验证，不代表完整角色实战。
