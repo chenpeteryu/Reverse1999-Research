@@ -59,21 +59,15 @@ void Finish(Frame& frame, Events& events, const char* reason)
 void Settle(Frame& frame, Events& events)
 {
     auto& units = frame.world.battle.entities;
-    // Do not infer a disputed slot priority from container iteration order.
+    std::vector<EntityRuntime*> vacancies;
+    for (auto& unit : units)
+        if (unit.inList && unit.dead && unit.listType == "normal") vacancies.push_back(&unit);
+    std::stable_sort(vacancies.begin(), vacancies.end(), [](const auto* a, const auto* b) {
+        return a->position < b->position;
+    });
+    for (auto* slot : vacancies)
     {
-        int vacancies = 0;
-        bool hasReserve = false;
-        for (const auto& unit : units)
-        {
-            if (unit.team != "ally" || !unit.inList) continue;
-            if (unit.dead && unit.listType == "normal") ++vacancies;
-            if (!unit.dead && unit.listType == "sub") hasReserve = true;
-        }
-        Require(vacancies < 2 || !hasReserve, "UNRESOLVED_RESERVE_PRIORITY");
-    }
-    for (auto& lost : units)
-    {
-        if (!lost.inList || !lost.dead || lost.listType != "normal") continue;
+        auto& lost = *slot;
         const auto next = std::find_if(units.begin(), units.end(), [&](const auto& unit) {
             return unit.team == lost.team && unit.inList && !unit.dead && unit.listType == "sub";
         });
@@ -143,7 +137,7 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
         }
         else
         {
-            if (!action.target.empty())
+            if (frame.segment == 0 && !action.target.empty())
             {
                 auto legal = rules.Targets(world, action);
                 std::erase_if(legal, [&](const auto& id) { return !Present(world, id, ""); });
@@ -167,6 +161,12 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
         if (frame.phase == Phase::Finished || frame.cursor < queue.size()) return;
     }
     frame.cursor = 0;
+    if (ally)
+    {
+        rules.AfterAllies(world,events);
+        Settle(frame,events);
+        if (frame.phase==Phase::Finished) return;
+    }
     frame.phase = ally ? Phase::Enemies : Phase::End;
 }
 
@@ -190,7 +190,11 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
         frame.phase = Phase::Select;
         break;
     case Phase::Select:
-        frame.allies = BuildDraft(world, rules, *operations).actions;
+    {
+        auto draft = BuildDraft(world, rules, *operations);
+        Require(draft.canSubmit, "AP_REMAINING");
+        frame.allies = std::move(draft.actions);
+    }
         frame.phase = Phase::Allies;
         break;
     case Phase::Allies:
@@ -221,7 +225,8 @@ void Amount::Emit(Events& events) const
                       {"gross", gross}, {"absorbed", absorbed}, {"excess", excess}});
 }
 
-Draft PlanCards(World& world, const Json& operations, const CardRuleTable& cards)
+Draft PlanCards(World& world, const Json& operations, const CardRuleTable& cards,
+                std::vector<std::string>* moxieGains)
 {
     auto checked = ValidateCardOpers(world.battle, cards, operations);
     if (!checked.ok)
@@ -230,11 +235,20 @@ Draft PlanCards(World& world, const Json& operations, const CardRuleTable& cards
         throw std::runtime_error(issue.code + " @ " + issue.path);
     }
     Draft result;
+    if (moxieGains) *moxieGains = checked.mergeOwners;
     for (std::size_t i = 0; i < checked.resolved.size(); ++i)
     {
         const auto& op = checked.resolved[i];
+        if (moxieGains && op.operType == enum_value::kCardOpMoveCard)
+            moxieGains->push_back(op.belongToEntityId);
         if (op.operType == enum_value::kCardOpPlayCard)
-            result.actions.push_back({op.belongToEntityId, op.skillId, op.toId.value_or(""), false, operations.at(i)});
+        {
+            const SkillRuleInfo* info = cards.Find(op.skillId);
+            result.actions.push_back(
+                {op.belongToEntityId, op.skillId, op.toId.value_or(""), info != nullptr && info->isBigSkill,
+                 operations.at(i)});
+            if (op.inspiration>0) result.actions.back().payload["inspiration"]=op.inspiration;
+        }
     }
     world.battle.hand = std::move(checked.finalHand);
     world.battle.actPoint -= checked.effectiveCost;

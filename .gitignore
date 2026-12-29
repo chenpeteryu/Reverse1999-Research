@@ -27,3 +27,5 @@ tools/
 *.tar
 .env
 .env.*
+
+/app/web/local-assets-map.json

@@ -225,6 +225,8 @@ def main() -> int:
                 break
             time.sleep(0.25)
         checks.check(host_ready, "boot: control pipe reports UI state before CLI-driven flow")
+        checks.check(len(st.get("partySlots") or []) == 4,
+                     "formation: total party slots follow stage roleNum (4 for 10805)")
 
         # ---------------- preview mode ----------------
         code, st, err = ui("start-battle")

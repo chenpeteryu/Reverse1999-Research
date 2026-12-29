@@ -1,0 +1,275 @@
+# 2026-11-04 环境准备
+
+> **r94**　[资产安装、动画映射、帧序列契约和验收](docs/R94_RUNTIME_ART.md)。145 名默认角色已安装战斗骨架、头像、半身图和立绘。原版粒子效果待烘焙。下文旧版单图限制已更新。
+> **r93**　app/web/js/app.js 按顺序为每次手牌移动显示一张“移动”牌，app/web/css/style.css 显示起止位置。点击任意已选行动即撤销全部移动和出牌，恢复选择前手牌及 AP，忽略在途旧预览。提交后不能撤销。移动仍仅提交 operType=1，不生成额外技能。app/tools/local_ui_regression.py 增加混合队列及在途撤销用例。独立 Release 窗口已验证从两个槽分别撤销、预览途中撤销、连续移动两次后提交进入下一回合。
+
+> **r92**　app/web/index.html、app/web/js/app.js 统一编队入口。“进入战斗”调用 local_start，旧预览仅保留调试调用。app/tools/local_ui_regression.py 检查单一按钮，docs/ADDONS_R91.md 同步操作说明。独立 Release 窗口验证进入 select 且有手牌。
+
+> **r91 · 2026-12-29**　[扩展目录、模板和验收记录](docs/ADDONS_R91.md)。启动扫描 app/data/addons。当前 145 名角色中 37 保留专用规则，128 名支持部分直伤，16 名仅展示。已验证 37 和槲寄生混编进入训练场第二回合。下方单人限制为 r90 历史记录。
+
+> **2026-12-29 · r90**　[10805 交接、证据与文件清单](docs/R90_EVIDENCE.md)。下文 r89 的工厂缺失说明仅适用于历史版本。无夹具 local_start 已支持单人 37 对河盗。local_preview 新增 draft.canSubmit，剩余 AP 未用完且有手牌时提交返回 AP_REMAINING。其他编队未开放。
+>
+> Debug、Release 引擎测试通过，11 组原面板种子和 1 组高生命 8 回合夹具。Debug 桌面回归 75 项通过，含无夹具首轮结束及伤害分类。日志见 work/r90-final-Debug.log、work/r90-final-Release.log 和 work/r90-ui.log。构建请串行执行，曾因重复构建 Release 占用同一 obj 而失败。
+
+## 已验证
+
+- 已读取关联聊天，研究目标是配置/Lua 机制分析与后续无界面模拟器。
+- 项目位置：D:\Codex Programes\Reverse1999-Research。
+- MuMu：D:\Program Files\Netease\MuMu，实例目录 vms\MuMuPlayer-15.0-0，ADB 127.0.0.1:16384。
+- 客户端：com.shenlan.m.reverse1999.bilibili，versionName=4.0.0，versionCode=170。
+- 普通 ADB 能读取 APK 和外部 ResLib；未启用 Root。
+- APK 已导出（2,070,836,472 字节），ZIP 目录可正常读取，7483 项；SHA-256 见 original 下 manifest.json。
+- 外部资源现场约 5.3 GB；下载完成状态未知，未导出所有美术/音频资源。
+- APK 内有 24 个 assets/Android/luabytes/*.dat，另有 assets/bin/Data/Managed/Metadata/global-metadata.dat。
+- 上游 re1999-tools 固定提交 b2f2d4f27c4effe6ebae8275da732f226a159e69，LuaJIT 反编译子模块 e4552fda8bece1aa7b9ca12025179eb1b11dac1e。
+- Python 3.10 隔离环境，UnityPy、pycryptodome、LuaJIT 解析器导入通过；依赖见 requirements-lock.txt。
+- MSVC 19.38 + CMake 4.4.4，C++20 环境程序构建成功，CTest 1/1 通过。这是环境检查，不验证游戏规则。
+- Lua 包初步提取保留 9615 个文件，样本头为 LuaJIT 2；单个配置脚本反编译成功。完整 APK 有 41418 条脚本记录（包含可能重复项），本次主动停止全量提取；尚无完整批量报告。已有路径提示见 reports/lua-index.json，该索引仅覆盖较早的 4595 个样本。03_提取APK脚本.cmd 可重新全量运行并逐包保存报告。
+
+## 继续工作
+
+1. 资源下载完成后重新运行采集快照；需要完整资源时运行 02_导出完整资源.cmd。运行时采集不能证明所有文件来自同一个资源版本。
+2. 检查 Lua 批量报告中的失败项、重复 tag 覆盖和脚本路径；对配置/战斗相关脚本建立有来源的索引。
+3. 验证国服 4.0.0 的文本配置、AssetBundle、元数据格式。不能把旧版脚本的版本标注视为全格式兼容证明。
+4. 优先选择单角色/单技能，整理配置与执行逻辑，保存实战输入和输出；再实现 C++ 模型与回归测试。
+
+尚未完成：全量反编译、完整机制数据库、真实游戏战斗对照、可用战斗模拟器、策略优化器。未建立远程仓库或定时任务。
+
+## 2026-11-05 全部角色配置导出
+
+- 重新连接 MuMu，采集下载完成后的当前 configs。客户端仍为 B 站版 4.0.0 / 170；外部资源约 18 GB，文件清单 10490 项。
+- 原始配置快照：original/20261105-202715；含 SHA-256 清单。此次只采集所需配置和资源清单，未复制全部音频/美术资源。
+- 使用上游文本资源 AES 方案解密 datacfg_1..5，成功读取角色主表。
+- 仅反编译 lua_character 的字段声明用于还原 43 列表结构，未分析角色技能/战斗实现。
+- 全量保留 140 条角色记录，ID 唯一、所有行 43 列、名称非空且没有替换字符；isOnline 原值 1 共 138 条、0 共 2 条，未据此过滤。
+- 同时导出 character_data 1516 条、skin 450 条，保留原始表结构。它们是资料/皮肤记录数，并非角色人数。
+- 输出：outputs/characters 下的角色浏览.html、角色清单.md、characters.json、characters.csv，以及两份关联原始表。
+- 可重复程序：scripts/export_characters.py；读取现场 configs 后重新导出。采集历史：reports/character-export.json。
+- 完整性范围是当前客户端角色主表的全部记录；不等于服务器当前可获取角色清单。未进行全量美术提取、全量 Lua 反编译或机制验证。
+
+## 2026-11-05 角色 37 资料归档（未做机制分析）
+
+- 角色 37 的 ID 为 3066；按用户要求，仅整理数值、引用候选与代码，不解释机制或验证效果。
+- 重新采集当前 24 个 luabytes 与 9 个 configs 文件，原始副本 original/37-collection-20261105。
+- Lua 容器完整扫描：41532 条记录、20766 个 tag，两种字节码变体均按 SHA-256 保留；另有 12 个 AES 包装 PE，已解密保存，未执行或反编译。
+- 已反编译配置字段定义、fight 和 character 上下文等 3698 份 Lua，未抛异常且诊断为空；这不是语义正确性证明。
+- 解密全部 2008 张配置表保存后备归档。37 精简资料包括 30 张表、567 条直接/数值引用候选；1685 条候选引用边。全部选中行与字段定义列数一致，所有三份 ZIP CRC 检查通过。
+- 输出 outputs/37/README.md，以及 config_37、code_entrypoints、完整配置/字节码/相关反编译源码归档和来源校验记录。
+- 数值前缀与相等关系仅用于资料定位，可能包含其他用途记录，未证明依赖完整性；服务器规则不在保存范围。未分析结算逻辑、推导公式、建立模拟器或进行实战验证。
+- 复现程序 scripts/collect_37.py 与 scripts/index_37.py。
+
+## 37 四部分入口整理
+
+按用户明确分类，新增 outputs/37/四部分，分为洞悉、技能、狂想、塑造。各入口保留原始根配置、显式 ID 匹配的技能/效果记录；另保存 SkillConfig、CharacterDestinyConfig、FightConfig 等共用代码。特别澄清 lua_*.lua 是字段定义，FightQteEntityItem37 是界面代码，均不能称作完整技能执行实现。尚未还原完整战斗执行链，本次未解释机制。
+
+## 2026-12-28 角色 37 美术资产解析（4.1.0）
+
+- 用户设定长期目标：最终建立/解构可运行的游戏战斗模拟软件，支持美术资产显示和玩家交互操控，而非仅数值模拟。
+- 启动本机 MuMu 实例 0，ADB `127.0.0.1:16384` 连接成功；实时确认当前安装包由旧快照的 4.0.0 / 170 更新为 **4.1.0 / 180**（Android 15）。资源目录约 18 GB，6490 个 bundles。
+- 当前快照：`original/20261228-214032`，含 package.txt、configs（9 文件）、localhash、remote-files.txt、resource-size.txt 和哈希清单。`reports/latest-acquisition.json` 已更新到该快照。
+- 从 4.1.0 `allmanifest.dat`/`resinfo.dat`/`metainfo.dat` 验证物理 bundle 定位规则：`bundles/<MD5(logical_abName)>.dat`；计划归并出 14 个模型/Live2D 根包（9 个角色/剧情角色包 + 5 个 Live2D 包）、5 个专用特效 prefab 包和 3 个共享特效记录包。
+- 拉取 9 个角色/剧情/活动模型包及其 10 个直接依赖，共 19 个 bundle；MD5 与大小全部与 4.1.0 `resinfo.dat` 一致。原始 bundle 位于 `original/20261228-214032/bundles/`。
+- 离线解析 9 个角色包（UnityPy 1.25.4）成功：角色战斗模型为 **Spine 4.2.36** 骨骼动画（不是 3D 蒙皮网格）。导出 16 张 PNG 贴图、16 个 OBJ 辅助网格、32 个 Spine 文本资产（22 个 `.skel`、9 个 `.atlas`、1 个 Spine JSON）；22 个 `.skel` 版本均为 4.2.36。
+- 角色 37 的 6 条皮肤记录（306601/306602/306603/306604/306605/30660001）及其变体均有对应产物；`extracted/37/art/` 中 64 个导出文件校验通过，16 张贴图可完整解码，16 个 OBJ 索引有效。
+- 特效仅记录：5 个专用 prefab bundle（80 个资源）、3 个共享包中 33 条 37 资源（effects_share 2、cameraanim 8、rolestimeline 23）、11 条配置记录；未拉取或渲染特效 prefab。
+- 复现程序：`scripts/collect_37_art.py`（snapshot/plan/pull）与 `scripts/extract_37_art.py`（离线提取/校验）。说明见 `outputs/37/art/README.md`。
+- 未完成：Live2D 包拉取与解析、Spine 运行时加载/渲染、模型接入战斗界面、真实战斗规则验证。后续可单独测试 MuMu 无窗口启动方式。
+
+## 2026-12-28 角色 37 Spine 查看器
+
+- 在 `viewer/` 实现独立本地 WebGL 查看器：无 Node 依赖，使用官方 `@esotericsoftware/spine-webgl@4.2.36` IIFE 运行时与 Python 本地静态服务；不调用游戏服务器或联网服务。
+- 支持 9 个形态/变体（306601、306601_s、306602、306603、306604、306604_s、306605、30660001、ytm），其中 ytm 使用 Spine JSON，其余为 `.skel` 二进制；支持动作列表、播放/暂停、循环、速度、时间进度、骨骼调试、适配画面、滚轮缩放、拖拽平移及键盘快捷键。
+- 发现并修复早期 TextAsset 提取的二进制编码错误：UnityPy 的 `m_Script` 使用 surrogateescape 表示不可解码字节，改用 `surrogateescape` 恢复后原始字节与 Unity 对象数据一致；重跑全部提取并加入逐字节校验字段。修正后默认 306601 的 `fight.skel` 为 659790 字节（之前为错误的 996578 字节），Spine 运行时因此可正常读取。
+- 新增 `scripts/viewer_cdp.py` 与 `scripts/test_viewer.py`：通过 DevTools 协议轮询页面真正 `ready` 后取样，消除无头 Chrome 虚拟时间竞态；9/9 形态在无头 Chrome + SwiftShader WebGL 中加载成功，Spine 数据版本均为 4.2.36，动作数与骨骼数正确；输出 `outputs/37/art/viewer/viewer-test-report.json` 和 12 张验证截图。
+- 新增 `scripts/test_viewer_interactions.py`：通过 Chrome DevTools 协议真实派发指针/键盘事件，11/11 检查通过（初始加载、播放/暂停、动作按钮、下一个动作、方向键、骨骼快捷键、滚轮缩放、拖拽平移、适配视图、截图、形态切换），输出 `outputs/37/art/viewer/viewer-interaction-report.json`。
+- 查看器启动：`viewer/start_viewer.cmd` 或 `.venv\Scripts\python.exe viewer\serve.py`，地址 `http://127.0.0.1:8765/viewer/`。说明见 `viewer/README.md`。
+- 本阶段边界：查看器仅显示已提取资产，未接入战斗状态机/技能规则，未渲染特效包；Live2D 包仍未拉取。
+- 下一步需先决定架构方向（修改/克隆游戏客户端，还是继续发展独立应用），在决定前不继续推进战斗模拟器实现。
+
+## 2026-12-28 Windows 平台定位与开发交接
+
+- 平台定位：第一目标为 Windows 10/11 x64 本地桌面应用，不做安卓首发；MuMu 仅用于资源采集和原游戏表现对照，不作为性能或功能测试平台。
+- 推荐架构：Visual Studio 2022 `Debug|Release x64` 解决方案；`re1999_engine`（C++20 纯逻辑静态库）+ `re1999_cli` + `re1999_tests` + `re1999_win`（Win32 + WebView2 本地资源宿主）+ `viewer/` 演进的 WebGL/Spine 表现层。本机已确认 WebView2 Runtime 159.0.4402.78。
+- 对话分工建议：本聊天作为统筹/可行性与取证；另设 Windows 实现对话负责 `app/` 与 `viewer/` 集成，内容对话负责 `app/data/`、`app/resources/custom/` 与角色/敌人内容，并保持文件所有权分离。
+- 交接文档：`docs/HANDOFF_WINDOWS.md`，包含当前事实、架构、VS 工程约束、数据/资源规范、协作边界、M0–M4 验收标准和两段新对话启动提示。
+- 当前尚未创建 `app/` VS 工程或新战斗内核；目标继续保持 blocked，确认启动后再从 M0/M1 开始。
+
+## 2026-12-29 基础测试静态样本（敌人 180201 / 关卡 10805）
+
+- 本聊天范围限定为角色、敌人、关卡等静态配置解析，不分析战斗执行、技能效果结算或模拟器逻辑。
+- 从 4.1.0 / 180 最新快照 `original/20261228-214032` 解密 5 份 `datacfg_*.dat`，确认共 2008 张表；5 份配置与 4.0.0 归档逐文件 SHA-256 相同。字段名使用 `outputs/37/client-battle-and-schema-source.zip` 的 4.0.0 反编译字段定义，并核对 4.1.0 当前数据行宽。
+- 选定普通敌人 `json_monster[180201]`“河盗”：`json_monster_skin[640123]`、`json_monster_template[180201]`、Easy 模板 `1080201`、`json_monster_skill_template[2220003]`，并解析 6 条 `json_skill` 静态记录。
+- 选定主线关卡 `json_episode[10805]`“地狱之船” / “Waterway to Hell”：章节 `json_chapter[108]`“忧郁的热带”、`json_battle[1802]`、`json_monster_group[180201]`（5 个相同 `180201`，`bossId` 为空、无支援/替补引用）、`json_scene[254]` → `json_scene_level[25401]`；`bonus`/`reward` 在 `json_reward` 命中 `1080201`/`1080202`。
+- 输出目录：`outputs/basic-test/enemy-180201_stage-10805/`，包含 `enemy.json`、`stage.json`、`sample.json`、`records.json`、`schemas.json`、`manifest.json`、`README.md`；汇总报告为 `reports/basic-test-sample.json`。
+- 可重复程序：`scripts/export_basic_test_sample.py`。校验通过：12 张引用表行宽与主键、静态引用链、19 条记录、输出文件 SHA-256 清单。未做游戏内运行验证，也未分析战斗逻辑。
+- 保留未决项：`battle.monsterMax=3` 与怪物组 5 个槽位；`monster.passiveSkillCount=9` 与技能模板 6 个显式技能 ID；`episode.advancedBonus=1000099` 未在 `json_reward` 命中；`skillEffect` 仅保留 ID，未展开技能效果表。
+- 初版仅配置打包曾生成 7 个成员 / 24,463 字节的同名 ZIP；后续补充美术后已重建，当前产物见下方“基础测试美术提取与重打包”。
+
+## 2026-12-29 基础测试美术提取与重打包（4.2.0 / 190）
+
+- 复查 MuMu 当前客户端已更新为 **4.2.0 / 190**；采集独立快照 `original/20261229-091723`（configs 仅 `allmanifest.dat`、`assetsalias.dat`、`resinfo.dat`，无 `datacfg_*.dat`）。4.1.0 快照保留不动，静态配置样本仍为 4.1.0 / 180。
+- 版本核对：4.1.0 的敌人包 `roles/v2a2_640123_hd` 已被 4.2.0 覆盖（4.2.0 MD5 `58e03a1e4336a0d7933921d6040aca07`，4.1.0 清单 `fa5f162baaa87819609d8269bf81a4ec`）；场景根包 `scenes/v2a2_m_s254_dwehyl`（MD5 `1f026a17be86c8a371eb996f6ff6d323`）与章节普通图包 `singlebg/dungeon_basics` 和 4.1.0 逐字节一致；敌人、头像、章节锁定图来自 4.2.0。该差异已写入包内 README/art-manifest，未把两种版本静默混称同一版本。
+- 按静态配置标识定位 5 个根 bundle（敌人包 `roles/v2a2_640123_hd`、怪物头像 `singlebg/headicon_monster`、场景 `scenes/v2a2_m_s254_dwehyl`、章节普通/锁定图包）及 12 个依赖，共拉取 17 个 bundle，MD5/大小零差异；原始文件在 `original/20261229-091723/bundles/`，元数据在 `outputs/basic-test/art/`。
+- 离线提取：11 张 PNG、52 个 OBJ、3 个 Spine TextAsset（2 个 `.skel` 均为 4.2.36，1 个 `.atlas` 含 31 个区域）、24 条材质记录；场景图导出 76 个节点、59 个 MeshRenderer（含 zwrite 重复 pass）、51 个网格、7 个材质、6 张贴图。全部 PNG 可解码、OBJ 索引有效、TextAsset 原始字节校验通过；派生文件在 `extracted/basic-test/art/`。
+- 生成 `previews/preview-contact-sheet.png` 和 `previews/stage-preview-approx.png`；场景预览由提取网格与主贴图进行软件合成，采用手工预览相机并简化 alpha/fog，未应用原始 Shader、粒子、动画或游戏相机，不能当作原版运行截图。场景变换/网格/材质映射见 `art-inventories/scene-graph.json`。
+- 重打包：`outputs/basic-test/enemy-180201_stage-10805/` 现含 `assets/`、`runtime/enemy-spine/`（atlas、两个 skel、两个 PNG 同目录，可直接按图集文件名加载）、`art-inventories/`、`previews/` 与 `art-manifest.json`；`enemy.json`、`stage.json`、`sample.json` 升级为 v2 并带 `art_source`/`art` 路径。当前 ZIP 为 92 个成员、6,738,237 字节，SHA-256 `fb5bcc2bedb29e0241196772717dafa5cb8eb150a32c6d6b50a7fb07ef128649`。
+- 校验通过：包内 91 条 manifest 文件哈希、ZIP CRC/成员名/逐文件内容、图像解码、atlas 主图同名解析及报告/ZIP 哈希一致。官方 `@esotericsoftware/spine-core@4.2.36` 运行时解析两个 `.skel` 通过：fight 为 53 骨骼 / 31 插槽 / 8 个动作，ui 为 53 骨骼 / 31 插槽 / 2 个动作。可重复程序：`scripts/collect_basic_test_art.py`、`scripts/extract_basic_test_art.py`、`scripts/export_basic_test_scene_graph.py`、`scripts/assemble_basic_test_package.py`；近似预览生成脚本位于 `work/basic-test/`。未在游戏运行时验证渲染或相机/Shader。
+
+## 2026-12-29 4.2.0 / 190 全角色数据解析（145 条）
+
+- 按用户要求以 MuMu 当前安装的 B 站 Android 4.2.0 / 190 为准；快照 `original/20261229-091723` 追加 24 个 `luabytes` 容器（136,993,878 字节，位于 `luabytes/luabytes/`）。定位到 4.2.0 主配置不再是旧 datacfg：APK 内 `assets/Android/configs/datacfg_1..5.dat` 只有 partygame 表，角色/等级/技能/效果/皮肤等已迁为 `luabytes` 内 `configs/*_config.lua` 数据模块。
+- 使用 LuaJIT 反编译 + 纯字面量解析（不执行游戏字节码）：读取角色主表 145 行、等级表 691 行、技能表 26,561 行、被动表 431 行、塑造表 725 行、下一级表 104 行、皮肤表 471 行、洞悉表 546 行；4 个效果分片共 24,918 行（7233/7233/7233/3219），提取所需 1,267 个效果行。4.2.0 字段定义来自 `modules/configs/excel2json/lua_*.lua`。
+- 输出 `database/characters/4.2.0-190/`：145 个 `character_<numericId>.json`（`re1999-character` v0.1）、`index.json`、`manifest.json`、`README.md`；证据表与源模块记录在 `extracted/420-configs/`，汇总报告为 `reports/characters-420.json`。可重复程序：`scripts/export_characters_420.py`、`scripts/lua_literal.py`。
+- 口径：145 个角色全部有 120 级属性行与默认皮肤；`stats` 固定取 120 级原始行，`levelTable` 保留全部档位；`skills[]` 含 `active_1`/`active_2`/`unique`/`passive`（3135 额外含 6 条 `alternate`），共 1,444 条技能记录（1,435 个唯一技能 ID）。与 4.1.0 的 140 条相比新增 3159/3160/3161/3162/3167，无移除；当前 `isOnline=1` 141 条、`isOnline=0` 4 条（3029、3162、3999、9998），全部保留并带原始 `isOnline/version`。
+- 特殊数据未伪造、未静默修复：3135 灰调蓝逗号备选链保存到 `skillGroups.alternateGroups` 且技能组标为 `alternate`；3144 珐琅眼缺 31440112/31440113/31440122/31440123、3145 回声谣缺 31450123（4.2.0 技能表确无这些行）；3149 双生舞伶重复技能 ID 去重并在 `occurrences` 保留全部位置；3999 残留影像是 `isOnline=0/未上线` 且引用 `heroId=3028` 的技能。7 项异常全部写入角色 `sourceAnomalies`、索引与管理清单。
+- 边界：所有 145 个角色的 `art.resourceStatus="not-extracted"`、`animations={}`；这些文件未复制进 `app/data/characters/`（缺少已安装 Spine 资源包会导致引擎校验失败）。`battleLogic.status="not-supplied"`，不推导战斗公式/AI/回合规则。
+- 校验通过：147 条 manifest 文件哈希（145 个角色文件 + `index.json` + `README.md`）、角色结构/120 级属性/统计一致、技能与效果 ID 闭包、源表行锚点、索引与角色文件一致；结果见 `reports/characters-420.json`（`validation.ok=true`）。
+
+## 2026-12-29 M0 与本地核心
+
+[总 agent 交接及逐文件变更](docs/HANDOFF_M0_CORE.md)。请求校验已接入 Windows 宿主，Session 可在测试中独立推进。正式数据、机制、战斗窗口接线和统计消费者尚待接入。Debug/Release 引擎与内容测试、CLI validate 和示例回放通过，原 UI 回归 88/88。无原版实战验证。
+
+## 2026-12-29 4.2.0 / 190 美术资产批量解析（角色、手牌、图标、特效）
+
+- 本聊天在卡死会话后继续，原任务为“解析美术资产，包括角色、特效、手牌等”；未改 `app/` 数据，也未进行战斗结算或机制推导。
+- 以 `original/20261229-091723`（4.2.0 / 190）为源，从 MuMu 实例 0 只读 ADB 拉取 1875 个闭包包，快照 `bundles/` 共 3,332.5 MB，MD5/大小零差异；快照 `manifest.json` 刷新为 1,910 个文件。
+- 产物：`outputs/art-assets/4.2.0-190/`（计划、映射、覆盖率、校验、Lua 反编译配置、每包 inventory、图集预览）与 `extracted/art-assets/4.2.0-190/`（实际美术文件）；详见该目录 `README.md`。
+- 映射范围：471 个皮肤、145 个可玩角色、488 个皮肤图标字段 ID、36 个 `singlebg/fight*` 包、4 个 `sp_fight_skillcard` 手牌图集 + 3 个补充战斗图集、846 个特效 prefab + 67 个特效共享包、237 行动作特效配置。
+- 角色：649 个 role bundle 全部成功；1,299 张贴图、1,322 个 OBJ、2,612 个 Spine TextAsset（1,962 个 `.skel` 全部 4.2.36，649 个 `.atlas` 共 60,714 个 region）、11,043 条材质。145/145 个可玩角色默认皮肤均有 role bundle；466/471 个皮肤至少有一个；92 个被引用 role 根包不在 4.2.0 清单中（完整列表见 coverage.json，未补造）。
+- 图标：216 个包导出 4,787 张 Sprite；488 个皮肤字段图标 ID 中 453 个有清单资源且均至少导出一次，剩余 35 个无 manifest 匹配；5 条非图片匹配是 `room/block` 的 `.prefab`。
+- 手牌/技能图标：4 个手牌图集导出 103 个 Sprite；36 个 `singlebg/fight*` 包导出 1,028 张 Sprite；590 个 `/fight/skill/` ID 全部解析。按角色接口统计：active_1 429（3 个配置无图标）、active_2 428（3 个无图标）、unique 143（1 个无图标）、alternate 6 个全部解析；passive 有 161 个图标 ID 在 4.2.0 清单无对应资源、239 个无图标。补充的 `sp_fightpassive`、`sp_fight`、`ui_fight` 图集已解析。
+- 特效：846 个 prefab 包全部拉取并统计对象类型（550,195 个 ParticleSystem 等）；67 个共享包导出 5,221 张贴图；37 的 4 个皮肤特效包与 `v4a2_bzd` 共 5 个代表 prefab 导出 117 张贴图、844 条材质记录。皮肤→特效目录映射是版本前缀+别名启发式，未经运行时验证；未渲染 prefab/粒子/Shader。
+- 校验：`verify_art_assets_420.py` 通过，0 问题、0 警告；17,048 个提取文件、3,436.6 MB，13,114 张 PNG 可解码，1,962 个 `.skel` 均为 4.2.36，649 个 atlas 共 60,714 个 region，1,322 个 OBJ 索引有效；结果见 `outputs/art-assets/4.2.0-190/verification.json` 与 `reports/art-assets-420.json`。
+- 未完成：Live2D（340 包、1,535.0 MB，仅 `live2d.json` 索引）、特效运行时渲染/真实绑定、游戏内运行验证；不自动发布客户端资源。
+- 复现：`decompile_art_configs_420.py` → `plan_art_assets_420.py` → `pull_art_assets_420.py` → `extract_art_assets_420.py --stage roles/icons/fight/cards/effects` → `verify_art_assets_420.py` → `summarize_art_assets_420.py` → `index_live2d_420.py`。
+
+## 2026-12-29 M1 数据适配：roleNum 编队与 local::World
+
+- 按用户明确口径：我方总编队人数由关卡决定（10805 `battle.roleNum=4`，`playerMax=3` 仅表示在场槽位）；敌方总人数由关卡槽位决定（10805 `enemyTeam.slots` 5 个，`monsterMax=3` 仅表示在场槽位）。不以 `playerMax` 限制我方总编队，也不只取敌方前排。
+- 新增 `app/src/engine/include/re1999/local_world.hpp` 与 `app/src/engine/src/local_world.cpp`：`BuildWorldFromContent(ContentCatalog, stageId, partyIds)` 构建完整 `local::World`，校验关卡/编队/槽位/角色/HP，并输出明确错误码；前 `playerMax`/`monsterMax` 为 `normal` 在场单位，其余为 `sub`、`isSub=true`、`position=0`、`inList=true` 的后备。`Engine` 新增 `MaxPartySize`，`catalog`/`battle_preview` 输出 `roleNum/maxPartySize` 与成员 `reserve`。
+- 预览/编队 UI 改用关卡总编队槽位（10805=4）：`allocatePartySlots`/`compactPartySlots`、徽标/提示/角色状态同步；预览只渲染非 `reserve` 我方单位为在场 actor；旧回放 `BattleRuntimeFromPreview` 跳过 `reserve=true` 我方成员，保持“只取在场”的旧路径语义。
+- 测试：`TestLocalWorld` 覆盖 10805（1 我方 + 5 敌方槽位，敌方 3 normal + 2 sub）、合成 4 人编队（3 normal + 1 ally sub 且 `Session` 接受）、3 人编队无替补、非法 HP/错误编队/未知关卡、预览后备过滤与旧回放路径；`TestBattlePreview` 验证 4 人允许、5 人 `PARTY_TOO_LARGE`。
+- 验证：Debug/Release 构建和引擎测试通过；CLI `validate`/`replay`/`preview` 退出 0；`effects` 仍为 298/181/117（kindCounts 153/13/15/117）；`interface_art.py` 通过（3 接口、5 资源）；UI 回归 **89 passed, 0 failed**、18 张截图（新增 10805 总编队 4 槽断言）。
+- 边界：`local::World` 只组装正式数据；尚未提供生产 `local::Rules`、宿主 local 模式、独立统计窗口或界面本地执行；旧预览/回放分支与合成 UI 夹具保持原样。真实 10805 权威/实战结果仍未验证。
+
+## 2026-12-29 M1 实时统计累计核心
+
+- 新增 `app/src/engine/include/re1999/battle_statistics.hpp` 与 `app/src/engine/src/battle_statistics.cpp`：`BattleStatistics` 只消费成功 `Result.events`，按 `(matchId, revision, eventIndex)` 去重；`gross` 只累计一次，按 `source/recipient` 分列造成伤害/受到伤害/提供治疗，并按 `category` 分列造成伤害（空分类记 `unknown`）。
+- 记录护盾吸收/过量伤害/过量治疗对应的 `absorbed/excess` 分量；`RegisterEntity/RegisterEntities` 可预建双方实例零值行；`Reset(matchId)` 清空累计与去重，跨场事件返回 false 不混账。
+- `TestBattleStatistics` 覆盖 Amount 累计、分类、去重、失败 Result 忽略、场次不匹配、后续 revision 累加、空分类、JSON 输出、Reset 清空和坏事件整批拒绝。
+- 验证：Debug/Release 测试通过；该核心尚未接入宿主命令、独立统计窗口或 UI 本地战斗循环，旧预览/回放/UI 基线保持。
+
+## 2026-12-29 M1 LocalMatch 协调层
+
+- 新增 `app/src/engine/include/re1999/local_match.hpp` 与 `src/local_match.cpp`：`LocalMatch` 拥有一个 `Session` 和一个 `BattleStatistics`，构造时按世界实体注册统计零值行。
+- `Advance` 先校验场次 ID，不匹配返回 `MATCH_MISMATCH` 且不改状态；成功 `Session::Advance` 后才把提交后的 revision 与 `Result.events` 交给统计核心；失败/过期 revision 不累计。
+- `battle_session_tests.cpp` 新增 `StatRules` 与 `LocalMatch` 测试：初始行、跨场拒绝、成功 Start、过期 revision、锁队、成功行动 Amount 累计、敌方无 Amount 不改统计、空场次 ID 拒绝。
+- `LocalMatch::ToJson()` 新增宿主/UI 投影：`format:"re1999-local-match-state"`、matchId、phase、revision、reason、limit、双方容量、allies/enemies 计划、cursor/segment、statistics 与嵌套 BattleState。测试断言 Start 后 Select 阶段、revision=1、敌方 1 条预告、3 条实体/统计行。
+- 验证：Debug/Release 测试通过；尚未接入宿主 local 命令或 UI。统计核心与协调层仅为接线基础设施，不代表真实技能已可结算。
+- 研究同步：A–F 六组报告已落盘。A：费用/免费移动/简化=`BigSkillNoUseActPoint` 0 费，初始 AP 与服务端扣费仍未知（我方每角色 1 AP 仅为用户口述）；B：伤害/治疗/护盾/暴击公式客户端无，数值来自服务器；C：发牌/仪式生成/激情权威值来自服务器；D：敌方预告为回包顺序，无客户端 AI；E：实例 ID/槽位来自服务器，roleNum 语义仍待回包；F：统计需保留更多 hurtInfo 归因字段。上述未确认部分未写入生产 Rules。
+
+## 2026-12-29 回放 hurtInfo 归因字段
+
+- `battle_replay.cpp` 的 `ValidateHurtInfo`/`ApplyHurtInfo`/`HurtOutcomeJson` 扩展：保留 `hurtEffect`、`damageFromType`、`fromUid`、`skillId`、`effectId`、`configEffect`、`buffActId`、`buffUid`、`hurtMergeFlag`、`careerRestraint`、`assassinate`、`immunityFromType`；`critical` 按原版 `hurtEffect∈{3,131,268}` 推导为 bool，不信任输入 `critical`。
+- 伤害类效果（2/3/130/131/267/268/282）事件顶层输出归因字段；带 `hurtInfo` 的治疗等事件在 `hurt` 子对象输出同一组字段。`fromUid`/`buffUid` 接受 string/int，`hurtMergeFlag` 接受 bool/int 并归一化为 0/1；非法类型整包原子拒绝。
+- 不改变 HP/韧性/护盾落账，不改变 `effects` 计数。
+- 测试：新增 `hurtInfo attribution` 块验证完整字段、critical 推导、数字 fromUid/buffUid、非法类型拒绝；Debug/Release 测试与现有 UI/CLI 基线保持。
+
+## 2026-12-29 World 卡牌规则表与 ultimate 标记
+
+- `WorldBuildResult` 新增 `cards`（`CardRuleTable`）：`BuildWorldFromContent` 从同一 `ContentCatalog` 汇总双方角色技能的 `CardRuleTableFromCharacterJson` 条目，供 `PlanCards`/本地 Rules 使用；不新增数据源。
+- `local::PlanCards` 生成的 `Action.ultimate` 改为按技能 `CardRuleInfo.isBigSkill` 推导，不再恒为 false；仍沿用 `ValidateCardOpers` 的移动/出牌/合牌/费用校验。
+- 测试：10805 世界包含 30660111（非 big）、30660131（big）、222000311（非 big）、222000331（big）；`PlanCards` 对 30660131 输出 `ultimate=true`。
+
+## 2026-12-29 LocalRulesBase 可确认规则切片
+
+- 新增 `app/src/engine/include/re1999/local_rules.hpp` 与 `src/local_rules.cpp`：`LocalRulesBase` 继承 `Rules`，只实现已由客户端证据支持的 `Plan`（经 `PlanCards`）、`Controlled`（硬控 Buff feature）和 MySide `Targets`（`GetTargetCandidates`）。
+- `Controlled` 识别 `Dizzy/Charm/Petrified/Sleep/Frozen/Freeze/CastChannel` 为硬控；`Seal` 对 ultimate 为硬控、非 ultimate 返回 `UNSUPPORTED_CONTROL_FEATURE_SEAL`；`Disarm/Forbid` 返回 `UNSUPPORTED_CONTROL_FEATURE`，不静默放行。`Targets` 对敌方 actor 返回 `UNSUPPORTED_ENEMY_TARGETS`。`Begin/EnemyChoices/Resolve/End` 仍为纯虚，未伪造 AP/发牌/伤害/AI。
+- 测试 `BaseRules` 子类验证：PlanCards 规划、MySide 目标候选、敌方目标 fail-closed、Dizzy 硬控、Seal 打终极、Seal 非终极拒绝、Disarm 拒绝。
+
+## 2026-12-29 Round 88 主线/附加分离与交接包
+
+- 新增 `docs/HANDOFF_MAINLINE_LOGIC.md`：明确主线（内容适配、卡牌规则、效果回放、Session/Rules、World、LocalRulesBase）与附加功能（美术/Spine/VFX、Win32/WebView2 宿主与 UI、统计消费者/独立窗口、结算展示/奖励、资源导入工具、UI 回归）。
+- 生成 `work/Reverse1999-Mainline-Handoff-r88.zip`（571,666 字节，50 条目，49 个 MANIFEST 校验文件全通过），SHA-256 `fdf65a40a38bcf1c668e255cb01c76e58752977dba320d26c9a3263c89ef6f77`；包含 `docs/WORK_LOG_AFTER_GPT_HANDOFF.md`（从接手 GPT M0 交接到 Round 88 的工作日志）、主线源码/测试/接口与研究文档/合成回放，不含 `app/data`、`app/resources`、`app/web`、宿主/CLI/工具、原版/解包材料或构建产物。
+- 包内 README/VERSION/MANIFEST 与阻塞说明齐全；明确附加功能不需要主线完成，可并行推进美术显示、统计窗口、结算 UI、宿主接线。
+- 主线仍阻塞于 A–F 研究确认的客户端缺失边界：伤害/治疗/护盾/暴击公式、初始/连续 AP、发牌/仪式生成、敌方 AI、实例/替补优先级；`LocalRulesBase` 仅实现可确认的 Plan/Controlled/Targets，Begin/EnemyChoices/Resolve/End 仍待裁定/实现。本轮完成交接后尝试将目标置为 blocked；目标当前 `phase=paused`，blocked 只接受 active 且模型无权 resume paused goal，故实际仍为 paused（阻塞原因已写入交接文档 §8）。
+
+## 2026-12-29 原版机制研究 A–F（取证交付）
+
+- 按 `docs/仍需研究的原版机制.md` 完成 A–F 六组取证，交付 `work/battle-analysis/research-A.md` … `research-F.md`；仅新增/修改这些研究文件与两份索引文档，未改引擎、UI、共享计划或 `original/`，未动安装目录；临时查询脚本已清理。
+- 版本口径：Lua 为 4.0.0/170（`work/battle-analysis/lua-src/`）；全量配置为 `extracted/config-tables-410/`（4.0.0/170 载荷，`STATUS`/`notes-char37.md`/`notes-enemy-180201.md` 已核对与 4.1.0/180 五份 datacfg SHA-256 相同）；4.2.0/190 仅使用 `extracted/420-configs/tables/` 选定表，缺表处已列版本缺口。**全部结论为静态代码/配置证据，未进行实机/真实回包验证；未将合成夹具当原版或实战证据。**
+- A：客户端单侧 `actPoint` 初值 0，仅由服务器 `cardInfoPush`/`round.actPoint` 覆盖（`FightOperationDataMgr.lua:8,25-29`；`FightRoundData.lua:77-79`；`FightCalculateDataMgr.lua:34-46`）；普通牌 1 费/移动 1 费、免费移动 `extraMoveAct`、`isCardOpEnd` 与撤回重排路径；**简化=Buff 31280116「仪式简化」features 946→`json_buff_act[946].type=BigSkillNoUseActPoint`→`FightCardDataHelper.checkIsBigSkillCostActPoint`/`playActCost` 使大技能 0 费**；敌方真实 AP 配置例 51400211-13（红豆/绿豆/黄豆）/51400215-16/901300101/832071801；连续行动Ⅰ 306600021 features `920#1`（BuffAddActLimit）客户端无消费分支。
+- B：30660111 `damageRate=1400`、`NoBuffId(306601611)→OriginDamage(30014)`、`HasBuffId(306601611)→OriginDamageCanCrit(30015)` 两分支参数 `#400`；4.2.0 37 选中技能/等级行与基线一致但缺 Buff/行为表；客户端 `processHurtInfo` 先按 `reduceHp` 改 HP 再按 `absorbHurtParam` 扣盾/团队分摊，`damage` 不改 HP；`HEAL/HEALCRIT` 直接取 `effectNum`（溢出前值）后夹值；仓库无真实 `hurtInfo` 样本；已交付 S1–S9 最小对照样本。
+- C：发牌仅服务器快照（`beforeCards1/2`、`teamACards1/2`）经 `distribute` 覆盖/追加并 `combineCardList`；`version<4` 自动第 1 组、`version>=4` 由 59/60/233 触发；合牌整轮重扫、energy 相加；出牌/移牌/合牌 preview 基础 +1（`FightViewExPoint`/`FightEntityMO`）与大技能预扣 `getUniqueSkillPoint()` 均不改权威 `exPoint`；仪式卡生成/占槽/消耗/失效客户端无算法（服务器）；已交付 37+河盗 12 步记录与缺口。
+- D：敌方预告 `aiUseCards`/`entityAiUseCards` 原样来自服务器并按 `uid` 关联，数组顺序即显示顺序，客户端无 AI 选择/排序；`getEnemyActPoint=#aiUseCards`；河盗 6 技能候选表；控制配置眩晕 4010-12(features 401→Dizzy)、缴械 4051/4052(405→Disarm)、封印 4071-73(407→Seal)，`FightViewHandCardItemLock` 按 `effectTag`/`isBigSkill` 锁牌；受击眩晕配置例 231030193（behavior2 `1#4011`，挂载到 `json_monster[102311004]/[102311009]` 尤利西斯 `passiveSkillsEx`，经 `FightConfig:getPassiveSkills` L767-802 读入）；客户端无行动队列取消/退费代码，控制优先/逻辑取消须按本地裁定或服务器。
+- E：10805 `roleNum=4/playerMax=3/monsterMax=3`、5 个相同 180201 槽位、bossId 与四类支援空；真实实体列表/实例 ID 来自服务器 `fightData` proto，`FightEntityMO:init` 用 `info.uid`；多人多死仅一替补的槽位优先级/替补当回合行动/复活顺序客户端无规则；318 `ROUNDOFFSET`（`FightWorkRoundOffset` 改 raw maxRound+roundOffset，`getCurRoundId/getMaxRound` 减 offset）与 356 `maxRoundOffset`（仅 `FightView` 显示加）分立，4.0.0 客户端内均不影响 `isFinish` 结束判定。
+- F：原版无实时统计累计，仅 `EndFightPush.record.attackStatistics`（`FightRecordMO`/`FightStatModel`/`FightStatMO`，每角色 harm/hurt/heal/cards，仅回包展示）；`hurtInfo` 无精神/现实/本源字段（有 `damageFromType` 0..6、`hurtEffect`、critical 派生）；`DOT=35`/`REBOUND=36` 仅表现触发；拆分/合并/复制（hurtMergeFlag、reserveId、诺迪卡）为表现层不重复落账；当前本地引擎 `ValidateHurtInfo` 丢弃 `damageFromType/fromUid/skillId/buffUid/hurtEffect/hurtMergeFlag` 等，回放无法恢复的来源/学派/溢出/过量治疗/持续施加者/反伤持有者须由本地结算器保留，已交付字段映射与清单。
+- 用户 2026-12-29 口述补充（**非代码证据，单列**）：我方每角色 1 AP、连续行动额外 1 AP；简化牌不占 AP（可用选中 +1/取消 -1 等价实现）；发牌随机、同卡相邻合并最高三级并给 1 激情；移动耗 1 AP 并给牌主 1 激情。已写入 `research-A.md` §6 与 `research-C.md` §10，未改写静态证据等级。
+- 已更新 `docs/仍需研究的原版机制.md` 分派/执行状态表；后续最小取证需求（真实 10805 回包、受击反制/控制样本、318/356 样本、4.2.0 完整表）见各组报告 §5–§7。
+
+## 2026-12-29 4.2.0/190 原版 Lua 反编译与对照（补充 A–F）
+
+- 新增 `scripts/decompile_fight_420.py`：只读 `original/20261229-091723/luabytes/luabytes/*.dat`，用项目自带 LuaJIT 反编译器提取 4.2.0 战斗模块与关键 schema；不执行字节码。结果：24 个容器、3082 条目标脚本记录、**1541 个唯一模块、0 反编译错误**，输出 `extracted/420-lua-src/`（含 `manifest.json`）。
+- 新增 `scripts/extract_420_research_configs.py`：反编译并按 `lua_literal.py` 解析 15 个 4.2.0 配置数据模块（不执行 Lua），输出 `extracted/420-configs-lua/` 与 `key_rows.json`/`manifest.json`。关键配置行与 4.0 基线逐字段相同：`skill_buff` 选中 18 行、`buff_act` 8 行、`battle[1802]`、`monster_group[180201]`、`monster[180201/61412101-3]`、`monster_template[180201]`、`monster_skill_template[2220003/51400211-13/7254021/2310301]`、`rule[1001]`；`fight_const` 45 行、`card_deck_const` 6 行、`fight_next_round_get_card` 29 行、`fight_card_choice` 50 行、`fight_const_move` 1 行逐行相同。
+- 对照：4.0/4.2 同名 1511 个 fight+schema 模块中 1392 个归一化后相同、119 个有差异、4.2 新增 30 个模块；结果 `extracted/420-lua-src/_compare.json`、`_key-diffs.txt`；配置对比 `extracted/420-configs-lua/_diff_vs_410.txt`；汇总报告 `work/battle-analysis/research-420-lua-对照.md`，A–F 各报告末尾均追加「4.2.0 / 190 原版 Lua 对照补充」。
+- **4.2.0 关键新发现**：
+  - A/C：`FightCardDataHelper.playActCost` 4.2 L568-633 仍保留简化 `BigSkillNoUseActPoint` 0 费分支（L512-534/612-622），并**新增一次性 FirstActFree**（L624-630；`FightEntityMO` L1464-1477、`FightUpdateEntityMoComp` L17-26 按 `BuffFeature.FirstActFree` 重算）；合牌新增 `NotCompose=1`/`NOT_COMPOSE_UNIVERSAL=12` 限制（canCombineCard L177、canCombineWithUniversal L261-267）。
+  - B/F：**新增 `FightHealInfoData`**（`toUid/healHp/realHealHp/fromUid/reason{type,skillId,effectId,configEffect,buffUid,buffActId}`；`FightActEffectData` L99-101）；但 `FightWorkEffectHeal` L25-30 仍用 `effectNum` 加 HP，`healInfo` 仅 L52-68 用于 Narcissus 表现；`FightStatModel`/`FightStatMO`/`FightResultModel`/`FightHurtInfoData` 4.2 未变，原版仍无实时统计累计。`FightCalculateDataMgr.processHurtInfo` L48-127 仅在 L74 前新增 `OnProcessHurtInfo` 事件钩子，HP/盾顺序不变。
+  - D：`FightEnemyActionView`/`FightViewHandCardItemLock`/`FightEnemySideModel` 4.2 未变，`aiUseCards` 逻辑不变；控制 Buff 4010-12/4051-52/4071-73/4101 与 `buff_act[401/405/407/502]` 4.2 同 4.0。
+  - E：4.2 `FightModel` roundOffset L108-119、`FightWorkRoundOffset`、`playEffect356` L2456-2458、`FightView._refreshRoundUI` L305-310 均保持原式；`FightEntityDataMgr` 新增 `heroId2EntityMo` 仅按 modelId 查找，不提供替补优先级。318/356 在 4.2 客户端内仍仅显示/表现，结束看 `isFinish`。
+- 4.2 未重抽：`configs/skill_config.lua` 与 `configs/skill_effect_config_1..4.lua` 全量数据模块；敌方 2220xxx/231030193 的 4.2 skill/effect 数据行未直接核对（37 选中行已由既有导出验证一致）。所有结论仍未实机验证，未执行游戏字节码/Lua。
+## r89 主线接管与附加功能对接
+
+总 agent 负责主线与最终集成。r88 压缩包 CRC、外部 SHA-256 和 49 条清单记录已验证。工作区主线源码和测试在修改前与包一致，保留原工作树。新入口见 [接口说明](docs/LOCAL_PROTOCOL_R89.md) 和 [分工](docs/HANDOFF_EXTENSIONS_R89.md)。Debug、Release 构建、测试通过，13 帧合成联调样例一致。正式规则、WebView2 接线及实战未完成。详见工程日志 r89。
+
+## r89 附加功能 H/U/S/C/Q 落地
+
+- **H 宿主**：`app/src/win_host/main.cpp` 已分流 `local_start/local_state/local_preview/local_submit/local_step/stats_open/stats_close`，新增 `StatsWindow` 第二 WebView2 窗口、同局串行与旧 revision 防护；r90/r91 起 `CreateStage10805` 工厂接入 10805/训练场，若工厂为空仍返回 `LOCAL_RULES_UNAVAILABLE`；仅在显式 `RE1999_LOCAL_FIXTURE` 下按 request/response 配对使用合成夹具。
+- **U 主界面**：`app/web/index.html`、`js/app.js`、`css/style.css` 新增独立本地状态机；编队显示总容量/在场容量，启动后按 `state.phase` 自动推进，select 显示敌方头顶预告，手动选牌/撤回/重排发送完整 opers，`draft.remaining` 显示 AP，经预览同一序列提交；按事件演出伤害/治疗/替补/取消/结束，缺素材占位且可跳过；finished 显示“战斗结束”和最终统计，不推断胜败/奖励。
+- **S 统计**：`app/web/stats/index.html/css/js` 独立页按 `statistics.rows[].entityId` 整表替换，列 damageDealt/damageTaken/healingDone；只保留我方实体（敌方不建行），点击造成伤害展开分类（`mental`→精神，其他保留原值）；拒收不同场次与更小 revision，同 revision 不累加，我方阵亡/离场标签由宿主快照保留。
+- **C 资源**：`app/web/js/local-assets.js`、`app/tools/local_asset_map.py`、`app/web/local-assets-map.json`；覆盖 character.37、enemy.180201、stage.10805，A/E/S 与技能 1/2 为显式 synthetic 占位；缺素材/缺动画一次完成占位回调，支持取消/释放/速度缩放。
+- **Q 回归**：新增 `app/tools/local_ui_regression.py`；保留 `app/tools/ui_regression.py` 未改。当前 Debug/Release 本地/正式链路 UI 均 **90 passed, 0 failed**（8 张截图，含 10805 与训练场）；离线 `verify_trace.py` PASS；Debug/Release 引擎测试通过。
+- 其它验证：CLI `validate` exit 0；`effects` 保持 `298/181/117`（kindCounts `153/13/15/117`）；`interface_art.py` OK（3 interfaces, 5 local assets）；`local_asset_map.py --check` OK；映射生成 2 characters/1 stage。
+- 各组记录见 [docs/extensions/README.md](docs/extensions/README.md)（H/U/S/C/Q 各自文件含验证命令、待办与回退）。正式 Rules、真实数值/发牌/敌方 AI 与真实资源绑定仍未接入；本地夹具只验证一条合成路径。
+
+## 2026-12-29 统计口径：仅统计我方
+
+- 用户要求“数据统计不统计敌方”后，`LocalMatch` 构造时只对 `team=="ally"` 的实体调用 `BattleStatistics::RegisterEntity`；`BattleStatistics::Apply` 改为只更新已登记行，不再因 `rows_[id]` 为未登记敌方创建行。
+- 事件按端点分别累计：敌方→我方的伤害仍计入我方 `damageTaken`；我方→敌方的伤害计入我方 `damageDealt`；敌方→敌方/敌方自疗不产生任何统计。通用 `BattleStatistics::RegisterEntities` API 仍允许测试显式登记任意行。
+- 宿主 `UpdateLocalState` 过滤 `localState_.statistics.rows` 中 `team=="enemy"` 的行并回写响应 `state`；`BuildStatsSnapshot` 的 `entities` 也排除敌方，兼容旧夹具；UI `localFinalRows`、结束面板与 `app/web/stats/` 再按 `team` 过滤。
+- 测试更新：`battle_session_tests.cpp` 断言 LocalMatch 只有 A 一行且无 E/S；`TestBattleStatistics` 新增“仅登记我方”混合事件测试（E→A 计入 A 承伤、A→E 计入 A 输出、E 自疗忽略、无 E 行）；`local_ui_regression.py` 夹具只断言 A 行 100/80、E/S 排除，正式 10805 只保留 ally-1 行且受到伤害仍包含敌方攻击。
+- 验证：Debug/Release 构建与引擎测试通过；Debug/Release `local_ui_regression.py` 均 **90 passed, 0 failed**（8 张截图）；本轮 Debug 旧 `ui_regression.py` 为 85/4，失败为 r93“点选即撤销全部”新语义与旧脚本 interleave 旧期望不一致，不涉及统计或引擎改动。
+- 工作夹具 `work/r89-local-trace.json` 已用 `re1999_tests.exe --export-local-trace` 重新生成，统计行仅 A；包内原始 13 帧校验收据保留。截图/日志：`work/ally-stats-local-shots/`、`work/ally-stats-local-shots-release/`、`work/ally-stats-local-ui*.log`。
+
+## 2026-12-29 角色机制代码补齐（4.2.0 / 190）
+
+- 用户追问“角色机制代码部分呢？”后，补齐 4.2.0 的 `modules/logic/character/**` 204 个模块、全部 `modules/configs/excel2json/**` 2,142 个 schema 与 `SkillHelper` 1 个模块；0 反编译错误。此前 1,541 个 fight/schema 模块保留在 `extracted/420-lua-src/`；本次新增 `extracted/420-character-lua-src/`（2,347 个模块）。
+- 新增 `scripts/decompile_character_420.py`、`scripts/index_character_mechanics_420.py`、`scripts/verify_character_mechanics_420.py`；输出 `outputs/character-mechanics-420/`（README、index、character-skill-code-map、behavior/condition legend、effect-type-dispatch、entrypoints、verification）。
+- 全角色映射：145 角色 / 1,444 条技能记录 / 1,435 个唯一技能 / 1,267 个唯一效果全部解析；2,819 次 behavior 出现全部解析到 474 行 behavior 配置；2,818 次 condition 出现全部解析（含 18 个复合条件）；0 未解析。392 个 `FightEnum.EffectType` 枚举值中 220 个在 `FightStepBuilder` 有直接 work/flow 类映射；28 个关键入口带行号。
+- 37 例：`30660111` → behavior `30014 OriginDamage` / `30015 OriginDamageCanCrit`，条件 `572081 NoBuffId` / `192081 HasBuffId`；`FightEnum.lua:188` 的 `ORIGINDAMAGE=130` 经 `FightStepBuilder.lua:51` 映射到 `FightWorkOriginDamage`。
+- 口径：`modules/logic/character/**` 主要是角色资料、养成、技能描述/标签与 UI（`HeroSkillModel` 做描述富文本，不是结算）；真正战斗执行在 `modules/logic/fight/**`。客户端仍无攻防/暴击/治疗公式，behavior.type 到服务器 actEffect.effectType 的绑定需回包确认，未做游戏内运行验证。
+- 校验：`verify_character_mechanics_420.py` 通过（`ok=true`），检查 1,541 + 2,347 = 3,888 个模块文件（header/大小归一化后 0 问题）；结果见 `outputs/character-mechanics-420/verification.json`。
+
+## 2026-12-29 角色运行时动画包与 VFX 接口提案（4.2.0 / 190）
+
+- 用户指出角色美术资产不止立绘/头像，需补齐动作、骨骼动画（参考 37），并明确特效交付与接口缺口；本轮未改 `app/`，新增 `outputs/art-assets/4.2.0-190/runtime/`、`vfx/` 与 `docs/HANDOFF_CHARACTER_ANIMATION_VFX.md`。
+- 运行时角色包：649 个唯一 role bundle 复制为 `runtime/roles/<slug>/`（Spine/atlas/贴图 + manifest）；1,963 个骨架（fight 666 / room 648 / ui 648 / unknown 1）全部由项目自带官方 Spine 4.2.36 运行时解析成功（0 失败），全部识别为 4.2.36，并回写 `bones/slots/animations[{name,duration}]`；5,889 个 spine/texture 文件与原始提取副本 SHA-256 一致。
+- 皮肤与图片：471 个皮肤 manifest；145 个默认可玩角色皮肤附 `interfaceArtFragment`；465 个可玩角色皮肤均有 `avatar.png`（headicon_small）、`portrait.png`（headicon_middle）、`formation.png`（headicon_img）三张图。6 个非可玩/辅助皮肤无对应图标资源，不影响 145 个可玩角色。
+- 37 确认缺头像与编队立绘：现有 `character_37.json` 无 `portraitAssetId`/大立绘；`runtime/pilots/character_37/` 已生成按 `character.37` ID/根目录的可合并 `art` 片段与真实文件（avatar 136²、portrait 224×500、formation 1116×1947）。`runtime/pilots/character_3003/` 作为 addon 示例；现有 addons 仍只是 `headicon_middle` 单张 PNG（`art.animations={}`），需改用带 Spine 的接口资源。
+- 特效：当前接口只认 `spine`/`image`，`skills[].effectAssets` 仅预留 image 渲染。`vfx/proposed-schema.json` 提出新 `vfx` 资产（flipbook 帧序列，兼容可选 spine；Unity prefab 仅归档）、扩展 `effectAssets`（trigger/delayMs/anchor/targetScope/loop/scale/layer）、角色侧新增 `art.formationAssetId`/`art.rosterAssetId` 及可选 `nativeFacing`/`animationCatalog` 与实现触点。`vfx/pilot-37-skill1.json` 给出 37 的 `v1a4_37` 7 个 skill1 候选 prefab、27 依赖、994 ParticleSystem/154 Material 等；状态 `not-baked`，未伪造特效帧。
+- 校验：`verify_runtime_assets_420.py` 通过（`ok=true`、0 问题）；`runtime/verification.json`、报告 `reports/character-runtime-420.json`。脚本：`package_runtime_roles_420.py`、`extract_spine_metadata_420.py`、`package_runtime_characters_420.py`、`verify_runtime_assets_420.py`、`build_vfx_handoff_420.py`。
+- 口径：动画目录/骨骼数量来自官方 Spine 运行时读取的客户端资产，不等于技能动作/特效的权威绑定；`presentationAnimation` 仍为未验证提示；Live2D 仍未提取，`formation.png` 为静态大立绘。
+
+## 2026-12-29 四角色特效源包（37 / 6 / 曲娘 / 牙仙，4.2.0 / 190）
+
+- 用户要求先把 37、6、曲娘、牙仙的相关特效解析出来并按接口给出；四角色 ID：3066、3079、3083、3053。未改 `app/`，新增 `outputs/art-assets/4.2.0-190/vfx/interfaces/character_{37,3079,3083,3053}/`、`vfx/source/`、`vfx/verification.json`、`reports/portable-effects-420.json`。
+- 解析 14 个特效目录（37：`v1a4_37`/`v1a7_37_bnr`/`v2a2_37_qysc`/`v3a7_37`；6：`v1a4_6`/`v2a0_6_hshd`/`v2a7_6`/`v3a4_6`；曲娘：`v1a6_qn`/`v2a5_qn`；牙仙：`v1a2_yaxian`/`v1a5_yaxian`/`v2a3_yaxian_yjdzyc`/`v3a4_yx`），共 301 个唯一 prefab、357 张贴图、2,796 条材质记录、16,650 个 ParticleSystem。
+- 生成 408 个 `vfx` 资产（每皮肤每 prefab 一条；37=117、6=121、曲娘=69、牙仙=101，覆盖 19 个皮肤），按提案 `type:"vfx", kind:"unity-prefab", status:"not-renderable-with-webview", runtimeRequirement:"unity-particle-runtime"` 放在 `interface.effects.fragment.json` 的 `art.resources.assets`；`art.resources.files` 含 522 个包内文件的 bytes/SHA-256；`skins[].vfxAssetIds` 按 prefab 组列出；默认皮肤 `skills[].effectAssets` 合计 219 条引用（每角色 10 行）。
+- 每角色自包含 41/44/30/36 个 bundle（4 包去重 61 个，合计 151 份）及闭包；包大小 142.4/178.1/134.2/151.3 MB（合计 605.9 MB）。皮肤→目录修正：曲娘默认 `v1a6_qn`、牙仙默认 `v1a2_yaxian`；37 旧皮肤 30660001 映射 `v1a4_37` 标候选。
+- 校验：`verify_portable_effects_420.py` ok=true、0 问题；522 个包内文件 SHA-256/大小一致，151 份 bundle MD5/大小与 bundle-plan 及原始包一致，408 资产被 19 皮肤各引用一次，219 条技能引用与默认皮肤组一致；结果在 `vfx/verification.json`。脚本：`build_portable_effects_420.py`、`verify_portable_effects_420.py`。
+- 边界：仍是 `unity-prefab` 预烘焙源清单（fragment `status` = `pre-bake source manifest; not loadable by r94 flipbook validator`），未烘焙 flipbook 帧（本机只有 Unity Hub 无 Editor，未伪造帧）。**r94 接口已支持 `type:"vfx"`，但只接受 `kind:"flipbook"`**（fps/frameCount/layers 帧序列、`usage:"skill"`），本包不能直接加载，需先用 Unity 烘焙器转帧后重写资产清单。皮肤→目录、prefab 分组、技能→组均为文件名/目录名候选映射，未做游戏内或 timeline 验证。文档 `docs/HANDOFF_CHARACTER_ANIMATION_VFX.md` §6 与 `outputs/art-assets/4.2.0-190/README.md` 2.8 已更新，契约以 `docs/R94_RUNTIME_ART.md` 为准。
+
+
+## r95 治疗与队伍资源
+
+详见 docs/R95_MECHANICS.md 的文件清单、接入方式和客户端核验依据。Debug、Release 测试通过，窗口回归通过 90 项。薪血只统计产出，上限待核对。排除本地生成的资源映射，避免同步解包数据。

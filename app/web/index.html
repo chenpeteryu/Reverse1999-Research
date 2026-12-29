@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; font-src 'self'; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Reverse1999Local — 重返未来：1999 本地模拟器</title>
+  <link rel="stylesheet" href="./css/style.css">
+  <script src="./vendor/spine-webgl.js"></script>
+  <script src="./js/local-assets.js" defer></script>
+  <script src="./js/app.js" defer></script>
+</head>
+<body>
+  <div id="app" data-screen="boot">
+    <div id="backdrop" aria-hidden="true">
+      <img id="backdrop-image" alt="">
+      <div class="backdrop-tint"></div>
+      <div class="backdrop-vignette"></div>
+    </div>
+
+    <canvas id="spine-canvas" aria-label="本地 Spine 角色渲染层"></canvas>
+
+    <div id="ui">
+      <header id="topbar">
+        <div class="brand">
+          <div class="brand-mark">∞</div>
+          <div class="brand-text">
+            <div class="brand-title">REVERSE: 1999</div>
+            <div class="brand-sub">LOCAL BATTLE SIMULATION <span>·</span> WINDOWS</div>
+          </div>
+        </div>
+        <nav class="topnav" aria-label="主导航">
+          <button id="nav-stage" class="nav-btn active" type="button">关卡选择</button>
+          <button id="nav-formation" class="nav-btn" type="button">编队配置</button>
+        </nav>
+        <div class="top-status">
+          <span class="status-dot"></span>
+          <span>OFFLINE · LOCAL DATA</span>
+          <span class="top-version">v0.1</span>
+        </div>
+      </header>
+
+      <main id="screens">
+        <section id="screen-boot" class="screen screen-boot active">
+          <div class="boot-card">
+            <div class="boot-spinner"></div>
+            <div class="boot-title">正在准备本地战场</div>
+            <div class="boot-text" id="boot-status">读取接口数据与资源清单…</div>
+          </div>
+        </section>
+
+        <section id="screen-stage" class="screen" aria-label="关卡选择">
+          <div class="home-copy">
+            <div class="eyebrow">
+              <span id="stage-eyebrow-index">CHAPTER 8TH</span>
+              <span class="eyebrow-line"></span>
+              <span id="stage-eyebrow-chapter">忧郁的热带</span>
+            </div>
+            <select id="stage-picker" aria-label="选择关卡"></select>
+            <h1 id="stage-title">地狱之船</h1>
+            <div class="stage-title-en" id="stage-title-en">Waterway to Hell</div>
+            <p class="stage-desc" id="stage-desc"></p>
+            <div class="meta-chips" id="stage-meta"></div>
+            <div class="hero-actions">
+              <button id="btn-open-formation" class="btn primary" type="button">
+                配置编队 <span class="btn-arrow">→</span>
+              </button>
+              <button id="btn-stage-info" class="btn ghost" type="button">查看关卡数据</button>
+            </div>
+            <div class="home-fineprint" id="stage-fineprint"></div>
+          </div>
+
+          <aside class="stage-card" aria-label="已选关卡">
+            <div class="stage-card-glow"></div>
+            <div class="stage-card-head">
+              <span class="card-kicker">SELECTED STAGE</span>
+              <span class="card-index" id="card-episode-id">EP. 10805</span>
+            </div>
+            <div class="stage-card-main">
+              <div class="stage-cover-wrap">
+                <img id="stage-cover" alt="章节封面">
+                <div class="stage-cover-frame"></div>
+              </div>
+              <div class="stage-card-copy">
+                <div class="stage-card-chapter" id="card-chapter-name"></div>
+                <h2 id="card-stage-title"></h2>
+                <div class="stage-card-en" id="card-stage-en"></div>
+                <div class="stage-card-scene" id="card-scene"></div>
+              </div>
+            </div>
+            <ul class="stage-facts" id="stage-facts"></ul>
+            <button id="btn-card-select" class="btn primary wide" type="button">
+              以此关卡配置编队 <span class="btn-arrow">→</span>
+            </button>
+            <div class="stage-card-foot">本地配置原文载入 · 资源来自导入接口</div>
+          </aside>
+        </section>
+
+        <section id="screen-formation" class="screen" aria-label="编队配置">
+          <section class="glass-panel formation-left">
+            <div class="panel-head">
+              <div>
+                <div class="panel-kicker">SQUAD SETUP</div>
+                <h2 class="panel-title">编队配置</h2>
+              </div>
+              <div class="panel-badge" id="formation-slot-badge">0 / 3</div>
+            </div>
+            <div class="formation-stage-line">
+              <span class="dot"></span>
+              <span id="formation-stage-name"></span>
+              <span class="sep">/</span>
+              <span id="formation-enemy-summary"></span>
+            </div>
+
+            <div class="section-label"><span>我方站位</span><small>PARTY SLOTS</small></div>
+            <div id="ally-slots" class="ally-slots"></div>
+            <div class="slot-hint" id="slot-hint"></div>
+
+            <div class="section-label roster-label"><span>可用角色</span><small id="roster-count"></small></div>
+            <input id="roster-search" type="search" placeholder="搜索名字、英文名或编号" aria-label="搜索角色">
+            <div id="roster" class="roster"></div>
+
+            <div class="section-label roster-label"><span>敌方配置</span><small>ENEMY GROUP</small></div>
+            <div id="enemy-preview" class="enemy-preview"></div>
+
+            <div class="formation-actions">
+              <button id="btn-formation-back" class="btn ghost" type="button">← 关卡选择</button>
+              <button id="btn-start-battle" class="btn primary" type="button">
+                进入战斗 <span class="btn-arrow">→</span>
+              </button>
+            </div>
+            <div id="local-battle-status" class="local-battle-status" role="status"></div>
+          </section>
+
+          <div class="formation-spacer" aria-hidden="true"></div>
+
+          <section class="glass-panel formation-right">
+            <div id="character-detail"></div>
+          </section>
+        </section>
+
+        <section id="screen-battle" class="screen" aria-label="战斗预览">
+          <!-- 原版布局参照：左上轮次/回合/敌我情报；敌左我右；顶部中央出牌槽；底部右下手牌。 -->
+          <div class="btl-topleft">
+            <div class="btl-bar btl-round-bar">
+              <span>轮次:<b id="battle-wave-current">1</b>/<b id="battle-wave-max">1</b></span>
+              <span>回合:<b id="battle-round-current">1</b>/<b id="battle-round-max">20</b></span>
+            </div>
+            <button id="btn-battle-intel" class="btl-bar btl-intel-btn" type="button" title="查看敌我情报与接口证据">
+              <span>敌我情报</span>
+              <svg class="btl-magnifier" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M15.2 15.2 21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
+            <div class="btl-field-chip" id="battle-field-chip">关卡机制 · 待解析</div>
+          </div>
+
+          <div class="btl-topright">
+            <button id="btn-battle-data" class="btl-icon-btn" type="button" title="接口与证据">≡<span>数据</span></button>
+            <button id="btn-battle-stats" class="btl-icon-btn" type="button" title="打开/关闭独立统计窗口" disabled>▥<span>统计</span></button>
+            <button id="btn-battle-formation" class="btl-icon-btn" type="button" title="返回编队">⇆<span>编队</span></button>
+            <button id="btn-battle-stage" class="btl-icon-btn" type="button" title="关卡选择">▣<span>关卡</span></button>
+          </div>
+
+          <div class="btl-slots-wrap">
+            <div id="battle-slots" class="btl-slots" role="group" aria-label="出牌槽"></div>
+            <div class="btl-preview-note" id="battle-phase-pill">战备预览 · 未执行回合</div>
+            <button id="btn-skip-presentation" class="btn ghost small local-skip" type="button" hidden>跳过演出</button>
+          </div>
+
+          <div id="actor-hud-layer"></div>
+          <div id="local-placeholder-layer" class="local-placeholder-layer" aria-hidden="true"></div>
+          <div id="battle-effect-layer" class="btl-effect-layer" aria-hidden="true"></div>
+
+          <div class="btl-phase-banner" id="battle-phase-banner" hidden>
+            <div class="btl-phase-title" id="battle-phase-title"></div>
+            <div class="btl-phase-sub" id="battle-phase-sub"></div>
+          </div>
+
+          <div class="btl-deck-area" aria-hidden="true">
+            <div class="btl-deck-star">✦</div>
+            <div class="btl-deck-pile"><i></i><i></i><i></i><i></i></div>
+            <div class="btl-deck-symbols"><span class="btl-deck-ring"></span><span class="btl-deck-tri"></span></div>
+          </div>
+
+          <div class="btl-hand-area">
+            <div id="battle-hand" class="btl-hand" role="group" aria-label="手牌（技能卡面预览）"></div>
+          </div>
+
+          <div class="btl-submit-wrap">
+            <button id="btn-battle-submit" class="btl-submit-btn" type="button" disabled
+                    title="提交已选行动意图：原版由服务器结算，本地战斗逻辑未接入">提交</button>
+            <div class="btl-submit-hint" id="battle-submit-hint">选牌入槽 → 提交行动</div>
+          </div>
+
+          <div class="battle-log" id="battle-log" hidden></div>
+
+          <div class="btl-result" id="battle-result" hidden role="dialog" aria-modal="true" aria-labelledby="result-title">
+            <div class="btl-result-card">
+              <div class="btl-result-kicker" id="result-kicker">BATTLE RESULT · 权威回放结算展示</div>
+              <h2 class="btl-result-title" id="result-title">—</h2>
+              <div class="btl-result-sub" id="result-sub">—</div>
+              <div class="btl-result-summary" id="result-summary">—</div>
+              <div class="btl-result-settlement" id="result-settlement" hidden></div>
+              <p class="btl-result-note" id="result-note">通用初版结算展示：结果、回合与存亡直接取自 BattleState / RoundPacket；未计算奖励，关卡专属结算界面后续接入。当前战斗状态由合成协议夹具回放得到，不代表原版游戏实际结果。</p>
+              <div class="btl-result-actions">
+                <button id="btn-result-stats" class="btn ghost small" type="button">打开统计窗口</button>
+                <button id="btn-result-formation" class="btn ghost small" type="button">返回编队</button>
+                <button id="btn-result-stage" class="btn primary small" type="button">关卡选择 →</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-backdrop" data-close-modal></div>
+      <div class="modal-panel">
+        <div class="modal-head">
+          <div>
+            <div class="panel-kicker">LOCAL EVIDENCE</div>
+            <h2 id="modal-title"></h2>
+          </div>
+          <button id="modal-close" class="icon-btn" type="button" aria-label="关闭">×</button>
+        </div>
+        <div id="modal-body" class="modal-body"></div>
+      </div>
+    </div>
+
+    <div id="global-loading" class="global-loading" hidden>
+      <div class="boot-spinner small"></div>
+      <span id="global-loading-text">载入中…</span>
+    </div>
+  </div>
+</body>
+</html>

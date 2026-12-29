@@ -19,6 +19,7 @@ struct Draft
 {
     std::vector<Action> actions;
     std::int64_t remaining = 0;
+    bool canSubmit = true;
 };
 
 struct World
@@ -32,7 +33,8 @@ struct World
 };
 
 // Composition boundary: stage, party and monster adapters supply World, never raw files here.
-[[nodiscard]] Draft PlanCards(World&, const Json& operations, const CardRuleTable&);
+[[nodiscard]] Draft PlanCards(World&, const Json& operations, const CardRuleTable&,
+                              std::vector<std::string>* moxieGains = nullptr);
 
 struct Frame
 {
@@ -75,6 +77,7 @@ struct Rules
     virtual std::vector<std::string> Targets(const World&, const Action&) const = 0;
     // Resolve one interruptible unit including its reactions. True ends this action.
     virtual bool Resolve(World&, const Action&, std::size_t segment, Events&) const = 0;
+    virtual void AfterAllies(World&, Events&) const {}
     virtual void End(World&, Events&) const = 0;
 };
 

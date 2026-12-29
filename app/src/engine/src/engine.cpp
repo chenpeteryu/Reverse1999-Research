@@ -1,4 +1,5 @@
 #include "re1999/engine.hpp"
+#include "re1999/support.hpp"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -10,6 +11,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <system_error>
@@ -289,6 +291,256 @@ Json StatsForClient(const Json& stats)
     return copy;
 }
 
+bool BindVisuals(CharacterDef& c, const Json& art, const ResourceRegistry& registry,
+                 Diagnostics& diagnostics, const std::string& label)
+{
+    auto owned = [&](const std::string& id, const char* type, const char* usage) {
+        const auto* asset=registry.Find(id);
+        return asset && asset->sourceInterface==c.id && asset->type==type &&
+               (!usage || asset->usage==usage);
+    };
+    c.battleAssetId=GetStringOr(art,"battleAssetId");
+    c.portraitAssetId=GetStringOr(art,"portraitAssetId");
+    c.formationAssetId=GetStringOr(art,"formationAssetId");
+    c.rosterAssetId=GetStringOr(art,"rosterAssetId");
+    c.nativeFacing=GetStringOr(art,"nativeFacing","unknown");
+    if (!owned(c.battleAssetId,"spine",nullptr) ||
+        (!c.portraitAssetId.empty() && !owned(c.portraitAssetId,"image",nullptr)) ||
+        (!c.formationAssetId.empty() && !owned(c.formationAssetId,"image","formation")) ||
+        (!c.rosterAssetId.empty() && !owned(c.rosterAssetId,"image","roster")) ||
+        (c.nativeFacing!="unknown" && c.nativeFacing!="left" && c.nativeFacing!="right"))
+    {
+        diagnostics.Add("INTERFACE_ART_ASSET_REF",label,"invalid local art reference, usage or nativeFacing");
+        return false;
+    }
+    if (art.contains("animations") && art.at("animations").is_object()) c.animations=art.at("animations");
+    for (const auto& skill:c.skills)
+    {
+        if (!skill.raw.contains("effectAssets")) continue;
+        const auto& effects=skill.raw.at("effectAssets");
+        if (!effects.is_array()) { diagnostics.Add("INVALID_EFFECTS",label,"expected effectAssets array"); return false; }
+        for (const auto& fx:effects)
+        {
+            const auto id=GetStringOr(fx,"assetId");
+            if (!owned(id,"image",nullptr) && !owned(id,"vfx","skill"))
+            {
+                diagnostics.Add("INVALID_EFFECTS",label,"expected local image or skill vfx: "+id);
+                return false;
+            }
+        }
+    }
+    if (art.contains("animationCatalog"))
+    {
+        c.animationCatalog=art.at("animationCatalog");
+        if (!c.animationCatalog.contains(c.battleAssetId) ||
+            !c.animationCatalog.at(c.battleAssetId).contains("animations") ||
+            !c.animationCatalog.at(c.battleAssetId).at("animations").is_array())
+        {
+            diagnostics.Add("INTERFACE_ART_INVALID",label,"missing battle animation catalog");
+            return false;
+        }
+        std::set<std::string> names;
+        for (const auto& anim:c.animationCatalog.at(c.battleAssetId).at("animations"))
+            names.insert(GetStringOr(anim,"name"));
+        for (auto& skill:c.skills)
+        {
+            if (skill.presentationAnimation.empty() && c.animations.is_object())
+            {
+                const auto field=skill.group=="active_1" ? "skill1" : skill.group=="active_2" ? "skill2" :
+                    skill.group=="unique" ? "unique" : "";
+                if (*field) skill.presentationAnimation=GetStringOr(c.animations,field);
+            }
+            if (!names.contains(skill.presentationAnimation)) skill.presentationAnimation.clear();
+        }
+    }
+    return true;
+}
+
+// Data-only extensions. Resolve stage references after all actors have loaded.
+void LoadAddons(const std::filesystem::path& dir, ContentCatalog& catalog, ResourceRegistry& registry, Diagnostics& diagnostics)
+{
+    std::set<int> used{30660181};
+    for (const auto& [key, c] : catalog.characters)
+        for (const auto& skill : c.skills) used.insert(static_cast<int>(skill.id));
+    std::vector<std::pair<std::string, Json>> stages;
+    for (const auto& file : SortedJsonFiles(dir))
+    {
+        const auto label = "data/addons/" + file.filename().string();
+        const auto doc = ReadJsonFile(file, diagnostics, label);
+        if (!doc) continue;
+        try
+        {
+            const auto& d = *doc;
+            if (d.at("format") == "re1999-character")
+            {
+                CharacterDef c;
+                c.numericId = GetInt64Or(d,"numericId");
+                c.id = "character." + std::to_string(c.numericId);
+                c.name = d.at("name").get<std::string>();
+                c.nameEn = GetStringOr(d,"nameEn");
+                c.team = "ally";
+                if (d.at("team")!="ally" || d.at("schemaVersion")!="0.1" || d.at("id")!=c.id ||
+                    c.numericId<=0 || catalog.characters.contains(c.id) || c.numericId==3066)
+                    throw std::runtime_error("invalid or duplicate character (3066 already installed as 37)");
+                c.stats = d.at("stats");
+                for (auto key : {"maxHp","attack","defense","mdefense"})
+                    if (GetInt64Or(c.stats,key,-1)<0 || GetInt64Or(c.stats,"maxHp")<=0) throw std::runtime_error("invalid stats");
+                c.definition = {{"identity",d.at("identity")},{"skills",Json::array()}};
+                bool eligible = d.at("identity").at("uniqueSkillPoint")=="0#5" &&
+                    d.at("identity").at("isOnline")=="1";
+                c.definition["passives"]=Json::array();
+                bool hasDamage = false;
+                std::set<std::string> groups;
+                std::set<int> ids;
+                for (const auto& src : d.at("skills"))
+                {
+                    CharacterSkill skill;
+                    skill.group=src.at("group").get<std::string>();
+                    if (skill.group=="passive") c.definition["passives"].push_back(GetInt64Or(src,"id"));
+                    if (skill.group!="active_1" && skill.group!="active_2" && skill.group!="unique") continue;
+                    skill.id=GetInt64Or(src,"id");
+                    skill.rank=GetInt64Or(src,"rank");
+                    skill.name=GetStringOr(src,"name");
+                    skill.description=GetStringOr(src,"description");
+                    skill.skillEffect=GetInt64Or(src,"skillEffect");
+                    const auto& effect=src.at("effect");
+                    const auto target=GetStringOr(effect,"logicTarget");
+                    const bool mental=skill.description.find("精神创伤")!=std::string::npos;
+                    const bool physical=skill.description.find("现实创伤")!=std::string::npos;
+                    const bool hit=GetInt64Or(effect,"targetLimit")==1 && GetInt64Or(effect,"damageRate")>0 &&
+                        (target=="1" || target=="201" || target=="202") && mental!=physical;
+                    const auto support = battle::local::SupportFor(skill.id);
+                    const bool extra = support.target != battle::local::Support::None;
+                    const auto field=GetStringOr(effect,"behavior1");
+                    const int circle=field=="50019#10002" ? 10002 : field=="50019#10004" ? 10004 :
+                        field=="50019#22100003" ? 22100003 : field=="50019#10006" ? 10006 : 0;
+                    hasDamage |= hit || extra || circle;
+                    if (skill.id<=0 || skill.id>2000000000 || !ids.insert(static_cast<int>(skill.id)).second)
+                        throw std::runtime_error("invalid skill id");
+                    if (skill.rank==1 || skill.group=="unique") groups.insert(skill.group);
+                    skill.raw={{"id",skill.id},{"rank",skill.rank},{"group",skill.group},
+                        {"isBigSkill",skill.group=="unique"},{"nextSkillId",GetInt64Or(src,"nextSkillId")},
+                        {"bigSkillPoint",GetInt64Or(src,"bigSkillPoint")},
+                        {"effect",{{"damageRate",hit ? GetInt64Or(effect,"damageRate") : 0},
+                            {"targetLimit",GetInt64Or(effect,"targetLimit")},{"logicTarget",target},
+                            {"damageType",mental ? "mental" : "reality"}}}};
+                    if (src.contains("effectAssets")) skill.raw["effectAssets"]=src.at("effectAssets");
+                    skill.raw["circle"]=circle;
+                    skill.description=(skill.id/10==3127012 ? "【护盾】" : circle ? "【术阵·部分效果】" : extra ? "【部分效果】" : hit ? "【仅直伤】" : "【效果未实现】")+skill.description;
+                    c.skills.push_back(skill);
+                    c.definition["skills"].push_back(skill.raw);
+                }
+                eligible=eligible && groups.size()==3 && hasDamage;
+                if (eligible)
+                {
+                    for (int id : ids) if (used.contains(id)) throw std::runtime_error("duplicate skill id");
+                    used.insert(ids.begin(),ids.end());
+                }
+                else c.definition["skills"]=Json::array();
+                if (d.contains("art") && d.at("art").contains("resources"))
+                {
+                    const auto& art=d.at("art");
+                    if (!registry.AddInterfaceResources(art.at("resources"),dir.parent_path().parent_path()/"resources",
+                                                       c.id,label,diagnostics) ||
+                        !BindVisuals(c,art,registry,diagnostics,label)) continue;
+                }
+                c.battleLogicStatus=eligible ? "partial" : "catalog-only";
+                catalog.characters.emplace(c.id,std::move(c));
+                continue;
+            }
+            if (d.at("format") != "local-v1") throw std::runtime_error("expected local-v1");
+            if (d.at("kind") == "stage") { stages.emplace_back(label, d); continue; }
+            CharacterDef c;
+            c.team = d.at("kind").get<std::string>();
+            c.name = d.at("name").get<std::string>();
+            const auto number = GetInt64Or(d, "number");
+            if ((c.team != "ally" && c.team != "enemy") || c.name.empty() || number < 1 || number > 99999999)
+                throw std::runtime_error("invalid kind/name/number");
+            c.numericId = number;
+            c.id = (c.team == "ally" ? "character." : "enemy.") + std::to_string(number);
+            if (catalog.characters.contains(c.id)) throw std::runtime_error("duplicate " + c.id);
+            c.stats = d.at("stats");
+            for (auto field : {"maxHp","attack","defense","mdefense"})
+            {
+                auto n = GetInt64Or(c.stats, field, -1);
+                if (n < 0 || n > 100000000 || (n == 0 && std::string(field)=="maxHp"))
+                    throw std::runtime_error(std::string("invalid stats.") + field);
+            }
+            const auto base = GetInt64Or(d,"skillBase");
+            const auto& groups = d.at("skills");
+            if (!groups.is_array() || groups.size()!=3 || base<1 || base>2000000000)
+                throw std::runtime_error("expected skillBase and three skills");
+            c.definition = d;
+            c.definition["skills"] = Json::array();
+            for (int i=0; i<7; ++i)
+            {
+                CharacterSkill skill;
+                skill.id = base+i;
+                if (used.contains(static_cast<int>(skill.id))) throw std::runtime_error("duplicate skill id");
+                const auto& g = groups.at(i/3);
+                skill.name = g.at("name").get<std::string>();
+                skill.rank = i%3+1;
+                skill.group = i==6 ? "unique" : i<3 ? "active_1" : "active_2";
+                const auto type = g.at("type").get<std::string>();
+                const auto& rates = g.at("rates");
+                if (skill.name.empty() || (type!="mental" && type!="reality") || !rates.is_array() ||
+                    rates.size()!=(i==6 ? 1u : 3u) || !rates.at(i%3).is_number_integer())
+                    throw std::runtime_error("invalid skill name/type/rates");
+                const auto rate = rates.at(i%3).get<std::int64_t>();
+                if (rate<=0 || rate>100000) throw std::runtime_error("invalid skill multiplier");
+                skill.description = type + " x " + std::to_string(rate/1000.0);
+                skill.raw = {{"id",skill.id},{"rank",skill.rank},{"name",skill.name},{"group",skill.group},
+                    {"isBigSkill",i==6},{"bigSkillPoint",i==6 ? 5 : 0},{"nextSkillId",i<6 && i%3!=2 ? skill.id+1 : 0},
+                    {"effect",{{"targetLimit",1},{"logicTarget","1"},{"damageRate",rate},{"damageType",type}}}};
+                c.definition["skills"].push_back(skill.raw);
+                c.skills.push_back(skill);
+            }
+            if (d.contains("artFrom"))
+            {
+                const auto& source = catalog.characters.at(d.at("artFrom").get<std::string>());
+                if (source.definition.contains("skillBase")) throw std::runtime_error("artFrom requires installed art");
+                c.battleAssetId = source.battleAssetId;
+                c.portraitAssetId = source.portraitAssetId;
+                c.animations = source.animations;
+            }
+            c.battleLogicStatus = "local-v1";
+            for (const auto& skill : c.skills) used.insert(static_cast<int>(skill.id));
+            catalog.characters.emplace(c.id,std::move(c));
+        }
+        catch (const std::exception& e) { diagnostics.Add("ADDON_UNIT", label, e.what()); }
+    }
+    for (const auto& [label,d] : stages)
+    {
+        try
+        {
+            StageDef stage;
+            stage.id = d.at("id").get<std::string>();
+            stage.name = d.at("name").get<std::string>();
+            stage.playerMax = GetInt64Or(d,"playerMax");
+            stage.roleNum = GetInt64Or(d,"roleNum",stage.playerMax);
+            stage.monsterMax = GetInt64Or(d,"monsterMax");
+            stage.maxRound = GetInt64Or(d,"maxRound");
+            const auto& enemies = d.at("enemies");
+            if (!stage.id.starts_with("stage.") || stage.id.size()<=6 || catalog.stages.contains(stage.id) ||
+                stage.name.empty() || stage.playerMax<1 || stage.playerMax>4 ||
+                !(stage.roleNum==stage.playerMax || (stage.playerMax==3 && stage.roleNum==4)) ||
+                stage.monsterMax<1 || stage.monsterMax>4 || stage.maxRound<1 || stage.maxRound>999 ||
+                !enemies.is_array() || enemies.empty() || enemies.size()>64)
+                throw std::runtime_error("invalid stage id, limits or enemies");
+            for (const auto& id : enemies)
+            {
+                auto key = id.get<std::string>();
+                const auto found = catalog.characters.find(key);
+                if (found==catalog.characters.end() || found->second.team!="enemy")
+                    throw std::runtime_error("invalid enemy " + key);
+                stage.enemySlots.push_back({static_cast<std::int64_t>(stage.enemySlots.size()+1),found->second.numericId,key});
+            }
+            stage.definition = d;
+            catalog.stages.emplace(stage.id,std::move(stage));
+        }
+        catch (const std::exception& e) { diagnostics.Add("ADDON_STAGE", label, e.what()); }
+    }
+}
 } // namespace
 
 void Diagnostics::Add(std::string code, std::string path, std::string message)
@@ -349,6 +601,14 @@ Json ResolvedAsset::ToWebJson() const
     else if (type == "image")
     {
         result["path"] = JoinResourcePath(packRelativeDirectory, manifestAsset.value("path", ""));
+    }
+    if (type=="vfx")
+    {
+        for (const auto key:{"fps","frameCount","durationMs","loop","blend","anchor","layers","kind"})
+            if (manifestAsset.contains(key)) result[key]=manifestAsset.at(key);
+        for (auto& layer:result.at("layers"))
+            for (auto& frame:layer.at("frames"))
+                frame=JoinResourcePath(packRelativeDirectory,frame.get<std::string>());
     }
     if (!sourceInterface.empty())
     {
@@ -672,6 +932,35 @@ bool ResourceRegistry::AddInterfaceResources(const Json& resources, const std::f
         {
             requireFile(GetStringOr(assetJson, "path"), "path");
         }
+        else if (asset.type=="vfx")
+        {
+            const auto fps=GetInt64Or(assetJson,"fps");
+            const auto count=GetInt64Or(assetJson,"frameCount");
+            const auto layers=assetJson.find("layers");
+            if (asset.usage!="skill" || GetStringOr(assetJson,"kind")!="flipbook" ||
+                fps<1 || fps>240 || count<1 || count>4096 || layers==assetJson.end() ||
+                !layers->is_array() || layers->empty() || layers->size()>16)
+            {
+                fail("INVALID_FLIPBOOK","invalid flipbook metadata: "+asset.id);
+                continue;
+            }
+            for (const auto& layer:*layers)
+            {
+                if (!layer.contains("frames") || !layer.at("frames").is_array() ||
+                    layer.at("frames").size()!=static_cast<std::size_t>(count))
+                {
+                    fail("INVALID_FLIPBOOK","frame count mismatch: "+asset.id);
+                    referencesOk=false;
+                    break;
+                }
+                for (const auto& frame:layer.at("frames"))
+                {
+                    const auto path=frame.is_string()?frame.get<std::string>():"";
+                    requireFile(path,"frames");
+                    if (!path.ends_with(".png")) { fail("INVALID_FLIPBOOK","expected PNG"); referencesOk=false; }
+                }
+            }
+        }
         else
         {
             diagnostics.Add("RESOURCE_UNSUPPORTED_ASSET", at, "unsupported asset type: " + asset.type);
@@ -690,6 +979,16 @@ bool ResourceRegistry::AddInterfaceResources(const Json& resources, const std::f
     }
     interfaceRoots_.push_back(rootKey);
     return true;
+}
+
+int MaxPartySize(const StageDef& stage)
+{
+    const std::int64_t requested = stage.roleNum > 0 ? stage.roleNum : stage.playerMax;
+    if (requested <= 0 || requested > std::numeric_limits<int>::max())
+    {
+        return 0;
+    }
+    return static_cast<int>(requested);
 }
 
 bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics)
@@ -835,6 +1134,7 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
         {
             character.verification = GetStringOr(*trace, "verification");
         }
+        if (!BindVisuals(character,*art,resources_,diagnostics,label)) continue;
         character.definition = *document;
         content_.characters.emplace(character.id, std::move(character));
     }
@@ -1008,6 +1308,7 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
         content_.stages.emplace(stage.id, std::move(stage));
     }
 
+    LoadAddons(root_ / "data" / "addons", content_, resources_, diagnostics);
     if (content_.characters.empty())
     {
         diagnostics.Add("CONTENT_EMPTY", "data/characters", "no valid character definitions loaded");
@@ -1018,10 +1319,10 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
     }
 
     notices_ = {
-        "战斗逻辑接口尚未导入：原版客户端只收集操作并回放服务器下发的 fightStep/actEffect，当前工程不会伪造伤害、AI、胜利条件或回合结果。",
-        "本界面为工程初版：可使用已导入的关卡、角色、美术与有效编队进入战备预览；正式战斗需接入原版权威逻辑包。",
+        "本地战斗使用研究规则。原版客户端的服务器结算不可用，战备预览只展示意图。",
+        "从 data/addons 读取扩展。仅直伤角色不结算额外机制，特殊资源或缺少可用技能的角色只展示。",
         "关卡 10805 背景为其他对话提供的近似预览图，不是原版实时截图；BGM/环境音仅保留原始 ID，音频文件尚未导入。",
-        "角色 37 与河盗的数值为客户端配置原始记录（37 取 120 级行）；未应用洞悉、共鸣、心相、塑造或服务器运行时加成。",
+        "角色以本地配置面板为基础。37 单独处理部分洞悉效果，尚未接入完整养成系统。",
     };
     return diagnostics.Empty();
 }
@@ -1111,6 +1412,10 @@ Json Engine::BuildCatalogMessage() const
                 {"timeline", skill.timeline},
                 {"skillEffect", skill.skillEffect},
                 {"description", skill.description},
+                {"effectAssets", skill.raw.value("effectAssets",Json::array())},
+                {"allyTarget",battle::local::SupportFor(skill.id).target==battle::local::Support::Selected},
+                {"selfTarget",skill.raw.contains("effect") && skill.raw.at("effect").is_object() &&
+                    GetInt64Or(skill.raw.at("effect"),"targetLimit")==2},
                 {"presentationAnimation", skill.presentationAnimation},
             });
         }
@@ -1124,8 +1429,14 @@ Json Engine::BuildCatalogMessage() const
             {"skills", std::move(skills)},
             {"battleAssetId", character.battleAssetId},
             {"portraitAssetId", character.portraitAssetId},
+            {"formationAssetId", character.formationAssetId},
+            {"rosterAssetId", character.rosterAssetId},
+            {"nativeFacing", character.nativeFacing},
+            {"animationCatalog", character.animationCatalog},
             {"animations", character.animations},
-            {"battleLogicStatus", character.battleLogicStatus},
+            {"battleLogicStatus", character.id=="character.37" ? "research-37" : character.battleLogicStatus},
+            {"addonIcon", (character.battleLogicStatus=="partial" || character.battleLogicStatus=="catalog-only" ||
+                character.battleLogicStatus=="local-v1") && std::filesystem::is_regular_file(root_ / "data" / "addons" / (character.id+".png"))},
             {"verification", character.verification},
         };
         if (!character.statsEasy.is_null() && character.statsEasy.is_object())
@@ -1177,6 +1488,7 @@ Json Engine::BuildCatalogMessage() const
             {"playerMax", stage.playerMax},
             {"monsterMax", stage.monsterMax},
             {"roleNum", stage.roleNum},
+            {"maxPartySize", MaxPartySize(stage)},
             {"enemySlots", std::move(slots)},
             {"bgm", {{"rawId", stage.bgmRawId}, {"assetId", stage.bgmAssetId}, {"status", stage.bgmStatus}}},
             {"ambientSound",
@@ -1219,12 +1531,20 @@ Json Engine::BuildBattlePreviewMessage(const std::string& stageId,
                     {"message", "编队不能为空"}};
     }
     const StageDef& stage = stageIt->second;
-    if (static_cast<std::int64_t>(partyIds.size()) > stage.playerMax)
+    const int maxPartySize = MaxPartySize(stage);
+    if (maxPartySize <= 0)
+    {
+        return Json{{"protocol", 1},
+                    {"type", "host_error"},
+                    {"code", "INVALID_STAGE_CONFIG"},
+                    {"message", "关卡缺少有效的总编队上限（roleNum/playerMax）"}};
+    }
+    if (partyIds.size() > static_cast<std::size_t>(maxPartySize))
     {
         return Json{{"protocol", 1},
                     {"type", "host_error"},
                     {"code", "PARTY_TOO_LARGE"},
-                    {"message", "队伍人数超过关卡 playerMax"}};
+                    {"message", "队伍人数超过关卡总编队上限 roleNum"}};
     }
     std::set<std::string> unique;
     for (const auto& id : partyIds)
@@ -1257,6 +1577,10 @@ Json Engine::BuildBattlePreviewMessage(const std::string& stageId,
             {"defense", GetInt64Or(character.stats, "defense")},
             {"battleAssetId", character.battleAssetId},
             {"portraitAssetId", character.portraitAssetId},
+            {"formationAssetId", character.formationAssetId},
+            {"rosterAssetId", character.rosterAssetId},
+            {"nativeFacing", character.nativeFacing},
+            {"animationCatalog", character.animationCatalog},
             {"animations", character.animations},
         };
         if (const auto identity = character.definition.find("identity");
@@ -1274,8 +1598,10 @@ Json Engine::BuildBattlePreviewMessage(const std::string& stageId,
     int partyIndex = 1;
     for (const auto& id : partyIds)
     {
-        party.push_back(actorJson(content_.characters.at(id), "ally-" + std::to_string(partyIndex),
-                                  partyIndex, "ally"));
+        Json actor = actorJson(content_.characters.at(id), "ally-" + std::to_string(partyIndex),
+                               partyIndex, "ally");
+        actor["reserve"] = partyIndex > stage.playerMax;
+        party.push_back(std::move(actor));
         ++partyIndex;
     }
     Json enemies = Json::array();
@@ -1284,6 +1610,7 @@ Json Engine::BuildBattlePreviewMessage(const std::string& stageId,
         Json actor = actorJson(content_.characters.at(slot.characterId),
                                "enemy-" + std::to_string(slot.slot), slot.slot, "enemy");
         actor["frontlinePreview"] = slot.slot <= stage.monsterMax;
+        actor["reserve"] = slot.slot > stage.monsterMax;
         enemies.push_back(std::move(actor));
     }
 
@@ -1297,6 +1624,8 @@ Json Engine::BuildBattlePreviewMessage(const std::string& stageId,
                    {"maxRound", stage.maxRound},
                    {"playerMax", stage.playerMax},
                    {"monsterMax", stage.monsterMax},
+                   {"roleNum", stage.roleNum},
+                   {"maxPartySize", maxPartySize},
                    {"backgroundAssetId", stage.backgroundAssetId},
                    {"coverAssetId", stage.coverAssetId},
                    {"chapterName", stage.chapterName},
@@ -1311,7 +1640,7 @@ Json Engine::BuildBattlePreviewMessage(const std::string& stageId,
          Json::array({
              "当前为战备/阵容预览：角色和敌人使用真实导入资产与原始配置数值。",
              "原版客户端不包含权威伤害、技能结算、敌方 AI 或胜负求解；在战斗逻辑接口导入前，不执行或伪造战斗结果。",
-             "敌方前排仅按 monsterMax 作界面展示提示，波次、入场与替补规则未验证。",
+             "我方总编队按关卡 roleNum、在场槽位按 playerMax；敌方总槽位按 enemySlots、在场槽位按 monsterMax；reserve=true 标记后备单位。",
          })},
     };
 }

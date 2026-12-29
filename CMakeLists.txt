@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(reverse1999_research LANGUAGES CXX)
+enable_testing()
+add_executable(environment_check tests/environment_check.cpp)
+target_compile_features(environment_check PRIVATE cxx_std_20)
+add_test(NAME environment_check COMMAND environment_check)

@@ -146,7 +146,8 @@ void CombineUniversalIntoCard(CardState& target, const CardState& universal, con
 void CombineCards(CardState& target, const CardState& consumed, const CardRuleTable& table);
 
 // FightCardDataHelper.combineCardList: repeated adjacent-combine passes.
-void CombineAdjacentCards(std::vector<CardState>& hand, const CardRuleTable& table);
+void CombineAdjacentCards(std::vector<CardState>& hand, const CardRuleTable& table,
+                          std::vector<std::string>* mergeOwners = nullptr);
 
 // FightCardDataHelper.canPlayCard / canMoveCard / allPlayCardCantUse.
 // `index` is the 0-based position of `card` in the current hand (used only for
@@ -170,6 +171,7 @@ struct Operation
     int costActPoint = 0;
     int skillId = 0;
     std::string belongToEntityId;
+    int inspiration = 0;
 };
 
 // FightOperationItemData:moveCard / playCard (indices are 1-based, as in Lua).

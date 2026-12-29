@@ -321,6 +321,7 @@ struct CardOperValidation
     std::int64_t playCost = 0;      // sum of PlayCard playActCost values
     std::int64_t moveCount = 0;     // all MoveCard operations
     std::int64_t effectiveCost = 0; // playCost + paid MoveCard costs beyond extraMoveAct
+    std::vector<std::string> mergeOwners;
     std::vector<Operation> resolved; // current-hand operations, populated only on success
     std::vector<CardState> finalHand; // hand after all local ops and original auto-combine passes
 };

@@ -254,7 +254,8 @@ void CombineCards(CardState& target, const CardState& consumed, const CardRuleTa
     // enchantsAfterCombine, table.remove (done by the caller/loop).
 }
 
-void CombineAdjacentCards(std::vector<CardState>& hand, const CardRuleTable& table)
+void CombineAdjacentCards(std::vector<CardState>& hand, const CardRuleTable& table,
+                          std::vector<std::string>* mergeOwners)
 {
     // FightCardDataHelper.combineCardList (1-based Lua indices mapped to 0-based).
     if (hand.size() < 2)
@@ -271,6 +272,7 @@ void CombineAdjacentCards(std::vector<CardState>& hand, const CardRuleTable& tab
             {
                 CardState removed = std::move(hand[index + 1]);
                 hand.erase(hand.begin() + static_cast<std::ptrdiff_t>(index + 1));
+                if (mergeOwners) mergeOwners->push_back(hand[index].uid);
                 CombineCards(hand[index], removed, table);
                 combined = true;
             }

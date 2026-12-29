@@ -1,4 +1,7 @@
 #include "re1999/battle_session.hpp"
+#include "re1999/battle_statistics.hpp"
+#include "re1999/stage10805.hpp"
+#include "re1999/local_match.hpp"
 #include "re1999/round_request.hpp"
 #include "re1999/engine.hpp"
 #include "re1999/battle_rules.hpp"
@@ -9,7 +12,7 @@
 #include <string>
 #include <vector>
 
-void TestBattleSession(void (*check)(bool, const std::string&));
+void TestBattleSession(void (*check)(bool, const std::string&), bool exportTrace);
 
 namespace
 {
@@ -46,8 +49,8 @@ void TestEngineLoadAndCatalog(const std::filesystem::path& appRoot)
         return;
     }
     Check(diagnostics.Empty(), "successful load has no diagnostics");
-    CheckEqual(engine.Content().characters.size(), std::size_t{2}, "two character definitions loaded");
-    CheckEqual(engine.Content().stages.size(), std::size_t{1}, "one stage definition loaded");
+    Check(engine.Content().characters.size()>=2, "two character definitions loaded");
+    Check(engine.Content().stages.size()>=1, "one stage definition loaded");
     Check(engine.Resources().Find("character.37.skin.306601.fight") != nullptr,
           "character 37 spine asset is resolved");
     Check(engine.Resources().Find("enemy.180201.skin.640123.fight") != nullptr,
@@ -73,8 +76,8 @@ void TestEngineLoadAndCatalog(const std::filesystem::path& appRoot)
     CheckEqual(catalog.value("type", std::string()), std::string("catalog"), "catalog type");
     CheckEqual(catalog.value("battleResolutionStatus", std::string()),
                std::string("awaiting-battle-logic"), "battle resolution status is explicit");
-    CheckEqual(catalog.at("characters").size(), std::size_t{2}, "catalog has two characters");
-    CheckEqual(catalog.at("stages").size(), std::size_t{1}, "catalog has one stage");
+    CheckEqual(catalog.at("characters").size(), engine.Content().characters.size(), "catalog has two characters");
+    CheckEqual(catalog.at("stages").size(), engine.Content().stages.size(), "catalog has one stage");
     Check(catalog.at("assets").contains("character.37.skin.306601.fight"),
           "asset map exposes character 37 spine asset");
     const auto& assetJson = catalog.at("assets").at("character.37.skin.306601.fight");
@@ -83,16 +86,23 @@ void TestEngineLoadAndCatalog(const std::filesystem::path& appRoot)
               assetJson.value("skeleton", std::string())
                       .rfind("interfaces/characters/character_37/files/", 0) == 0,
           "catalog asset paths come from the character interface resource root");
-    const auto& stage = catalog.at("stages").at(0);
+    const auto findEntry = [&](const char* key, const char* id) -> re1999::Json {
+        for (auto& item:catalog.at(key)) if (item.at("id")==id) return item;
+        return nullptr;
+    };
+    const auto stage = findEntry("stages","stage.10805");
     CheckEqual(stage.at("id").get<std::string>(), std::string("stage.10805"), "stage id in catalog");
     CheckEqual(stage.at("maxRound").get<std::int64_t>(), std::int64_t{20}, "stage maxRound");
     CheckEqual(stage.at("playerMax").get<std::int64_t>(), std::int64_t{3}, "stage playerMax");
     CheckEqual(stage.at("monsterMax").get<std::int64_t>(), std::int64_t{3}, "stage monsterMax");
+    CheckEqual(stage.at("roleNum").get<std::int64_t>(), std::int64_t{4}, "stage roleNum total roster");
+    CheckEqual(stage.at("maxPartySize").get<std::int64_t>(), std::int64_t{4},
+               "stage maxPartySize follows roleNum");
     CheckEqual(stage.at("enemySlots").size(), std::size_t{5}, "five enemy configuration slots");
     CheckEqual(stage.at("coverAssetId").get<std::string>(), std::string("stage.10805.cover"),
                "stage cover asset id");
 
-    const auto& character = catalog.at("characters").at(0);
+    const auto character = findEntry("characters","character.37");
     Check(character.at("id").get<std::string>() == "character.37" ||
               character.at("id").get<std::string>() == "enemy.180201",
           "catalog exposes character ids");
@@ -143,6 +153,410 @@ void TestBattlePreview(const std::filesystem::path& appRoot)
     const re1999::Json wrongTeam = engine.BuildBattlePreviewMessage("stage.10805", {"enemy.180201"});
     CheckEqual(wrongTeam.value("code", std::string()), std::string("INVALID_PARTY_MEMBER"),
                "enemy cannot be selected as ally");
+
+    const re1999::Json fourDuplicates = engine.BuildBattlePreviewMessage(
+        "stage.10805",
+        {"character.37", "character.37", "character.37", "character.37"});
+    CheckEqual(fourDuplicates.value("code", std::string()),
+               std::string("DUPLICATE_PARTY_MEMBER"),
+               "four-member formation is allowed by roleNum before duplicate validation");
+    const re1999::Json five = engine.BuildBattlePreviewMessage(
+        "stage.10805",
+        {"character.37", "character.37", "character.37", "character.37", "character.37"});
+    CheckEqual(five.value("code", std::string()), std::string("PARTY_TOO_LARGE"),
+               "five-member formation exceeds stage roleNum 4");
+}
+
+void TestLocalWorld(const std::filesystem::path& appRoot)
+{
+    re1999::Engine engine;
+    re1999::Diagnostics diagnostics;
+    if (!engine.Load(appRoot, diagnostics))
+    {
+        ++failures;
+        return;
+    }
+
+    const auto real = re1999::battle::local::BuildWorldFromContent(
+        engine.Content(), "stage.10805", {"character.37"});
+    Check(real.ok, "local world: 10805 builds from formal content");
+    if (real.ok)
+    {
+        const auto& world = real.world;
+        {
+            using namespace re1999::battle::local;
+            Hit h;
+            h.attack = 100.5; h.defense = 100; h.penetration = .25; h.defenseDown = .5;
+            Check(h.Calculate() == 63, "stage: fractional defense");
+            h.defense = 999;
+            Check(h.Calculate() == 0, "stage: no minimum");
+            h.genesis = true; h.bonus = .5; h.genesisBonus = .25;
+            Check(h.Calculate() == 125.625, "stage: genesis ignores ordinary bonus");
+            Check(HandLimit(1,false)==4 && HandLimit(3,true)==7 && HandLimit(4,false)==8, "stage: hand cap");
+            auto rules = CreateStage10805(real, engine.Content());
+            Check(bool(rules), "stage: factory");
+            if (!rules) return;
+            for (const auto& [key,c] : engine.Content().characters)
+            {
+                if (c.team!="ally" || (c.battleLogicStatus!="partial" && c.battleLogicStatus!="local-v1")) continue;
+                auto sample = real;
+                for (auto& unit : sample.world.battle.entities)
+                    if (unit.team=="ally") unit.characterId=key;
+                auto adapter=CreateStage10805(sample,engine.Content());
+                Check(bool(adapter),"addon: supported profile");
+                if (!adapter) continue;
+                LocalMatch match("profile",sample.world,1);
+                auto start=match.Advance(*adapter,"profile",0);
+                Check(start.ok && !match.State().world.battle.hand.empty(),"addon: opening hand");
+                if (!start.ok || match.State().world.battle.hand.empty()) continue;
+                const auto card=match.State().world.battle.hand.front();
+                auto info=sample.cards.Find(card.skillId);
+                Check(info && info->playable,"addon: first playable skill");
+                if (!info) continue;
+                auto op=re1999::Json::array({{{"operType",2},{"param1",1},{"toId",info->targetLimit==2?"ally-1":"enemy-1"}}});
+                auto submit=match.Advance(*adapter,"profile",1,op);
+                auto action=match.Advance(*adapter,"profile",2);
+                if (!submit.ok || !action.ok) std::cerr << key << " " << submit.error << " " << action.error << "\n";
+                Check(submit.ok && action.ok,"addon: execute first skill");
+            }
+            if (engine.Content().characters.contains("character.3030") &&
+                engine.Content().characters.contains("character.3024") &&
+                engine.Content().characters.contains("character.3125"))
+            {
+                auto catalog=engine.Content();
+                for (auto id:{"character.3030","character.3024"})
+                {
+                    auto& stats=catalog.characters.at(id).stats;
+                    stats["attack"]=1000; stats["crit"]=1000; stats["critDmg"]=1500; stats["technic"]=0;
+                }
+                auto sample=BuildWorldFromContent(catalog,"stage.10805",{"character.3030","character.3024","character.3125"});
+                auto adapter=CreateStage10805(sample,catalog);
+                Check(adapter!=nullptr,"support: factory");
+                if (!adapter) return;
+                auto& w=sample.world;
+                Events events;
+                adapter->Begin(w,events);
+                auto& target=w.battle.entities.at(0);
+                target.currentHp=1000; target.maxHp=5000;
+                adapter->Resolve(w,{"ally-1",30300121,"ally-1",false},0,events);
+                Check(target.currentHp==2200,"support: full critical healing factor");
+                Check(events.back().at("critical")==true && events.back().at("excess")==1200,
+                      "support: overheal recorded");
+                adapter->Resolve(w,{"ally-2",30240121,"ally-2",false},0,events);
+                Check(target.currentHp==2900 && events.back().at("critical")==false,
+                      "support: missing hp cannot crit");
+                w.mechanics["timed"].push_back({{"target","ally-1"},{"id",5112},{"left",2}});
+                adapter->Resolve(w,{"ally-1",30300121,"ally-1",false},0,events);
+                Check(target.currentHp==3500,"support: severe wound");
+                auto& berry=w.battle.entities.at(2);
+                berry.currentHp=21000; berry.maxHp=21000;
+                w.mechanics["hp"]["ally-3"]=21000.0;
+                adapter->Resolve(w,{"ally-3",31250111,"enemy-1",false},0,events);
+                Check(w.mechanics.value("bloodRemainder",-1.0)==2100,"blood: self cost counts 100 percent");
+                w.mechanics["hp"]["ally-1"]=3000.0;
+                w.battle.entities.at(3).exPoint=5;
+                w.mechanics["timed"].push_back({{"target","ally-1"},{"id",30209000},{"value",10.0},{"left",1}});
+                adapter->Resolve(w,{"enemy-1",222000311,"ally-1",false},0,events);
+                Check(w.mechanics.value("bloodEarned",0)==1 && w.mechanics.value("bloodRemainder",-1.0)==0,
+                      "blood: 2100 self plus 30 percent of actual 3000, no overkill");
+            }
+            for (unsigned seed=0; seed<12; ++seed)
+            {
+                auto scenario = world;
+                if (seed == 11)
+                {
+                    scenario.limit = 8;
+                    for (auto& u : scenario.battle.entities)
+                        if (u.team == "ally") { u.maxHp = 999999; u.currentHp = 999999; u.exPoint = 5; }
+                }
+                LocalMatch sim("r90", scenario, seed);
+                for (int i=0; i<240 && sim.State().phase!=Phase::Finished; ++i)
+                {
+                    const auto& frame = sim.State();
+                    std::optional<re1999::Json> ops;
+                    if (frame.phase == Phase::Select)
+                    {
+                        const auto& b = frame.world.battle;
+                        if (i==1)
+                        {
+                            Check(frame.enemies.size()==3 && b.hand.size()>=1 && b.hand.size()<=2, "stage: opening");
+                            Check(sim.Advance(*rules,"r90",frame.revision,re1999::Json::array()).error=="AP_REMAINING", "stage: no pass");
+                        }
+                        if (b.hand.empty()) break;
+                        std::string target;
+                        for (const auto& u:b.entities)
+                            if (u.team=="enemy" && u.inList && !u.dead && u.listType=="normal") target=u.entityId;
+                        if (b.hand.front().skillId==30660131) target="ally-1";
+                        ops=re1999::Json::array({{{"operType",2},{"param1",1},{"toId",target}}});
+                        Check(sim.Preview(*rules,*ops).canSubmit, "stage: preview");
+                    }
+                    auto result=sim.Advance(*rules,"r90",frame.revision,ops);
+                    if (!result.ok) { std::cerr << result.error << "\n"; break; }
+                }
+                Check(sim.State().phase==Phase::Finished,"stage: reaches end");
+                if (seed == 11) Check(sim.State().reason=="round-limit", "stage: extended fixture");
+            }
+        }
+        Check(world.battle.stageId == "stage.10805" && world.battle.round == 1 &&
+                  world.battle.maxRound == 20 && world.limit == 20,
+              "local world: stage id, round and effective limit");
+        Check(world.allyCapacity == 3 && world.enemyCapacity == 3,
+              "local world: on-field capacities use playerMax/monsterMax");
+        Check(world.battle.entities.size() == 6,
+              "local world: one ally plus all five configured enemy slots");
+        const auto find = [&world](const std::string& id) -> const re1999::battle::EntityRuntime* {
+            for (const auto& unit : world.battle.entities)
+            {
+                if (unit.entityId == id)
+                {
+                    return &unit;
+                }
+            }
+            return nullptr;
+        };
+        const auto* ally = find("ally-1");
+        const auto* enemy1 = find("enemy-1");
+        const auto* enemy3 = find("enemy-3");
+        const auto* enemy4 = find("enemy-4");
+        const auto* enemy5 = find("enemy-5");
+        Check(ally != nullptr && ally->team == "ally" && ally->listType == "normal" &&
+                  !ally->isSub && ally->inList && ally->position == 1 && ally->maxHp == 4380 &&
+                  ally->currentHp == 4380,
+              "local world: ally-1 is active with formal stats");
+        Check(enemy1 != nullptr && enemy1->team == "enemy" && enemy1->listType == "normal" &&
+                  enemy1->position == 1 && enemy1->maxHp == 11654,
+              "local world: enemy-1 is active with formal stats");
+        Check(enemy3 != nullptr && enemy3->listType == "normal" && enemy3->position == 3,
+              "local world: enemy-3 occupies the third field slot");
+        Check(enemy4 != nullptr && enemy4->listType == "sub" && enemy4->isSub &&
+                  enemy4->inList && enemy4->position == 0 &&
+                  enemy5 != nullptr && enemy5->listType == "sub" && enemy5->isSub &&
+                  enemy5->inList && enemy5->position == 0,
+              "local world: enemy-4/enemy-5 remain inList reserves with position 0");
+        const auto* normalSkill = real.cards.Find(30660111);
+        const auto* allyUltimate = real.cards.Find(30660131);
+        const auto* enemySkill = real.cards.Find(222000311);
+        const auto* enemyUltimate = real.cards.Find(222000331);
+        Check(normalSkill != nullptr && !normalSkill->isBigSkill &&
+                  allyUltimate != nullptr && allyUltimate->isBigSkill &&
+                  enemySkill != nullptr && !enemySkill->isBigSkill &&
+                  enemyUltimate != nullptr && enemyUltimate->isBigSkill,
+              "local world: card rule table covers both teams and preserves isBigSkill");
+    }
+
+    for (const auto& [party, expected] : std::vector<std::pair<std::vector<std::string>, std::string>>{
+             {{}, "EMPTY_PARTY"},
+             {{"character.37", "character.37"}, "DUPLICATE_PARTY_MEMBER"},
+             {{"enemy.180201"}, "INVALID_PARTY_MEMBER"},
+             {{"character.37", "character.37", "character.37", "character.37", "character.37"},
+              "PARTY_TOO_LARGE"},
+         })
+    {
+        const auto invalid = re1999::battle::local::BuildWorldFromContent(
+            engine.Content(), "stage.10805", party);
+        Check(!invalid.ok && invalid.code == expected, "local world rejects " + expected);
+    }
+    const auto missingStage = re1999::battle::local::BuildWorldFromContent(
+        engine.Content(), "stage.99999", {"character.37"});
+    Check(!missingStage.ok && missingStage.code == "STAGE_NOT_FOUND",
+          "local world rejects missing stage");
+
+    auto synthetic = re1999::ContentCatalog{};
+    re1999::StageDef stage;
+    stage.id = "stage.synthetic";
+    stage.name = "Synthetic";
+    stage.maxRound = 10;
+    stage.playerMax = 3;
+    stage.monsterMax = 3;
+    stage.roleNum = 4;
+    for (std::int64_t slot = 1; slot <= 5; ++slot)
+    {
+        stage.enemySlots.push_back({slot, 1000 + slot, "enemy.synthetic"});
+    }
+    synthetic.stages.emplace(stage.id, stage);
+    const auto addCharacter = [&synthetic](const std::string& id, const std::string& team,
+                                            std::int64_t hp, std::int64_t career) {
+        re1999::CharacterDef character;
+        character.id = id;
+        character.name = id;
+        character.team = team;
+        character.stats = re1999::Json{{"maxHp", hp}};
+        character.definition = re1999::Json{{"identity", {{"career", career}}}};
+        synthetic.characters.emplace(id, std::move(character));
+    };
+    addCharacter("ally.a", "ally", 100, 1);
+    addCharacter("ally.b", "ally", 200, 2);
+    addCharacter("ally.c", "ally", 300, 3);
+    addCharacter("ally.d", "ally", 400, 4);
+    addCharacter("enemy.synthetic", "enemy", 900, 5);
+
+    const auto four = re1999::battle::local::BuildWorldFromContent(
+        synthetic, "stage.synthetic", {"ally.a", "ally.b", "ally.c", "ally.d"});
+    Check(four.ok && four.world.battle.entities.size() == 9, "local world: four-member roster + five enemies");
+    if (four.ok)
+    {
+        const auto& units = four.world.battle.entities;
+        Check(units.size() == 9 && units[0].position == 1 && units[2].position == 3 &&
+                  units[2].listType == "normal" &&
+                  units[3].entityId == "ally-4" && units[3].position == 0 &&
+                  units[3].isSub && units[3].listType == "sub" && units[3].inList &&
+                  units[4].listType == "normal" && units[4].position == 1 &&
+                  units[8].listType == "sub" && units[8].isSub && units[8].position == 0,
+              "local world: roleNum-bounded allies use field slots then reserve; enemy slots preserve order");
+        bool sessionOk = true;
+        try
+        {
+            re1999::battle::local::Session session(std::move(four.world), 7);
+            Check(session.State().phase == re1999::battle::local::Phase::Start,
+                  "local world: four-member roster passes Session validation");
+        }
+        catch (...)
+        {
+            sessionOk = false;
+        }
+        Check(sessionOk, "local world: Session accepts 3 field + 1 ally reserve");
+    }
+    const auto three = re1999::battle::local::BuildWorldFromContent(
+        synthetic, "stage.synthetic", {"ally.a", "ally.b", "ally.c"});
+    Check(three.ok && three.world.battle.entities.size() == 8 &&
+              three.world.battle.entities[0].listType == "normal" &&
+              three.world.battle.entities[2].listType == "normal",
+          "local world: smaller-than-roleNum party has no reserve");
+
+    auto badStats = synthetic;
+    badStats.characters.at("ally.d").stats["maxHp"] = 0;
+    const auto invalidStats = re1999::battle::local::BuildWorldFromContent(
+        badStats, "stage.synthetic", {"ally.a", "ally.b", "ally.c", "ally.d"});
+    Check(!invalidStats.ok && invalidStats.code == "INVALID_CHARACTER_STATS",
+          "local world rejects non-positive stats.maxHp");
+
+    const re1999::Json preview = re1999::Json::parse(R"json({
+        "stage": {"id": "stage.synthetic"},
+        "party": [
+            {"entityId": "ally-1", "characterId": "ally.a", "team": "ally", "maxHp": 100},
+            {"entityId": "ally-2", "characterId": "ally.b", "team": "ally", "maxHp": 200},
+            {"entityId": "ally-3", "characterId": "ally.c", "team": "ally", "maxHp": 300},
+            {"entityId": "ally-4", "characterId": "ally.d", "team": "ally", "maxHp": 400, "reserve": true}
+        ],
+        "enemies": [
+            {"entityId": "enemy-1", "characterId": "enemy.synthetic", "team": "enemy", "maxHp": 900,
+             "frontlinePreview": true}
+        ]
+    })json");
+    const auto replayInitial = re1999::battle::BattleRuntimeFromPreview(preview);
+    Check(replayInitial.entities.size() == 4 &&
+              replayInitial.entities.at(3).entityId == "enemy-1",
+          "replay preview path ignores reserve actors and keeps old on-field semantics");
+}
+
+void TestBattleStatistics()
+{
+    using namespace re1999::battle;
+    using namespace re1999::battle::local;
+
+    BattleStatistics stats("match-1");
+    stats.RegisterEntities({"A", "E", "S"});
+    Events events;
+    Amount{Amount::Kind::Damage, "S", "A", "mental", 100, 30, 20}.Emit(events);
+    Amount{Amount::Kind::Healing, "A", "A", "", 80, 0, 70}.Emit(events);
+    Result first;
+    first.ok = true;
+    first.events = events;
+    Check(stats.Apply("match-1", 2, first), "statistics accepts committed Result");
+    const auto& rows = stats.Rows();
+    Check(rows.at("S").damageDealt == 100 && rows.at("S").damageDealtAbsorbed == 30 &&
+              rows.at("S").damageDealtExcess == 20 &&
+              rows.at("S").damageDealtByCategory.at("mental") == 100,
+          "statistics sums damage dealt, absorbed, excess and category from gross once");
+    Check(rows.at("A").damageTaken == 100 && rows.at("A").damageTakenAbsorbed == 30 &&
+              rows.at("A").damageTakenExcess == 20 &&
+              rows.at("A").healingDone == 80 && rows.at("A").healingDoneExcess == 70,
+          "statistics sums damage taken and healing done including shield/overheal");
+    Check(rows.at("E").damageDealt == 0 && rows.at("E").damageTaken == 0 &&
+              rows.at("E").healingDone == 0,
+          "registered zero rows are retained");
+
+    const auto afterFirst = stats.ToJson();
+    Check(stats.Apply("match-1", 2, first) && stats.ToJson() == afterFirst,
+          "statistics ignores duplicate match/revision/event index");
+    Result failed;
+    failed.ok = false;
+    failed.error = "UNSUPPORTED_SKILL";
+    failed.events = events;
+    Check(!stats.Apply("match-1", 3, failed) && stats.ToJson() == afterFirst,
+          "statistics ignores failed Result events");
+    Check(!stats.Apply("match-2", 3, first) && stats.ToJson() == afterFirst,
+          "statistics rejects mismatched match without mixing rows");
+
+    Events more;
+    Amount{Amount::Kind::Damage, "S", "A", "mental", 50, 0, 0}.Emit(more);
+    Result second;
+    second.ok = true;
+    second.events = more;
+    Check(stats.Apply("match-1", 3, second) && stats.Rows().at("S").damageDealt == 150 &&
+              stats.Rows().at("S").damageDealtByCategory.at("mental") == 150 &&
+              stats.Rows().at("A").damageTaken == 150,
+          "statistics accumulates a later revision");
+
+    Events unknown;
+    Amount{Amount::Kind::Damage, "E", "S", "", 7, 0, 0}.Emit(unknown);
+    Result third;
+    third.ok = true;
+    third.events = unknown;
+    Check(stats.Apply("match-1", 4, third) &&
+              stats.Rows().at("E").damageDealtByCategory.at("unknown") == 7,
+          "statistics keeps unknown damage category separate");
+    const auto doc = stats.ToJson();
+    Check(doc.value("matchId", "") == "match-1" && doc.at("rows").size() == 3 &&
+              doc.at("rows").at(0).contains("damageDealtByCategory"),
+          "statistics JSON is deterministic with match id and rows");
+
+    stats.Reset("match-2");
+    Check(stats.Rows().empty() && !stats.Apply("match-1", 2, first),
+          "statistics reset clears rows/dedup and old match cannot repopulate");
+
+    BattleStatistics strict("match-3");
+    strict.RegisterEntities({"A", "S"});
+    Result malformed;
+    malformed.ok = true;
+    malformed.events = Json::array(
+        {Json{{"type", "damage"}, {"source", "S"}, {"recipient", "A"}, {"category", "mental"},
+              {"gross", 10}, {"absorbed", 0}, {"excess", 0}},
+         Json{{"type", "damage"}, {"source", "S"}, {"recipient", "A"}, {"category", "mental"},
+              {"gross", -1}, {"absorbed", 0}, {"excess", 0}}});
+    bool threw = false;
+    try
+    {
+        (void)strict.Apply("match-3", 1, malformed);
+    }
+    catch (const std::exception&)
+    {
+        threw = true;
+    }
+    Check(threw && strict.Rows().at("A").damageTaken == 0 &&
+              strict.Rows().at("S").damageDealt == 0,
+          "statistics rejects malformed batch atomically");
+
+    BattleStatistics alliesOnly("match-4");
+    alliesOnly.RegisterEntities({"A", "B"});
+    Events mixed;
+    Amount{Amount::Kind::Damage, "E", "A", "mental", 40, 0, 0}.Emit(mixed);
+    Amount{Amount::Kind::Damage, "A", "E", "mental", 30, 0, 0}.Emit(mixed);
+    Amount{Amount::Kind::Damage, "A", "B", "reality", 5, 0, 0}.Emit(mixed);
+    Amount{Amount::Kind::Healing, "A", "A", "", 20, 0, 0}.Emit(mixed);
+    Amount{Amount::Kind::Healing, "E", "E", "", 10, 0, 0}.Emit(mixed);
+    Result mixedResult;
+    mixedResult.ok = true;
+    mixedResult.events = mixed;
+    Check(alliesOnly.Apply("match-4", 1, mixedResult),
+          "statistics accepts mixed-side events when only allies are registered");
+    const auto& allyRows = alliesOnly.Rows();
+    Check(allyRows.size() == 2 && allyRows.contains("A") && allyRows.contains("B") &&
+              !allyRows.contains("E") && !allyRows.contains("S"),
+          "unregistered enemies never get statistics rows");
+    Check(allyRows.at("A").damageDealt == 35 && allyRows.at("A").damageTaken == 40 &&
+              allyRows.at("A").healingDone == 20 && allyRows.at("B").damageTaken == 5,
+          "enemy actions count only on the tracked ally side; enemy self-healing is ignored");
 }
 
 void TestInterfaceArtRequirements()
@@ -1515,6 +1929,60 @@ void TestBattleReplay(const std::filesystem::path& appRoot)
                   afterDelete.events.size() == 1 &&
                   afterDelete.events[0].value("reduceTeamShareShield", 0) == 0,
               "replay team-share: effect 6 removes buffDict registration; later map entry is a no-op");
+    }
+
+    // ---- Round 84: hurtInfo attribution fields --------------------------------
+    {
+        BattleRuntime s = initial;
+        const ReplayResult attributed = ApplyRoundPacket(
+            s,
+            re1999::Json::parse(
+                R"json({"curRound":1,"fightVersion":4,"isFinish":false,"fightStep":[{"actType":1,"fromId":"ally-1","toId":"enemy-1","actId":30660111,"actEffect":[{"effectType":2,"targetId":"enemy-1","hurtInfo":{"damage":100,"reduceHp":-80,"hurtEffect":3,"damageFromType":3,"fromUid":"ally-1","skillId":30660111,"effectId":42,"configEffect":7,"buffActId":9,"buffUid":"buff-x","hurtMergeFlag":1,"careerRestraint":2,"assassinate":1,"immunityFromType":0,"toughnessValue":0,"toughnessPoint":0}}]}]})json"),
+            rules);
+        Check(attributed.ok && attributed.events.size() == 1 &&
+                  attributed.events[0].value("hpAfter", 0) == 11574 &&
+                  attributed.events[0].value("hurtEffect", 0) == 3 &&
+                  attributed.events[0].value("critical", false) &&
+                  attributed.events[0].value("damageFromType", 0) == 3 &&
+                  attributed.events[0].value("fromUid", std::string()) == "ally-1" &&
+                  attributed.events[0].value("skillId", 0) == 30660111 &&
+                  attributed.events[0].value("effectId", 0) == 42 &&
+                  attributed.events[0].value("configEffect", 0) == 7 &&
+                  attributed.events[0].value("buffActId", 0) == 9 &&
+                  attributed.events[0].value("buffUid", std::string()) == "buff-x" &&
+                  attributed.events[0].value("hurtMergeFlag", 0) == 1 &&
+                  attributed.events[0].value("careerRestraint", 0) == 2 &&
+                  attributed.events[0].value("assassinate", 0) == 1 &&
+                  attributed.events[0].value("immunityFromType", 0) == 0,
+              "replay hurtInfo: preserves attribution fields and derives critical from hurtEffect");
+        const ReplayResult numericIds = ApplyRoundPacket(
+            s,
+            re1999::Json::parse(
+                R"json({"curRound":2,"fightVersion":4,"isFinish":false,"fightStep":[{"actType":1,"actEffect":[{"effectType":130,"targetId":"enemy-1","hurtInfo":{"damage":5,"reduceHp":0,"hurtEffect":130,"fromUid":123,"buffUid":456}}]}]})json"),
+            rules);
+        Check(numericIds.ok && numericIds.events.size() == 1 &&
+                  numericIds.events[0].value("critical", true) == false &&
+                  numericIds.events[0].value("fromUid", -1) == 123 &&
+                  numericIds.events[0].value("buffUid", -1) == 456,
+              "replay hurtInfo: accepts numeric fromUid/buffUid and leaves non-crit hurtEffect false");
+
+        for (const auto& [key, value] : std::vector<std::pair<const char*, re1999::Json>>{
+                 {"hurtEffect", "3"},
+                 {"damageFromType", "buff"},
+                 {"fromUid", re1999::Json::object()},
+                 {"buffUid", false},
+                 {"hurtMergeFlag", "1"},
+             })
+        {
+            BattleRuntime bad = initial;
+            re1999::Json packet = re1999::Json::parse(
+                R"json({"curRound":1,"fightVersion":4,"isFinish":false,"fightStep":[{"actType":1,"actEffect":[{"effectType":2,"targetId":"enemy-1","hurtInfo":{"damage":10,"reduceHp":-10}}]}]})json");
+            packet["fightStep"][0]["actEffect"][0]["hurtInfo"][key] = value;
+            const ReplayResult rejected = ApplyRoundPacket(bad, packet, rules);
+            Check(!rejected.ok && hasCode(rejected.errors, "INVALID_FIELD") &&
+                      bad.entities.at(1).currentHp == initial.entities.at(1).currentHp,
+                  std::string("replay hurtInfo rejects invalid type for ") + key);
+        }
     }
 
     // ---- Round 28: 233 ENTERFIGHTDEAL, 258 ZXQREMOVECARD, buff-update aliases -------
@@ -5544,6 +6012,18 @@ void TestBattleCardOperValidation(const std::filesystem::path& appRoot)
         Check(draft.actions.size() == 1 && draft.actions.front().target == "42" &&
               draft.actions.front().skill == 30660112 && draft.remaining == 2 &&
               world.battle.hand.size() == 1, "local planner: real card rules to locked actions");
+        {
+            local::World ultimateWorld;
+            ultimateWorld.battle = sample;
+            ultimateWorld.battle.hand = {makeCard(30660131)};
+            const re1999::Json ultimateOpers =
+                re1999::Json::array({re1999::Json{{"operType", 2}, {"param1", 1}}});
+            const auto ultimateDraft = local::PlanCards(ultimateWorld, ultimateOpers, rules);
+            Check(ultimateDraft.actions.size() == 1 &&
+                      ultimateDraft.actions.front().skill == 30660131 &&
+                      ultimateDraft.actions.front().ultimate,
+                  "local planner: isBigSkill marks action ultimate");
+        }
         auto overflow = request.at("opers");
         overflow[0]["param3"] = 4294967296LL + 30660112;
         Check(!ValidateCardOpers(sample, rules, overflow).ok, "reject narrowing skill override");
@@ -5781,10 +6261,12 @@ int main(int argc, char** argv)
     TestEngineLoadAndCatalog(appRoot);
     TestInterfaceArtRequirements();
     TestBattlePreview(appRoot);
+    TestLocalWorld(appRoot);
     TestClientCardRules(appRoot);
     TestBattleReplay(appRoot);
     TestBattleCardOperValidation(appRoot);
-    TestBattleSession(Check);
+    TestBattleSession(Check, argc == 2 && std::string(argv[1]) == "--export-local-trace");
+    TestBattleStatistics();
     if (failures == 0)
     {
         std::cout << "All engine/content tests passed.\n";

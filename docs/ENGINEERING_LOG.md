@@ -1,0 +1,506 @@
+# 工程日志：Reverse1999Local 本地战斗回放与界面集成
+
+> **r94**　[资产安装、动画映射、帧序列契约和验收](R94_RUNTIME_ART.md)。145 名默认角色已安装战斗骨架、头像、半身图和立绘。原版粒子效果待烘焙。下文旧版单图限制已更新。
+> **r93**　app/web/js/app.js 按顺序为每次手牌移动显示一张“移动”牌，app/web/css/style.css 显示起止位置。点击任意已选行动即撤销全部移动和出牌，恢复选择前手牌及 AP，忽略在途旧预览。提交后不能撤销。移动仍仅提交 operType=1，不生成额外技能。app/tools/local_ui_regression.py 增加混合队列及在途撤销用例。独立 Release 窗口已验证从两个槽分别撤销、预览途中撤销、连续移动两次后提交进入下一回合。
+
+> **r92**　app/web/index.html、app/web/js/app.js 统一编队入口。“进入战斗”调用 local_start，旧预览仅保留调试调用。app/tools/local_ui_regression.py 检查单一按钮，docs/ADDONS_R91.md 同步操作说明。独立 Release 窗口验证进入 select 且有手牌。
+
+> **r91 · 2026-12-29**　[扩展目录、模板和验收记录](ADDONS_R91.md)。启动扫描 app/data/addons。当前 145 名角色中 37 保留专用规则，128 名支持部分直伤，16 名仅展示。已验证 37 和槲寄生混编进入训练场第二回合。下方单人限制为 r90 历史记录。
+
+> **2026-12-29 · r90**　[10805 交接、证据与文件清单](R90_EVIDENCE.md)。下文 r89 的工厂缺失说明仅适用于历史版本。无夹具 local_start 已支持单人 37 对河盗。local_preview 新增 draft.canSubmit，剩余 AP 未用完且有手牌时提交返回 AP_REMAINING。其他编队未开放。
+>
+> Debug、Release 引擎测试通过，11 组原面板种子和 1 组高生命 8 回合夹具。Debug 桌面回归 75 项通过，含无夹具首轮结束及伤害分类。日志见 work/r90-final-Debug.log、work/r90-final-Release.log 和 work/r90-ui.log。构建请串行执行，曾因重复构建 Release 占用同一 obj 而失败。
+
+- 基准：M0 提交 `82daf1f` 之后的本机工作树（2026-12-29）；Round 1–80 为回放基线，M0/M1 为本地战斗与数据适配增量。本文以当前工作树和文档记录为准。
+- 用途：开发状态检查、历史修正追溯、问题定位、下一阶段推进。
+- 结论口径：**初版可运行、协议回放与界面接入已实现；真实权威结算尚未实现；本文件不是完成报告。**
+- 相关文档：[战斗回合接口](BATTLE_ROUND_INTERFACE.md)、[接口与变更记录](INTERFACE_CHANGES.md)、[Windows 实现对话状态](status/windows-implementation.md)、[客户端回放效果调查](../work/battle-analysis/notes-client-replay-effects.md)、[应用说明](../app/README.md)。
+
+## 1. 一页结论
+
+### 1.1 当前能做到什么
+
+- 启动本地 Win32/WebView2 应用，加载角色/关卡接口及接口内嵌美术，完成关卡选择、编队和战备预览。
+- 通过 CLI/宿主/UI 注入 `RoundPacket`，确定性回放服务器语义的 `fightStep/actType/actEffect`，输出 `BattleState` 与事件。
+- 界面消费权威回放状态：HP、死亡、护盾、Guard、手牌、回合/战斗结束、可选目标、AP/可出牌规则、结算投影。
+- 产出操作意图 `RoundRequest` 并在本地缓存；宿主和引擎校验手牌下标、目标候选和费用，不把它发送给真实服务器。
+- 预览态只做展示与意图收集；没有权威包时不自行扣血、不放敌方技能、不判定胜负。
+
+### 1.2 当前不能做到什么
+
+- 没有真实 `stage.10805` 权威回合包、服务器或本地权威战斗求解器；没有伤害、暴击、治疗、AI、抽牌、胜负公式。
+- 本地 `RoundRequest` 仅缓存；仓库中的回放示例和 89 项 UI 回归检查均为合成夹具，不代表原版游戏结果。
+- 117 个当前按 no-op 接受的效果中，仍有 work 映射未审计；“空 `playEffectN`”不等于“客户端无状态变化”。
+- 尚有 15 个 work-only 类型未支持；交叉比对另发现 `MISS(1)` 有 work 映射但不在支持清单。
+- VFX 资源层为空；角色详情、自动战斗/倍速、部分原版演出未实现。
+
+### 1.3 Round 80 收尾验证快照
+
+以下为 Round 80 正式收尾时的记录，本轮任务只新增/整理文档，不改代码。
+
+| 验证项 | 结果 | 说明 |
+|---|---|---|
+| Debug 构建 | 退出 0 | `.\app\build.cmd Debug` |
+| Debug 引擎/内容测试 | 通过 | `All engine/content tests passed.` |
+| Release 构建 | 退出 0 | `.\app\build.cmd Release` |
+| Release 引擎/内容测试 | 通过 | `All engine/content tests passed.` |
+| CLI `validate` | 退出 0 | 校验当前内容接口 |
+| CLI `replay` | 退出 0 | 示例回放，输入为合成夹具 |
+| CLI `effects` | 通过 | `supported=298`、`handlers=181`、`noop=117` |
+| `kindCounts` | 通过 | `playEffect=153`、`workState=13`、`workPresentation=15`、`noop=117` |
+| UI 回归 | `88 passed, 0 failed` | 18 张截图，见 `ui_regression.py` 输出 |
+| 接口美术离线检查 | 通过 | `OK (3 interfaces, 5 local assets)` |
+| 文本差异检查 | 退出 0 | `git diff --check -- app docs work/battle-analysis`；当前文件均未跟踪，覆盖有限，仅作辅助 |
+| 残留进程 | 无 | `re1999_win`、`re1999_tests` 均已清理 |
+
+### 1.4 支持计数分解（严格按当前 `effects` 口径）
+
+```text
+supported = 298
+├─ 277 个 playEffectN
+│  ├─ 153 个非空 playEffectN 处理器（kind=playEffect）
+│  ├─   7 个空函数但由 work 接管（kind=workState）
+│  │     138 / 139 / 140 / 158 / 161 / 358 / 388
+│  └─ 117 个当前按空处理器 no-op（kind=noop，审计债仍在）
+├─   6 个仅 work 层有状态类型（kind=workState）
+│     241 / 318 / 333 / 334 / 335 / 340
+└─  15 个仅 work 层纯表现类型（kind=workPresentation）
+      198 / 222 / 246 / 249 / 279 / 339 / 341 / 342 / 344 / 351 / 352 / 353 / 367 / 1000 / 1001
+```
+
+- `handlerCount = 181 = 153 + 13 + 15`。
+- `workState = 13 = 7 个 work 接管的空 playEffectN + 6 个仅 work 层有状态类型`。
+- `supportedCount = 298 = 181 + 117`。
+- 这些数字是**当前实现分类**，不是“原版机制还原度”或“目标完成度”。
+
+## 2. 权威边界与证据口径
+
+### 2.1 不生成战斗结果
+
+- 原版客户端证据表明，战斗结果由服务器下发的 `fightStep/actEffect/hurtInfo/aiUseCards/isFinish` 驱动；本地引擎只按客户端落账规则消费这些字段。
+- 引擎不生成伤害/暴击/治疗/AI/随机数/胜负；数值取包内字段，未给出就保持或跳过，不自行推导。
+- `BattlePreview` 固定为 `awaiting-battle-logic`；预览阶段的选牌与提交不改变 HP。
+- `endDungeon` 是结束包的结算投影，不是本地客户端计算的奖励。
+
+### 2.2 数据与失败策略
+
+- **未知效果**（不在当前白名单且无已实现 work 映射）：`UNSUPPORTED_EFFECT`，不得静默忽略。
+- **未知步骤/操作类型**：`UNSUPPORTED_ACT_TYPE` / `UNSUPPORTED_STEP`，不得猜测执行。
+- **坏字段**：`MISSING_FIELD` / `INVALID_FIELD`；整包原子拒绝，状态不变。
+- **已知但当前无行为**：归入 `noop` 并发出审计事件；其中带 work 映射的条目必须继续核实，不能当作原版无状态。
+- **可选字段保持**：不同字段有各自的原版语义；例如 `heroSpAttributes` 空数组保持旧 map、`skillInfos` 空数组保持旧列表、`power` 缺省保持旧值；不能统一成“空即清空”。
+
+### 2.3 证据版本
+
+- 静态内容基线：敌人/关卡配置来自 4.1.0 / 180 快照；基础测试美术部分来自 4.2.0 / 190，已在包内标注混版本来源。
+- 客户端回放规则证据：`work/battle-analysis/lua-src/`（4.0.0 / 170 反编译 Lua；反编译产物不等同于原始源码）。
+- 原版结论均以“文件路径 + 行号/函数名”为依据；未做真实游戏内验证的内容明确标为源码级/合成夹具级。
+
+### 2.4 版本控制现状
+
+- 当前仓库已有两个 M0 提交（`a183f30`、`82daf1f`），`app/src` 的 M0 核心与 `docs/HANDOFF_M0_CORE.md` 等已入库。
+- `app/web/`、多个 `docs/` 文件与 `docs/ENGINEERING_LOG.md` 仍是本地未跟踪或本机附加文件；本机继续开发的工作树以本文和当前文件为准，不能用远端单提交完整恢复运行数据/界面。
+
+## 3. 架构与文件导航
+
+### 3.1 数据流
+
+```text
+app/data/characters/*.json + app/data/stages/*.json + art.resources
+        │
+        ▼
+Engine::Load / ResourceRegistry（接口内嵌资源校验、注册）
+        │
+        ├─ catalog / battle_preview ───────────────► Win32/WebView2 界面
+        │
+RoundRequest（opers 意图，本地缓存，未发送）
+        │
+        ▼
+RoundPacket ──► ApplyRoundPacket / ReplayBattleFile ──► BattleRuntime
+                                                 │
+                                                 ├─ BattleState
+                                                 └─ events[]
+                                                           │
+                                                           ▼
+                                     re1999_win 控制管道 / WebView2 前端
+                                                           │
+                                                           ▼
+                                  HUD / 手牌 / cardRules / 结算投影 / 本地意图
+```
+
+### 3.2 核心入口
+
+| 位置 | 职责 |
+|---|---|
+| [`app/src/engine/include/re1999/battle_replay.hpp`](../app/src/engine/include/re1999/battle_replay.hpp) | `BattleRuntime`、效果分类与回放 API |
+| [`app/src/engine/src/battle_replay.cpp`](../app/src/engine/src/battle_replay.cpp) | 包校验、原子应用、状态/事件投影、卡片规则与效果支持清单 |
+| [`app/src/cli/main.cpp`](../app/src/cli/main.cpp) | `validate`、`replay`、`effects`、`cards`、`ui` 控制命令 |
+| [`app/src/tests/main.cpp`](../app/src/tests/main.cpp) | 引擎/内容/卡牌规则/回放回归；每个 Round 的新增行为测试 |
+| [`app/src/win_host/main.cpp`](../app/src/win_host/main.cpp) | Win32/WebView2 宿主、命名管道、持久运行态、`RoundRequest` 缓存 |
+| [`app/web/js/app.js`](../app/web/js/app.js) | 界面状态、手牌/AP/目标交互、HUD、结算、权威回放消费 |
+| [`app/tools/ui_regression.py`](../app/tools/ui_regression.py) | 启动真实宿主 + WebView2/CDP 的端到端 UI 回归 |
+| [`app/tools/interface_art.py`](../app/tools/interface_art.py) | 接口内嵌资源清单的路径/大小/SHA-256/归属校验 |
+| [`docs/BATTLE_ROUND_INTERFACE.md`](BATTLE_ROUND_INTERFACE.md) | RoundRequest / RoundPacket / BattleReplay / BattleState 契约 |
+| [`docs/INTERFACE_CHANGES.md`](INTERFACE_CHANGES.md) | 内容接口、资源接口、宿主消息与逐轮变更记录 |
+| [`docs/status/windows-implementation.md`](status/windows-implementation.md) | 实现对话的详细 Round 记录；文末旧“已知限制”仅供参考，见 §6.3 |
+| [`work/battle-analysis/notes-client-replay-effects.md`](../work/battle-analysis/notes-client-replay-effects.md) | 原版 Lua 证据、效果语义与每轮实现/边界笔记 |
+
+## 4. 历史演进（Round 1–80）
+
+| 阶段 | 形成的基线 | 值得注意的修正/边界 |
+|---|---|---|
+| Round 1–20 | 客户端卡片前端规则；`opers` 序列、当前手牌下标、AP/移动/万能牌升级；效果白名单从 12 扩到 46；权威回放接入界面 | Round 7 修正 PlayCard 旧下标；Round 1–4 前后修正“点击即播动作”和角色朝向 |
+| Round 21–38 | 从 170 扩到 226 类型；Buff 5/6/7、手牌增删改、HP/护盾/Guard、exPoint、powerInfo、QTE 前置状态、卡牌热度/Pata CD 等 | Round 21 将 124 个空 `playEffectN` 归入 no-op，埋下 work 审计债 |
+| Round 39–51 | 实体位置/召唤物/队伍能量/设备区/助理 Boss/子实体；重发牌/嵌套步骤/ChangeHero；Round 48 effects API；Round 49 接入 244；Round 51 接入 337 与 FightData 快照，277 个 playEffectN 全覆盖 | Round 46 修正累计计数少计 1，校正到 150 handler / 274 类型；Round 47 修正 372 固定写 MySide |
+| Round 52–64 | 换波队列与 5 类 actType；337 快照补强；结算投影；目标候选；费用 Buff 特性；PlayCard 扩展载荷；自动合牌；Boss/队伍池；customData/indicator/relic 字典 | Round 55/56 补快照字段与 `listType`；Round 57/60 补目标与合牌一致性；Round 62 修正 265 覆盖 Boss 扩展字段；Round 63/64 补全自定义数据与 indicator |
+| Round 65–74 | work-only BloodPool/HeatScale；138/139/140/340 术阵；358/388；158/161 BFSG；8 个纯表现；241 通知契约；318 回合偏移；effects kind 四分类 | 多轮把 138/139/140、358/388、158/161 从 no-op 移出，确认“空函数 ≠ 无 work 状态”；Round 74 建立稳定分类 |
+| Round 75–80 | 339/353 等纯表现；Guard HUD；RoundPacket 顶层 `heroSpAttributes`、`skillInfos`、`power` 接入 BattleState | Round 77 补 HUD 显示；Round 78 严格保留 MO 的 24 字段并丢弃 4 个非 MO 字段；Round 79/80 按原版空数组/缺失语义处理 |
+
+### 4.1 关键工程决策
+
+1. **白名单 + 原子校验**：未支持类型拒绝，坏包拒绝且不改状态；这样才能区分“实现缺口”和“输入错误”。
+2. **no-op 是审计分类，不是语义结论**：`emptyHandler` 只表示当前引擎按空处理器接受；是否被 work 接管、是否只做表现，必须看 `FightStepBuilder.ActEffectWorkCls` 和 work 的 `onStart`。
+3. **不手工维护支持计数**：以 CLI `effects`/`ListSupportedEffects()` 为准；Round 46 曾因手算少计 1，Round 74 后改用 kind 分类。
+4. **UI 与引擎各自负责不同层**：引擎输出确定性状态；UI 消费 `BattleState`/`cardRules` 并生成 `opers` 意图，不自行推导胜负或伤害。
+5. **合成夹具与真实证据分离**：示例回放与 UI 回归包可用于协议/界面回归，但不能作为原版战斗结果证据。
+
+## 5. 历史修正：问题 → 修复顺序表
+
+> 说明：本表只列已落地、已有代码/测试/文档证据的修正；新增能力（如某轮新增某 effectType）不逐项抄录，见 §4 与 `INTERFACE_CHANGES.md`。每行的“验证”均为当时的回归证据，不代表当前全部重跑。
+
+| 序号 | 轮次 | 问题 / 现象 | 根因与证据 | 修复 / 决策 | 主要影响 | 验证 |
+|---:|---|---|---|---|---|---|
+| 1 | 早期布局后 | 双方 Spine 统一翻转，角色 37 背对敌方 | 两个骨架原生均朝左；我方 37 在右不应翻转，敌方河盗在左应翻转 | 按实测修正页面 rig 的翻转规则；原生朝向元数据仍未入接口 | `app/web/js/app.js`、布局文档 | Spine 数据检查 + 实机截图 |
+| 2 | Round 4 后（维护者追加） | 选牌点击即播放技能动作，动作时机错误 | 原版选牌只触发卡牌级 UI；角色动作由提交后的 `fightStep`（`FightWorkPlayShow`）驱动 | 选牌不播角色动作；预览在提交后按槽播放，权威模式按 `events` 驱动；预留 `#battle-effect-layer` | `app.js`、回合接口文档 | UI 回归：选牌不动，提交后动 |
+| 3 | Round 7 | 两张手牌生成 `PlayCard(1),PlayCard(2)`，第二张下标失效 | `PlayCard.param1` 是**当前**手牌下标；前一张 Play 已从手牌移除（`FightCardModel:tryGettingHandCardsByOps` 顺序重放） | 新增 `EvaluateBattleCardRules`/`ValidateCardOpers`；按当前手牌生成 `(1,1)`；AP/费用门控；宿主二次校验 | `battle_replay.*`、宿主、`app.js`、测试 | C++ 规则测试；UI 回归 39 项通过 |
+| 4 | Round 46 | 累计支持计数少计 1，文档与真实集合不一致 | 逐轮手工累计导致；Round 45 实际为 147 handler / 271 类型，而非少计值 | 按 `IsSupportedEffect` 实际集合复算；Round 46 后修正为 150 handler / 274 类型 | 测试、接口文档与调查笔记 | 测试计数断言、`effects` 输出 |
+| 5 | Round 47 | 372 `INITDEVICE` 被按 teamType 分派，可能写错队伍 | `playEffect372` 调 `setDeviceArea(deviceAreaInfo)` 未传 side，原版默认写 MySide | 固定写 `teamType=1`、忽略外层 teamType；与 107 替换/位置逻辑联动 | `battle_replay.cpp`、测试 | 专门测试：teamType=2 仍只写 MySide |
+| 6 | Round 55 | 337 换波重建活动实体时，旧实体直接丢弃；快照额外字段和结算回合上限缺失/失真 | 早期以新活动列表整体替换实体向量；FightData 还有 `maxRound` 等字段；UI 结算未优先读取新上限 | 未入新活动列表的旧实体转 `inList=false` 字典项；新增 `fieldVersion/maxRound/curWave/battleId/fightActType/magicCircle/isRecord/episodeId/lastChangeHeroUid` 输出；UI 结算优先 `BattleState.maxRound` | 引擎、`app.js`、测试 | Round 51/55 快照测试、UI 结算断言 |
+| 7 | Round 56 | 337 换波缺省可选单实体时会清掉旧实体；普通/子/特殊列表语义混在一起 | 原版 `playerEntity/assistBoss/emitter/vorpalith` 是可选项；`normal/sub/sp/spFight` 才是整表重建 | 新增 `listType`；仅 normal/sub/sp/spFight 总重建，可选单实体缺省/null 时保留旧活动实体；107/293 同步维护 | 引擎、测试 | Round 56 测试：缺省保留、同 uid 替换、总实体字典不丢失 |
+| 8 | Round 57 | UI 只会默认敌方目标，MySide 必杀/目标限制与 `toId` 合法性无校验 | 技能目标需从 `targetLimit/logicTarget/behavior 60032` 与 Buff `CantSelect` 特性推导 | 新增 `GetTargetCandidates`；`cardRules` 输出 `targetCandidates`；非空 `toId` 不在候选时报 `TARGET_NOT_ALLOWED`；UI 自动选合法目标并支持点选 | 引擎、`app.js`、测试 | C++ 目标用例；UI 回归 83 项通过 |
+| 9 | Round 60 | 每次 Move/Play/MoveUniversal 后，UI 与校验器的自动合牌时序不一致 | 两处各自实现手牌重放，未在同一步后统一执行相邻合牌 | 校验器在每次操作后调用合牌并输出 `finalHand`；UI 重建时执行相同合牌，更新技能/费用 | 校验器、`app.js`、测试 | C++ 合牌用例；UI 回归 84 项通过 |
+| 10 | Round 62 | 效果 265 覆盖 Boss 扩展字段并重置运行计数 | 误把 265 当作完整 Boss 配置写入；原版 `switchBossSkill` 只更新 `currCd/cdCfg/formId/skills` | 265 仅更新上述字段；保留 `roundUseLimit/exceedUseFree/params/type` 与运行计数；337/换波在 `assistBossInfo` 存在时清 `paTaRuntime` | 引擎、状态输出、测试 | 预置 Boss 配置/计数后 265 保持的专门测试 |
+| 11 | Round 63 | `customData` 只投影 type4，其它类型数据丢失；坏内嵌 JSON 未被校验 | 原版 `FightCustomData` 的 data2Json 类型需要 JSON 解码，type2 保留字符串；嵌套 JSON 可损坏 | type 1/3/4/5/6/7/8/9/10 解码，type2 与其它保留原串；坏 JSON 报 `INVALID_FIELD` 原子拒绝；BattleState 输出 `customData[]` | 快照校验/应用、测试、文档 | type1/2/4/7 输出测试；坏 JSON 拒绝测试 |
+| 12 | Round 64 | 敌方 indicator 与 type7 的 Rouge2 relic 字典未进入状态 | 快照 `defender.indicators` 未投影；`buffId2CheckRelicMap` 是内嵌 JSON 字符串 | 新增 `enemyIndicatorDict`/`enemyIndicators[]`、`rouge2BuffId2RelicDict`；要求内嵌 JSON 字符串合法，否则原子拒绝 | 引擎、状态输出、测试 | defender indicator 166:2、type7 字典、坏 JSON 拒绝测试 |
+| 13 | Round 66 | 138/139/140 被归入 no-op，漏掉术阵状态修改 | `playEffect138/139/140` 为空，但 `ActEffectWorkCls` 映射到 `FightWorkMagicCircleAdd/Delete/Update`，work 会改 `FightModel._magicCircleInfo` | 将这三种移出 no-op，按 work 语义实现六字段覆盖/同 id 更新/只清 id；补无 `playEffectN` 的 340（无条件升级覆盖） | 引擎、effects、测试、笔记 | 术阵 add/update/delete/upgrade 正反例测试；noop 计数下降 |
+| 14 | Round 67 | 358/388 被归入 no-op，丢失晶体选择/QTE 总伤害状态 | `playEffect358/388` 为空，但映射 `FightWorkCrystalSelect358`（`setCrystal`）与 `FightWorkQTETotalDamageUpdate388`（`setQteTotal`） | 支持 358：仅已有 heatScale 更新 crystal；支持 388：覆盖 `qteTotal`；不创建缺失对象、不夹值；计数 281/162/119 | 引擎、BattleState、测试 | 358 缺失对象/更新与 388 状态测试 |
+| 15 | Round 69 | 158/161 被归入 no-op，BFSG 并行/唯一技能标志缺失 | 两者空 `playEffectN`，但 work `BFSGSkillStart/End` 会置/清 `forceParallelSkill`、`BeiFangShaoGeUniqueSkill` | 从 no-op 移出；BattleState 输出 `forceParallelSkill/bfsgUniqueSkillActive`，事件 `bfsg-skill-start/end`；noop 119→117 | 引擎、测试、effects | 单包 161→158→161 翻转、跨回合清除测试 |
+| 16 | Round 70–71 | 318 会改写 raw `maxRound`；若 UI/结算直接显示 raw 值，会误报有效回合上限 | 原版 `RoundOffset` 用 `maxRound = srcMaxRound + offset` 保持有效值 `maxRound - roundOffset` 不变；只存 raw 不足 | 新增 `roundOffset`/`maxRoundEffective`，保留 raw `maxRound`；UI 与结算优先 `maxRoundEffective`；Round 71 做端到端断言 | 引擎、`app.js`、UI 回归 | 连续 offset 测试 + `14-round-offset.png`（HUD 显示有效上限） |
+| 17 | Round 72 | 241 的 `reserveStr` 拆分丢失空段，`targetId` 缺失/清空无法正确表达 | 原版按 `#` 分割保留空段；`targetId` 可选，缺省/null 时清 `notifyEntityId` | 保留空段（尾随 `#` 产生末尾空串）；targetId 缺失/null 时将 `entityId` 置 null；状态输出 `notifyContract`，事件 `notify-contract-bind` | 引擎、测试、文档 | 空段/清空/非法载荷原子拒绝测试 |
+| 18 | Round 74 | `effects` 只有 handler/noop 计数，混合了 playEffect 与 work 层，容易误读覆盖度 | 逐轮累计同时包含非空函数、work 接管和纯表现，缺乏稳定分类 | 为 `EffectSupportInfo` 增加 `kind`，按 `playEffect/workState/workPresentation/noop` 四类计数并输出 CLI；测试锁定 298/181/117 与分类计数 | 引擎、CLI、测试、文档 | `effects` JSON 字段与分类断言 |
+| 19 | Round 77 | 引擎已有 `entities[].guard`，但 HUD 不显示 Guard，状态不可见 | 状态投影存在，界面只展示 HP/护盾；HUD 未消费 `guard` | 非 0 时 `.hp-num` 追加 `· G<guard>`，tooltip 追加 `Guard <guard>`；不改效果 236 的无夹值语义 | `app.js`、UI 回归 | effect 236 +7 用例；UI 88/0，18 张截图 |
+| 20 | Round 78 | RoundPacket 顶层 `heroSpAttributes` 未建模 | `FightModel:updateSpAttributeMo` 按 uid 新建/取得 `HeroSpAttributeMO`；`HeroSpAttributeMO:init` 只复制 24 字段，另外 4 个非 MO 字段不进入模型；空数组保留旧 map | 校验 uid 与 attribute、28 个构造字段若出现须整数；应用只保存 24 个 MO 字段，覆盖同 uid，空数组保持；输出排序 `heroSpAttributes[]`，事件 `hero-sp-attribute-update` | 引擎、BattleState、测试、文档 | 24 字段归一化/丢 4 字段、覆盖、空数组保持、非法字段拒绝 |
+| 21 | Round 79 | RoundPacket 顶层 `skillInfos` 未建模，cloth skill 列表缺失 | `FightRoundData.skillInfos` → `FightModel:_updatePlayerSkillInfo`；非空数组清空并重建 `_clothSkillList/_clothSkillDict`，空数组不调用 | 新增 `clothSkillInfos`；校验条目/必填 `skillId` 与可选整数；非空按输入顺序整体替换，空数组保持；输出 `clothSkillInfos[]`，事件 `cloth-skill-info-update` | 引擎、BattleState、测试、文档 | 两技能顺序、空数组保持、单条整体替换、非法 `cd`/缺 `skillId` 拒绝 |
+| 22 | Round 80 | RoundPacket 顶层 `power` 未建模；旧测试把 `power` 当“未知顶层字段”占位 | `FightModel:updateFightRound` 设置 `self.power = roundData.power`；旧测试的 dummy 字段与新契约冲突 | 新增可选整数 `power`，出现时更新、缺失/null 保持旧值，事件 `power-set`，BattleState 输出；未知顶层测试改用 `unknownTopLevel` | 引擎、BattleState、测试、文档 | 12 更新/缺省保持/5 覆盖/非整数原子拒绝 |
+
+### 5.1 表中未列但必须记住的历史教训
+
+- **Round 21 的 no-op 归类是审计起点，不是最终结论。** 当时将 124 个空 `playEffectN` 一并接受；后续 Round 66/67/69 发现其中 7 个有 work 状态语义并移出。当前 117 个 no-op 中仍有 24 个在 `ActEffectWorkCls` 有显式映射，详见 §6.2。
+- **Round 28 对 306 的处理不完整。** 当前 `effects` 将 306 归为 `playEffect`（Buff 更新语义），但 `FightStepBuilder` 同时把它映射到 `FightWorkRedOrBlueCountChange`；work 的 `onStart` 会调用 `FightDataHelper.LYDataMgr:setLYCountBuff(buffMo)`，涉及尚未建模的 LY 红蓝点状态。不能把“306 已支持”理解为完整实现，详见 §6.2。
+- **Round 55 明确保留了 `fightVersion` 不变。** 337 快照会更新多个 FightData 字段，但按原版 `FightModel._version` 语义不随快照改写；不要为了让测试一致而把它当作漏字段。
+- **Round 58/59、65、68、70、73、75、76 等主要是能力扩展或验证扩展**，不是对既有错误的修正；完整列表与证据见 `INTERFACE_CHANGES.md` 和 `notes-client-replay-effects.md`。
+
+## 6. 当前未解决问题与优先队列
+
+> 优先级按“对真实战斗可信度/交付目标的影响”排序，不代表代码改动量。每项都给出证据与验收方向，避免把待办误写成已完成。
+
+### 6.1 P0：真实权威输入缺失（阻塞最终验收）
+
+**P0-1：没有真实 `stage.10805` 权威回合包/服务。**
+
+- 影响：本地引擎只能证明“给定包时确定性回放”，无法验证原版真实伤害、治疗、AI、波次和结算。`RoundRequest` 仅缓存，`battleLogic.status="not-supplied"`。
+- 证据：`docs/BATTLE_ROUND_INTERFACE.md` 顶部边界；预览 `phase="awaiting-battle-logic"`；仓库示例为合成夹具。
+- 建议修复/验收：
+  1. 取得真实关卡权威回合流（或可重放的真实抓包/服务），保留来源、版本和输入输出哈希。
+  2. 不改公式，用 `re1999_cli replay` 走完整流程，记录每个回合的 `BattleState`、事件和结束包。
+  3. 以真实样本建立 golden test，逐项核对 HP/护盾/Guard/手牌/回合/isFinish/结算字段。
+  4. 在拿到该证据前，所有本地结果都标注“合成夹具 / 协议回归”，不得宣称原版战斗已验证。
+
+### 6.2 P1：效果与 work 层保真缺口
+
+**P1-1：117 个 no-op 中，24 个仍有显式 `ActEffectWorkCls` 映射（本轮交叉比对确认）。**
+
+交叉比对方法：从 `FightEnum.lua` 解析 enum 数值，从 `FightStepBuilder.lua` 的 `ActEffectWorkCls` 提取映射，与 `re1999_cli effects` 的 `emptyHandler=true` 集合求交；当前得到 24 项：
+
+```text
+FightBuffTriggerEffect（11）:
+27 CURE, 33 IMMUNITY, 35 DOT, 36 REBOUND, 39 EXPOINTFIX,
+42 ADDTOATTACKER, 50 ADDTOTARGET, 52 DODGESPECSKILL, 53 DODGESPECSKILL2,
+68 EXPOINTADD, 69 EXPOINTDEL
+
+其他 work（13）:
+15 ADDACT, 61 ROUNDEND, 87 SKILLWEIGHTSELECT, 106 CARDDISAPPEAR,
+132 SHIELDBROCKEN, 148 MASTERPOWERCHANGE, 159 USECARDS, 160 CARDINVALID,
+269 ACT174FIRST, 362 ROUGE2CHECK, 364 CHANGESCENE, 379 DEVICERUNNING,
+380 UNNAMEDSTRENGTHEN
+```
+
+- 含义：这些类型当前在引擎顶层按 no-op 接受，但原版有 work 类；work 是否改战斗数据、是否只做表现、是否只经 Buff 触发器调用，必须逐项读 `onStart`/调用路径确认，不能直接归为“已支持”。
+- 建议顺序：
+  1. 先审 11 个 `FightBuffTriggerEffect`：区分真正由战斗步骤到达的 effectType 与仅 Buff 触发内部使用的类型，记录入口证据。
+  2. 再审 13 个其他 work：优先 159/160 `USECARDS/CARDINVALID`（usedCards UI/播放流程）、61 `ROUNDEND`、87 `SKILLWEIGHTSELECT`、132 `SHIELDBROCKEN`。
+  3. 每项给出四选一结论：`noop`（附为何原版无状态影响）/`workPresentation`/`workState`/`unimplemented`；不要只改分类不改行为。
+- 验收：每类有最小包测试（状态不变或状态改变）、`effects` 分类更新且测试锁定；未完成项保留在本文，不因计数变化而删除。
+
+**新发现（未列入既有 15 项清单）：`MISS(1)` 有 work 映射但不在支持清单。**
+
+- `FightStepBuilder.ActEffectWorkCls` 映射 `MISS(1) → FightWorkEffectMiss`；当前 `effects` 清单没有 1。
+- `FightWorkEffectMiss:onStart`（L7-15）只对目标执行 `FightFloatMgr.instance:float(..., fight_float_miss, ...)` 后 `onDone(true)`，没有可见的战斗数据修改；从源码看应优先评估为 `workPresentation`。
+- 仍需确认其实际入口是否只经 `actEffect` 到达、以及是否需要和 `MISS` 的 Buff/受击逻辑一起建模；在确认前只记录为审计项，不写成已实现。
+
+**P1-2：306 `REDORBLUECOUNTCHANGE` 的 work 语义缺失，307/311 依赖 LY 状态。**
+
+- 现状：引擎的 306 处理器走 Buff 更新（Round 28 的别名实现）；原版 `FightWorkRedOrBlueCountChange:onStart`（L7-12）还会调用 `FightLYDataMgr:setLYCountBuff(buffMo)`。
+- `FightLYDataMgr` 维护 `countBuff`、`LYCardAreaSize`、`LYPointAreaSize`、`pointList`；`refreshPointList/refreshShowAreaSize` 会消费 Buff 的 `actCommonParams` 和 feature 配置，并向 UI 派发红蓝点事件。当前引擎没有该数据模型。
+- `307 REDORBLUECHANGETRIGGER`、`311 REDORBLUECOUNTEXSKILL` 的 work 也依赖 LY 触发/区域状态，当前均未支持（见 P1-3）。
+- 建议修复：先建模可观察状态（`pointList`、`LYPointAreaSize`、`LYCardAreaSize` 以及必要的 Buff 引用），再为 306 增加 work 层状态更新；307/311 等 LY 主流程明确后再实现，避免只加空壳事件。
+- 验收：带 306 Buff 的包输出稳定的 LY 状态/事件；307/311 的触发有来源与回归；若只实现客户端 UI 所需子集，必须在状态输出和文档里标清非完整 LY 语义。
+
+**P1-3：15 个 work-only 类型未支持（既有清单），另有 MISS(1) 审计项。**
+
+```text
+183 POLARIZATIONLEVEL       184 RESONANCELEVEL
+215 ADDUSECARD              218 PLAYAROUNDUPRANK        219 PLAYAROUNDDOWNRANK
+220 PLAYSETGRAY             224 PLAYCHANGERANKFAIL      304 TOCARDAREAREDORBLUE
+230 STRESSTRIGGER           307 REDORBLUECHANGETRIGGER  311 REDORBLUECOUNTEXSKILL
+336 COLDSATURDAYHURT        343 TRIGGERANALYSIS343      1003 EZIOBIGSKILLEXIT
+999 TRIGGER
+```
+
+- 183/184：`roundTempData` / UI 状态；
+- 215/218/219/220/224/304：`usedCards` UI/播放流程与卡区红蓝；
+- 230：`stress` 队列，由 timeline/config 消费；
+- 307/311：LY 派生状态/触发（与 P1-2 关联）；
+- 336/343/1003：timeline；
+- 999：config-driven trigger action。
+- 建议：不要一次性收集所有字段；按 P1-2（LY）→ usedCards/roundTempData → stress/timeline/trigger 分批，每批先确认 work 是否只改 UI/临时态，再决定 `workPresentation` 或 `workState`。
+- 验收：每批有最小包、状态/事件测试、`effects` 清单更新；不改变现有 298 计数之外的行为，除非测试明确覆盖。
+
+**P1-4：337/换波快照与回合模型仍有保真边界。**
+
+- 已做：337 FightData 快照、`listType`、非活动实体字典、FightData 扩展字段、`customData` 全类型解码、defender indicator、Rouge2 relic 字典。
+- 未做/未验证：
+  - `attrFinalVal → rouge2AttrParamDict` 的配置名映射未实现（只有 Lua schema，没有可直接使用的关系表行数据）；
+  - `assistBossInfo` 的扩展配置仅有原样保存，未完整解释/参与行为；
+  - 183/184 `roundTempData`、usedCards（159/160 等）仍缺失；
+  - 337 的 `fightVersion` 不随快照变化是原版语义，不是漏字段，需在后续实现时保持；
+  - 当前未建模完整 `LYDataMgr`（见 P1-2）。
+- 验收：每个新增快照字段都要有“字段来源 L 行 + validate + apply + BattleState 输出 + 合法性/错误原子性测试”；不要用 UI 需求倒推原版字段。
+
+### 6.3 P2：界面、资源与工程卫生
+
+**P2-1：界面/资源仍有限制。**
+
+- UI 不生成 `PlayCard.param2/param3/cardParam1` 载荷；这些字段已在引擎校验层支持（Round 59），但 UI 仍只走普通选牌/移动/万能牌升级路径。
+- `#battle-effect-layer` 留空，VFX 资源缺失；`installed-packs.json` 当前 `packs` 为空，运行时美术来自角色/关卡接口 `art.resources`（`origin="interface"`）。
+- 回合当前值显示未按 `roundOffset` 调整；`maxRoundEffective` 已接入 HUD/结算（Round 70/71），二者不要混淆。
+- 角色详情、自动战斗/倍速、部分原版战斗演出、BGM/环境音缺失；背景为派生近似预览，不能当作原版素材。
+- UI 回归为 **89 passed / 18 张截图**；新增状态字段（`heroSpAttributes`、`clothSkillInfos`、`power`）目前是**引擎/状态层**建模，UI 尚未消费，不应在文档中写成“界面已展示”。
+
+**P2-2：文档与版本卫生。**
+
+- `docs/status/windows-implementation.md` 文末《已知限制 / 未实现》（约 L2488-2504）仍保留早期口径（例如“无权威回放/无伤害/无结算界面”），与文件顶部当前状态冲突；以文件顶部、`BATTLE_ROUND_INTERFACE.md` 和本日志为准，后续应合并清理该旧段。
+- 仓库无 commit，`app/`、`docs/`、`work/battle-analysis/` 未跟踪；无法用 git 追踪历史修正。建议在后续稳定点做本地版本快照/提交基线（是否执行由维护者决定），并把关键测试日志保存在可追溯位置。
+- `reports/` 中最新的报告是内容/资源采集报告，不是应用构建或 UI 回归报告；应用回归证据目前依赖命令输出、文档记录与临时截图目录。后续应把关键验证摘要纳入仓库内可检索记录。
+
+## 7. 复现验证与排障
+
+### 7.1 基线命令（Round 80）
+
+```powershell
+$root = 'D:\Codex Programes\Reverse1999-Research'
+Set-Location $root
+
+.\app\build.cmd Debug
+.\app\build\bin\Debug\x64\re1999_tests.exe
+
+.\app\build.cmd Release
+.\app\build\bin\Release\x64\re1999_tests.exe
+
+.\app\build\bin\Debug\x64\re1999_cli.exe validate
+.\app\build\bin\Debug\x64\re1999_cli.exe replay --replay .\app\examples\battle-replay.example.json --with-events
+.\app\build\bin\Debug\x64\re1999_cli.exe effects
+
+.\.venv\Scripts\python.exe app\tools\interface_art.py
+.\.venv\Scripts\python.exe app\tools\ui_regression.py --port 9337 --shots-dir "$env:TEMP\re1999-ui-regression-round80"
+git diff --check -- app docs work/battle-analysis
+```
+
+预期基线：
+
+- Debug/Release 构建退出 0，两配置测试输出 `All engine/content tests passed.`。
+- `effects`：`supported=298`、`handlerCount=181`、`noopCount=117`；`kindCounts` 为 `153/13/15/117`。
+- `interface_art.py`：`OK (3 interfaces, 5 local assets)`。
+- UI 回归：`88 passed, 0 failed`，保存 18 张 PNG。
+- `git diff --check` 退出 0；结束时没有 `re1999_win`/`re1999_tests` 残留进程（当前均为未跟踪文件，diff 检查仅作辅助）。
+
+> 注意：`effects` 的 298/181/117 是协议回放实现分类，不是验收通过数；真实权威样本仍缺失。
+
+### 7.2 症状 → 第一检查点
+
+| 症状 / 错误 | 第一检查 | 常见方向 |
+|---|---|---|
+| `UNSUPPORTED_EFFECT` | 先跑 `effects`，查 effectType 是否在清单；再查 `FightCalculateDataMgr:playEffectN`、`FightStepBuilder.ActEffectWorkCls`、对应 work `onStart` | 未实现、只在 work 层实现、或入口不在当前 actEffect 路径；不要直接加 no-op |
+| `UNSUPPORTED_ACT_TYPE` / `UNSUPPORTED_STEP` | 查 `actType` 是否属于当前支持集及嵌套限制 | 未知步骤类型、162 嵌套越界、4/5 步结构不符 |
+| `ROUND_OUT_OF_ORDER` | 比对 `BattleRuntime.round` 与包 `curRound`；检查是否已 `finished` | 包顺序错、在 finished 后继续注入、成功包推进到下一回合后的重复注入 |
+| `MISSING_FIELD` / `INVALID_FIELD` | 看 `errors[].path`，先修输入或验证器 | 类型不符、缺必填字段、内嵌 JSON 坏、数组条目结构错 |
+| `TARGET_NOT_ALLOWED` / `HAND_INDEX_OUT_OF_RANGE` | 看 `cardRules.hand[]` 的 `targetCandidates/canPlay/moveCost`，以及 `opers` 重放顺序 | `toId` 不在候选、用旧手牌下标、AP/费用变化后重算不一致 |
+| UI 手牌被禁用/目标不对 | 查宿主推送的 `battle_state.cardRules` 与 `app_state.battleHandOrder/battleActPoint` | UI 用初始手牌规则而非动态 `handOrder`；AP/Blockade/万能牌边界 |
+| BattleState 缺字段 | 对照 `BATTLE_ROUND_INTERFACE.md` 的字段表，查 `BattleStateToJson` 与 `ApplyRoundPacket` | 只改了内部结构、忘了状态输出；或字段只在特定包出现 |
+| UI 显示与状态不符 | 先看 `ui state` / `battle_state`，再看 `app.js` 的 `applyBattleStateHud` / 结算渲染；最后看截图 | 前端未消费新字段、首回合/旧状态缓存、HUD 选择器遗漏 |
+| 计数漂移 | 以 `re1999_cli effects` JSON 为准，用测试锁定总数与四分类 | 手算错误（Round 46）；work 接管未移出 no-op（Round 66/67/69）；只改分类未改实现 |
+
+### 7.3 每轮修复记录模板
+
+新增/修复一项效果或协议字段时，按以下顺序留证据，避免只凭最终点击截图验收：
+
+```markdown
+### Round N：标题
+- 现象 / 保真缺口：……
+- 原版证据：`路径:行号`（函数名；若为反编译文件，注明）
+- 入口与语义：actEffect / work / 顶层字段；前置条件；空数组、缺失、非法输入语义
+- 实现：Validate（错误码/原子性） → Apply（事件/顺序） → BattleState 输出
+- 测试：正值、边界、非法输入原子拒绝、跨回合保持/覆盖
+- 文档：BATTLE_ROUND_INTERFACE / INTERFACE_CHANGES / windows-implementation / notes / README
+- 验证：构建、测试、CLI、effects、UI 回归、接口美术、diff、进程清理
+- 边界 / 未完成：明确列出未建模依赖，不把“接受包”写成“完整机制”
+```
+
+## 8. 下一阶段推进顺序（建议）
+
+1. **冻结并标注基线**：确认 Round 80 的 298/181/117 与 88/18 基线，记录环境与时间；不再手工维护计数。
+2. **先清理 P1-1 审计债**：按 §6.2 的 24 项清单逐项判断入口和 work 语义；先处理 `FightBuffTriggerEffect` 分组，再处理 159/160、61、87、132 等。每项四选一分类并加测试。
+3. **处理 P1-2 的 306/LY 状态**：这是目前最明确的“已写处理器但 work 语义缺失”缺口；同步评估 307/311，避免只做表面 handler。
+4. **按批推进 P1-3**：LY → usedCards/roundTempData → stress/timeline/trigger；每批完成后再更新 `effects`，不积压大类。
+5. **复核 337/换波边界**：`attrFinalVal` 映射、assistBossInfo 扩展、roundTempData/usedCards 依赖；保持 `fightVersion` 不变等原版语义。
+6. **再投入 P2 UI/资源**：PlayCard 扩展载荷生成、VFX 资源接入、回合当前值/偏移显示、角色详情/自动/倍速与更多原版演出；没有权威输入时仍以协议和界面回归为主。
+7. **P0 权威样本到位后立即接入**：以真实 `stage.10805` 回合流建 golden test，核对实际 HP/AI/波次/胜负/结算；这是最终目标的验收门槛。
+
+**整体完成判据（未被当前状态满足）**：真实关卡权威输入可复现通过回放；客户端可完整进行关卡→编队→战斗操作→权威结果/结算；关键规则有源码证据与测试；UI/CLI/构建回归通过；未解决问题有明确边界和后续项。当前仅达到其中的协议回放、初版界面与合成回归部分。
+
+## 9. 本日志修订记录
+
+- **2026-12-29（初版，Round 80 基准）**：整理当前验证快照、298/181/117 计数分解、Round 1–80 历史演进与 22 条问题→修复记录；汇总 P0/P1/P2 风险；根据当前 `FightStepBuilder.lua` 与 `effects` 现场交叉比对，确认 24 个 no-op 带显式 work 映射，并记录 `MISS(1)` 的额外审计项。
+
+## 10. M0 与独立战斗调度（2026-12-29）
+
+- 变更前无提交，源码快照、逐文件原因、接口与回退说明见 [交接](HANDOFF_M0_CORE.md)。原 Debug/Release 测试程序通过，effects 298/181/117。
+- 宿主校验拆分为 PendingRound，修复整数目标绕过候选与过大技能 ID 截断。新增 Session 的输入预览、敌方预告、分段执行、控制中断、原位替补、结束和统计事件接口。按用户规则实现和测试，不能作为原版依据。
+- 沙箱并行构建停滞后使用本机 app/test.cmd Debug 和 Release 重建，均通过，日志见 work/m0-final-Debug.log 与 work/m0-final-Release.log。两套 CLI validate、replay --replay app/examples/battle-replay.example.json --with-events 成功，回放输出 SHA-256 均为 5D4AFBFD12E8DB8BC52B5FDDCEC20BCC88CB3E1CAABE678865D3B74B4ABA1120，effects 计数不变。
+- app/tools/interface_art.py 通过 3 接口和 5 资源。app/tools/ui_regression.py --port 9368 --shots-dir work/m0-ui-shots 通过 88 项，0 失败，18 截图，见 work/m0-ui.log。这覆盖旧预览和回放界面。本地核心由合成场景及已有卡牌规则验证，未进行原版实战、正式模拟界面或真实伤害公式验收。
+
+## 11. M1 正式数据适配：roleNum 编队与 local::World（2026-12-29）
+
+### 11.1 用户裁定与证据
+
+- 用户明确：我方总编队人数由关卡决定，可能为 3/4/5；敌方总人数也由关卡决定。不能以 `playerMax` 当作我方总编队上限，也不能用旧预览只取敌方前排。
+- 10805 关卡接口事实：`battle.roleNum=4`、`battle.playerMax=3`、`battle.monsterMax=3`、`enemyTeam.slots` 共 5 个（全部为 `enemy.180201`）、`battle.maxRound=20`。因此 10805 我方上限为 4 人（在场 3 + 后备 1），敌方总槽位 5（在场 3 + 后备 2）。
+- 与既有规则的关系：`BattleSession` 已实现“3 容量时允许 1 名我方替补；4/5 容量无我方替补”的约束；本适配器按关卡 `roleNum` 产出总编队，由 `Session` 构造继续做最终不变量校验。
+
+### 11.2 实现
+
+1. 新模块 [`local_world.hpp`](../app/src/engine/include/re1999/local_world.hpp) / [`local_world.cpp`](../app/src/engine/src/local_world.cpp)：新增 `BuildWorldFromContent(const ContentCatalog&, stageId, partyIds)`，返回 `{ok, code, message, world}`。
+2. `World` 构造：
+   - `allyCapacity=stage.playerMax`、`enemyCapacity=stage.monsterMax`、`limit=stage.maxRound`、`battle.stageId/round=1/maxRound`。
+   - 我方按 `partyIds` 顺序：前 `playerMax` 名为 `listType="normal"`、position 1..N；超出者为 `listType="sub"`、`isSub=true`、`position=0`、`inList=true`。
+   - 敌方按配置槽位升序：全部 `enemySlots` 进入实体表；前 `monsterMax` 名为 normal、position 1..N；其余为 sub/position 0/inList。
+   - `maxHp/currentHp` 来自角色 `stats.maxHp`，`career` 来自 `definition.identity.career`（缺失为 0）。
+   - 错误码：`STAGE_NOT_FOUND`、`INVALID_STAGE_CONFIG`、`EMPTY_PARTY`、`PARTY_TOO_LARGE`、`DUPLICATE_PARTY_MEMBER`、`INVALID_PARTY_MEMBER`、`INVALID_CHARACTER_STATS`。
+3. `Engine::MaxPartySize`：取关卡 `roleNum`（为 0/缺失时回退 `playerMax`）；`catalog` 和 `battle_preview` 输出 `maxPartySize`，预览 stage 增加 `roleNum`，我方/敌方成员增加 `reserve` 布尔。
+4. `BuildBattlePreviewMessage` 的 `PARTY_TOO_LARGE` 改按总编队上限 `roleNum/maxPartySize` 校验；旧 `BattleRuntimeFromPreview` 跳过我方 `reserve=true`，保持回放初始状态只取在场单位；本地模式不复用该预览转换。
+5. UI：`app.js` 新增 `maxPartySlots/fieldPartySlots/compactPartySlots`；10805 显示 4 个我方编队槽位（前 3 在场、第 4 替补），徽标/提示/roster 状态同步；战场预览与 Spine actor 只消费非 `reserve` 我方单位。
+
+### 11.3 测试与验证
+
+- `TestLocalWorld`：
+  - 10805 正式内容：1 名 ally + 5 个 enemy 槽位；`enemy-1..3` normal/position 1..3，`enemy-4..5` sub/isSub/position 0/inList；`ally-1` HP 4380、`enemy-1` HP 11654、limit=20。
+  - 合成 4 人编队：3 个 normal ally + 1 个 ally sub；`Session` 构造通过；3 人编队无替补。
+  - 缺失关卡、空编队、重复、非我方、超过 roleNum、非法 maxHp 均有明确拒绝。
+  - 带 `reserve=true` 的旧预览经 `BattleRuntimeFromPreview` 后只保留在场单位。
+- `TestBattlePreview`：10805 总编队上限为 4；4 个重复成员先进入重复校验（不再被 `PARTY_TOO_LARGE` 拒绝），5 个成员报 `PARTY_TOO_LARGE`。
+- Debug/Release 构建和 `re1999_tests.exe` 通过；CLI `validate`/`replay`/`preview` 退出 0；`effects` 保持 **298/181/117**（`kindCounts 153/13/15/117`）；`interface_art.py` 通过 3 接口/5 资源。
+- UI 回归：**89 passed, 0 failed**，18 张截图（`--port 9368 --shots-dir %TEMP%\re1999-ui-regression-local-world`）；新增断言 `formation: total party slots follow stage roleNum (4 for 10805)`。
+
+### 11.4 边界与下一步
+
+- 本步只把正式数据组装为 `local::World`；未实现生产 `local::Rules`（伤害/治疗/暴击/AP/发牌/技能/控制/AI 仍待原版机制研究落表），旧预览/回放与合成 UI 夹具继续保留。
+- `local::World` 中的后备只影响调度层；宿主 local 模式、CLI 本地推进命令、独立实时统计窗口和 UI 本地战斗循环尚未接入。
+- 未生成真实 10805 权威回合包或实战结果；原版研究组继续在共享研究文件推进，未把研究中的待确认公式写入生产代码。
+
+## 12. 实时统计累计核心（2026-12-29）
+
+- 新增 `battle_statistics.hpp/.cpp` 的 `local::BattleStatistics`：只消费 `Result.ok=true` 的 `Result.events`；按 `(matchId, revision, eventIndex)` 去重；`gross` 已含护盾吸收与过量部分，故只累计一次；按 `source/recipient` 形成逐实例行，记录造成伤害、受到伤害、提供治疗及 `damageDealtByCategory`；空分类单列 `unknown`。
+- `Amount::{damage,healing}` 的 `absorbed/excess` 分别累计到对应行；`RegisterEntity/RegisterEntities` 预建双方实例零值行，阵亡不删除；`Reset(matchId)` 开始新场并清空去重/累计；跨场或失败 Result 不改状态；坏统计事件整批拒绝。
+- 测试 `TestBattleStatistics` 覆盖：damage/healing gross、吸收/溢出分量、分类、重复 revision、失败 Result、场次不匹配、后续 revision 累加、空分类、JSON 确定性、Reset 和坏事件原子性。
+- 验证：Debug/Release 构建与测试通过；尚未接入宿主 local 模式、独立统计窗口或 UI 执行循环，因此目前只是核心数据消费者，不是完成“实时统计窗口”。
+- 依据边界：伤害/治疗归因继续遵守 [研究 F](../work/battle-analysis/research-F.md) 与 `Amount` 契约；持续伤害来源填施加者、反伤来源填本次受击反伤持有者由未来 Rules 负责，本消费者只按事件 `source` 记账，不重新推断。
+
+## 13. LocalMatch 协调层（2026-12-29）
+
+- 新增 `local_match.hpp/.cpp` 的 `local::LocalMatch`：一个实例对应一场本地战斗，内部持有 `Session` 与 `BattleStatistics`。构造时注册全部世界实体的零值统计行。
+- 语义：
+  - `Preview` 只转发 `Session::Preview`，不改当前帧/统计；
+  - `Advance(matchId, expectedRevision, ops)` 先拒绝跨场消息（`MATCH_MISMATCH`，不改状态），再调用 `Session::Advance`；只有返回 `ok=true` 才把提交后的 `Session::State().revision` 与 `Result.events` 交给 `BattleStatistics::Apply`；
+  - 失败步和过期 revision 不累计事件；空 `matchId` 构造拒绝。
+- 测试 `StatRules`/`LocalMatch`：注册 A/E/S 三行、跨场拒绝、Start 到 Select 无统计、过期 revision 不改统计、锁队进入 Allies、成功行动后 A 造成 100/治疗 80、E 受到 100、敌方无 Amount 时统计不变、空场次 ID 拒绝。
+- `LocalMatch::ToJson()` 提供宿主/UI 投影：顶层 `format:"re1999-local-match-state"`、`schemaVersion:"1.0"`、matchId、phase（start/select/allies/enemies/end/finished）、revision、reason、limit、allyCapacity/enemyCapacity、allies/enemies 计划、cursor/segment、statistics，以及嵌套 `BattleState`。它是本地模式消息草案，不改变 RoundPacket 回放协议。
+- 作用：宿主 local 模式可直接使用这一协调层，避免“提交成功但统计重复/漏记”的分叉；当前仍无生产 Rules、宿主 local 命令和独立统计窗口。
+- 研究同步（2026-12-29）：A–F 六份 `work/battle-analysis/research-*.md` 已齐。A 确认客户端费用分支与“简化=BigSkillNoUseActPoint 0 费”；B/C/D/E 确认伤害数值、发牌/仪式生成、敌方预告与实例槽位主要由服务器决定（客户端无公式/AI）；F 说明统计归因需保留额外 hurtInfo 字段。以上未知项未写入生产 Rules。
+
+## 14. 回放 hurtInfo 归因字段（2026-12-29）
+
+- 依据 [研究 F](../work/battle-analysis/research-F.md)：当前回放丢弃 `damageFromType/fromUid/hurtEffect/skillId/buffUid/effectId` 等归因字段。本轮只做保真，不把它们当公式。
+- `ValidateHurtInfo` 新增整数校验：`careerRestraint/assassinate/hurtEffect/damageFromType/configEffect/buffActId/effectId/skillId/immunityFromType`；`hurtMergeFlag` 接受 bool/int；`fromUid/buffUid` 接受 string/int；`critical` 兼容输入但输出按 `hurtEffect∈{3,131,268}` 推导。
+- `HurtOutcome`/`HurtOutcomeJson` 保存上述归因字段；伤害类效果（2/3/130/131/267/268/282）事件顶层附加 `AttachHurtAttribution`，带 `hurtInfo` 的治疗等事件在 `hurt` 子对象保留同组字段。
+- 不改变 `processHurtInfo` 的 HP/韧性/护盾计算，不改变 `effects` 支持计数。测试覆盖完整字段、`critical` 推导、数字 `fromUid/buffUid`、非法字段类型原子拒绝。
+
+## 15. World 卡牌规则表与 ultimate 标记（2026-12-29）
+
+- `WorldBuildResult` 增加 `CardRuleTable cards`：`BuildWorldFromContent` 从同一正式 `ContentCatalog` 合并双方所有角色技能的 `CardRuleTableFromCharacterJson` 结果；不读取额外原始表，不复制另一份数据源。
+- `local::PlanCards` 的 `Action.ultimate` 改为读取 `cards.Find(skillId)->isBigSkill`，避免终极仪式动作在本地调度/控制/UI 侧被误标为普通行动。其余 `ValidateCardOpers` 的移动/出牌/合牌/费用逻辑不变。
+- 测试：10805 世界实体 30660111（非 big）、30660131（big）、222000311（非 big）、222000331（big）；`PlanCards` 将 30660131 标为 `ultimate=true`；既有规划/AP/目标测试保持。
+
+## 16. LocalRulesBase 可确认规则基类（2026-12-29）
+
+- 新增 `local_rules.hpp/.cpp` 的 `local::LocalRulesBase : Rules`，只落地客户端证据可直接支持的部分，避免把未确认公式写进生产代码：
+  - `Plan` 直接调用 `PlanCards(world, operations, cards_)`；
+  - `Controlled` 检查实体 Buff JSON 的 `featureTypes[]`：`Dizzy/Charm/Petrified/Sleep/Frozen/Freeze/CastChannel` 为硬控；`Seal` 对 `Action.ultimate` 为硬控，否则抛 `UNSUPPORTED_CONTROL_FEATURE_SEAL`；`Disarm/Forbid` 抛 `UNSUPPORTED_CONTROL_FEATURE`；
+  - `Targets` 对 MySide actor 调 `GetTargetCandidates`，对敌方 actor 抛 `UNSUPPORTED_ENEMY_TARGETS`（避免套用未确认的敌方目标语义）。
+- `Begin/EnemyChoices/Resolve/End` 仍为纯虚：初始 AP/发牌、敌方 AI、伤害/治疗/护盾数值和回合结束效果尚无完整本地规则，不能用临时值补全。
+- 测试 `BaseRules`：客户端规划、MySide 目标候选、Dizzy、Seal 终极/非终极、Disarm、敌方目标 fail-closed 均通过。无 effect 计数变化。
+
+## 17. 主线/附加分离与交接包（Round 88，2026-12-29）
+
+- 新增 [主线算法交接](HANDOFF_MAINLINE_LOGIC.md)：主线为 `engine` 内容定义、`battle_rules`、`battle_replay`、`battle_session`、`local_world`、`local_rules` 与对应测试；附加为美术/Spine/VFX、宿主/UI、统计消费者与独立窗口、结算展示、资源导入工具、UI 回归、请求缓存。
+- 交接包 `work/Reverse1999-Mainline-Handoff-r88.zip`（校验值见包外 `.sha256` sidecar）包含接手工作日志 `docs/WORK_LOG_AFTER_GPT_HANDOFF.md`、主线源码/测试/协议与研究文档/合成示例；排除 `app/data`、`app/resources`、`app/web`、宿主/CLI/工具、`original`/`extracted`/`outputs`/`reports`/`lua-src` 与二进制产物。
+- 已独立核对包内 48 个 MANIFEST 哈希（0 失败）、无禁止目录命中、ZIP `testzip=None`。
+- 阻塞与下一阶段：伤害/治疗/护盾/暴击、初始/连续 AP、发牌/仪式、敌方 AI、实例/替补优先级仍缺客户端可证明规则；本地 `Rules` 的 Begin/EnemyChoices/Resolve/End 未完成。本轮尝试将目标置为 blocked，但目标当前 `phase=paused`、blocked 只接受 active 且模型无权 resume，实际仍为 paused；等待公式/规则裁定或真实 10805 权威样本，并由用户恢复目标后可再标记 blocked。附加功能由其它 agent 并行推进后协同接入。
+
+## r89 主线接管
+
+- app/src/engine/include/re1999/local_match.hpp 声明 Handle。app/src/engine/src/local_match.cpp 统一查询、预览、提交、逐步执行，按场次与版本检查。原先 Session 成功后统计可能抛错，现复制两者并在统计通过后共同提交，代价为每次写操作额外复制状态和统计历史，待性能测量。
+- app/src/tests/battle_session_tests.cpp 增加非法统计事件回滚及同版本重试，13 组请求响应覆盖预览、重复提交、换人、取消、结束与跨局隔离。app/src/tests/main.cpp 增加 --export-local-trace，仅显式开启时写当前目录 r89-local-trace.json。示例来自合成规则，不能用作正式数值依据。
+- docs/HANDOFF_EXTENSIONS_R89.md 规定文件责任和验收，docs/LOCAL_PROTOCOL_R89.md 定义引擎调用。STATUS.md、docs/BATTLE_ROUND_INTERFACE.md、docs/INTERFACE_CHANGES.md 增加索引。原 r88 交接和既有未提交工作均保留。
+- app/test.cmd Debug 与 Release 通过。work 下两个配置分别重跑 re1999_tests.exe --export-local-trace 通过，样例 SHA-256 均为 53a87f5914dd9a8ca9d4f4ade6a2797ef3f04d507c75ca94a4fdb3f7d496a752。未修改 UI，未跑新界面实测。回退只对照 r88 还原上述四个 C++ 文件的本轮增量和文档新增段落，避免重置整个工作树。
+- 主线下一步先补正式规则注入和动态选牌投影，核实双方 AP、发牌与伤害证据。敌方优先仪式、随机合法牌及锁队按用户裁定，原版 AI 权重不作为开发前置条件。
+
+## r89 附加功能落地（H/U/S/C/Q）
+
+- H：`app/src/win_host/main.cpp` 新增 `StatsWindow`（独立 HWND + 第二 WebView2 controller，只允许 `/web/stats/`）与 local/stats 消息分流；新增 `localMutex_`、正式候选局/首快照提交路径、`LOCAL_RULES_UNAVAILABLE` 正式拒绝、`RE1999_LOCAL_FIXTURE` 显式夹具传输、revision/场次防污染、`stats_snapshot` 实体标签保留。`ui_ready` 增加夹具状态字段。
+- U：`app/web/index.html`、`js/app.js`、`css/style.css` 增加独立 `state.local`；实现 `start → select → allies → enemies → end → finished`、敌方头顶预告、手动选牌/撤回/重排、完整 opers 预览合并、`draft.remaining` AP、同序列提交锁定、事件演出（damage/healing/replacement/cancelled/retarget/finished）、占位降级/跳过、结束统计面板与统计窗口开关；旧 preview/replay 分支保留。
+- S：新增 `app/web/stats/index.html/css/js`；按 entityId 建表、整表替换、不消费 events；只保留我方实体（敌方不建行）；mental→精神/其它原值；拒收不同场次与更小 revision；同 revision 替换不累加；分类展开与吸收/溢出明细。
+- C：新增 `app/web/js/local-assets.js`、`app/tools/local_asset_map.py`、`app/web/local-assets-map.json`；覆盖 37/河盗/10805 与 synthetic A/E/S/技能 1/2；映射校验通过；占位/取消/释放回调一次完成。
+- Q：新增 `app/tools/local_ui_regression.py`，保留 `ui_regression.py`。Debug/Release 本地/正式链路 UI 均 **90 passed, 0 failed**（8 张截图，含 10805 与训练场）；离线 verify_trace PASS；Debug/Release 引擎测试通过。
+- 记录：`docs/extensions/H.md`、`U.md`、`S.md`、`C.md`、`Q.md`、`README.md`；夹具限制（空 opers 预览跳过、单牌单路径、真实 Rules/数值未接入）已在各组文档列明。
+
+## 统计口径：仅统计我方（2026-12-29）
+
+- 用户要求“数据统计不统计敌方”。`app/src/engine/src/local_match.cpp` 只为 `team=="ally"` 注册统计行；`battle_statistics.cpp` 的 Apply 不再通过 `rows_[id]` 创建未登记行，按事件两端分别更新已登记行：敌方→我方仍计入我方 `damageTaken`，我方→敌方计入我方 `damageDealt`，敌方自疗/敌方→敌方忽略。
+- 宿主 `main.cpp` 过滤旧夹具/响应中的敌方统计行与敌方 `entities`，并把过滤后的 `state` 回传页面；`app/web/js/app.js` 的 `localFinalRows` 与结束面板、`app/web/stats/stats.js` 的接收表也按 team 过滤敌方。
+- 测试：`battle_session_tests.cpp` 更新 LocalMatch 仅 A 行；`main.cpp::TestBattleStatistics` 新增 alliesOnly 混合事件用例；`local_ui_regression.py` 更新夹具与正式局断言（E/S 不出现、formal ally-1 承伤含敌方攻击）；`work/r89-local-trace.json` 重新导出为仅 A 行。
+- 结果：Debug/Release 构建、引擎测试通过；Debug/Release 本地回归均 90/0（8 张截图）；Debug 旧 `ui_regression.py` 85/4，失败为既有 r93 撤销全部语义与旧脚本 interleave 期望不符，与统计改动无关。
+
+
+## r95 治疗与队伍资源
+
+详见 docs/R95_MECHANICS.md 的文件清单、接入方式和客户端核验依据。Debug、Release 测试通过，窗口回归通过 90 项。薪血只统计产出，上限待核对。排除本地生成的资源映射，避免同步解包数据。

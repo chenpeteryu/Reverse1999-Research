@@ -91,6 +91,10 @@ struct CharacterDef
     std::vector<CharacterSkill> skills;
     std::string battleAssetId;
     std::string portraitAssetId;
+    std::string formationAssetId;
+    std::string rosterAssetId;
+    std::string nativeFacing = "unknown";
+    Json animationCatalog = Json::object();
     Json animations;
     std::string battleLogicStatus;
     std::string verification;
@@ -138,6 +142,11 @@ struct StageDef
     std::string verification;
     Json definition;
 };
+
+// Total selectable party size supplied by the stage (roleNum, e.g. 4 for 10805).
+// playerMax is only the number of simultaneously deployed slots. Falls back to
+// playerMax only for older stage interfaces that predate roleNum.
+[[nodiscard]] int MaxPartySize(const StageDef& stage);
 
 struct ContentCatalog
 {

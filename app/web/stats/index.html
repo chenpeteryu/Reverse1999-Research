@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Reverse1999Local — 实时战斗统计</title>
+  <link rel="stylesheet" href="./stats.css">
+  <script src="./stats.js" defer></script>
+</head>
+<body>
+  <div id="stats-app">
+    <header class="stats-header">
+      <div>
+        <div class="stats-kicker">LIVE BATTLE TELEMETRY</div>
+        <h1>实时战斗统计</h1>
+        <p class="stats-sub">仅统计我方 · 快照整表替换 · 不累加事件 · 只读窗口</p>
+      </div>
+      <div class="stats-header-meta">
+        <span id="connection-pill" class="pill pending">等待宿主</span>
+        <span id="match-pill" class="pill">场次 —</span>
+        <span id="revision-pill" class="pill">revision —</span>
+      </div>
+    </header>
+
+    <main class="stats-main">
+      <section id="empty-state" class="empty-state">
+        <div class="empty-orbit" aria-hidden="true"><span></span><i></i><i></i><i></i></div>
+        <h2>等待本地对局快照</h2>
+        <p>独立统计窗口只接收宿主推送的 <code>stats_snapshot</code>；在战斗中点击“统计”打开后，这里会显示我方实体的伤害、承伤与治疗。</p>
+        <p class="empty-note">统计按 <code>statistics.rows[].entityId</code> 逐实体建表；敌方不建行，同名角色、同一站位不会合并。</p>
+      </section>
+
+      <section id="table-wrap" class="table-wrap" hidden>
+        <div class="table-topline">
+          <div>
+            <div class="table-title">实体统计</div>
+            <div class="table-hint">仅显示我方实体；点击“造成伤害”数值展开分类明细；<code>gross</code> 已含吸收与溢出。</div>
+          </div>
+          <div id="row-count" class="row-count">0 个实体</div>
+        </div>
+        <div class="table-scroll">
+          <table class="stats-table" aria-describedby="table-hint">
+            <thead>
+              <tr>
+                <th scope="col">实体</th>
+                <th scope="col">阵营 / 站位</th>
+                <th scope="col">状态</th>
+                <th scope="col" class="num">造成伤害</th>
+                <th scope="col" class="num">受到伤害</th>
+                <th scope="col" class="num">提供治疗</th>
+              </tr>
+            </thead>
+            <tbody id="stats-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <aside class="stats-notes" aria-label="统计口径">
+        <div class="note-card">
+          <div class="note-title">读取口径</div>
+          <ul>
+            <li>列值来自快照的 <code>damageDealt</code>、<code>damageTaken</code>、<code>healingDone</code>。</li>
+            <li>伤害分类来自 <code>damageDealtByCategory[].category / gross</code>；<code>mental</code> 显示为“精神”，其他类型保留原值，空类型显示“未知”。</li>
+            <li><code>Absorbed</code> / <code>Excess</code> 只作明细；它们已包含在 <code>gross</code> 中，不重复相加。</li>
+            <li>仅登记我方（<code>team=ally</code>）；敌方不建行，但敌方对己方造成的伤害仍计入我方实体的“受到伤害”。</li>
+            <li>我方阵亡实体保留记录；替补与在场按宿主快照标签显示。重开窗口或切换场次以新快照为准。</li>
+          </ul>
+        </div>
+        <div class="note-card compact">
+          <div class="note-title">快照状态</div>
+          <div id="snapshot-info" class="snapshot-info">尚未收到快照</div>
+          <div id="reject-info" class="reject-info" hidden></div>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="stats-footer">
+      <span>Reverse1999Local · 独立统计窗口</span>
+      <span>关闭本窗口不会结束战斗；主窗口退出时一并回收。</span>
+    </footer>
+  </div>
+</body>
+</html>

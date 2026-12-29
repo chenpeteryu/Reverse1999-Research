@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>37 / Spine Asset Viewer</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./vendor/spine-webgl.js"></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <header class="brand">
+        <div class="eyebrow">REVERSE: 1999 <span>·</span> LOCAL RESEARCH VIEWER</div>
+        <h1><span class="number">37</span><span class="name">Thirty-seven</span></h1>
+        <p class="subtitle">Bilibili 4.1.0 / 180 <span>·</span> Spine 4.2.36</p>
+      </header>
+
+      <section class="panel">
+        <div class="section-head">
+          <span class="section-title">形态 <small>FORM</small></span>
+          <span id="formBadge" class="chip">306601</span>
+        </div>
+        <select id="formSelect" aria-label="选择形态"></select>
+        <div id="formMeta" class="meta"></div>
+      </section>
+
+      <section class="panel animation-panel">
+        <div class="section-head">
+          <span class="section-title">动作 <small>ANIMATION</small></span>
+          <span id="animCount" class="chip"></span>
+        </div>
+        <div id="animationList" class="anim-grid" role="list"></div>
+      </section>
+
+      <section class="panel">
+        <div class="transport">
+          <button id="playPause" class="primary" type="button">暂停</button>
+          <button id="prevAnim" class="icon-btn" type="button" title="上一个动作">‹</button>
+          <button id="nextAnim" class="icon-btn" type="button" title="下一个动作">›</button>
+          <label class="check"><input id="loopToggle" type="checkbox" checked><span>循环</span></label>
+        </div>
+        <div class="timeline">
+          <div class="timeline-bar"><div id="timeFill"></div></div>
+          <div class="timeline-meta"><span id="timeReadout">0.00 / 0.00 s</span><span id="currentAnim">—</span></div>
+        </div>
+        <div class="speed-row">
+          <label for="speedRange">速度</label>
+          <input id="speedRange" type="range" min="0.25" max="2" step="0.05" value="1">
+          <output id="speedValue">1.00×</output>
+        </div>
+      </section>
+
+      <section class="panel view-panel">
+        <div class="section-head"><span class="section-title">视图 <small>VIEW</small></span></div>
+        <div class="view-buttons">
+          <button id="fitView" type="button">适配画面</button>
+          <button id="zoomOut" class="icon-btn" type="button">−</button>
+          <button id="zoomIn" class="icon-btn" type="button">+</button>
+          <label class="check"><input id="debugToggle" type="checkbox"><span>骨骼</span></label>
+        </div>
+        <div class="hint">拖拽平移 · 滚轮缩放 · <kbd>Space</kbd> 播放 · <kbd>←</kbd><kbd>→</kbd> 切换动作</div>
+      </section>
+
+      <footer class="stats">
+        <div><span>骨骼</span><strong id="statBones">—</strong></div>
+        <div><span>槽位</span><strong id="statSlots">—</strong></div>
+        <div><span>皮肤</span><strong id="statSkins">—</strong></div>
+        <div><span>动作</span><strong id="statAnims">—</strong></div>
+      </footer>
+    </aside>
+
+    <main id="stage">
+      <div class="backdrop-glow"></div>
+      <div class="backdrop-grid"></div>
+      <canvas id="canvas" aria-label="角色 37 Spine 预览画布"></canvas>
+      <div class="stage-top">
+        <div id="stageLabel" class="stage-label"><span class="live-dot"></span><span id="stageTitle">37</span><em id="stageAnim">—</em></div>
+        <div class="stage-rule"></div>
+        <div class="stage-version">SPINE / WEBGL</div>
+      </div>
+      <div id="loadingOverlay" class="overlay">
+        <div class="loader"></div>
+        <strong>载入 Spine 资产</strong>
+        <span id="loadingText">准备中…</span>
+      </div>
+      <div id="errorOverlay" class="overlay error" hidden>
+        <strong>加载失败</strong>
+        <span id="errorText"></span>
+      </div>
+      <div id="cleanWatermark">37 · REVERSE: 1999 · 4.1.0</div>
+    </main>
+  </div>
+</body>
+</html>

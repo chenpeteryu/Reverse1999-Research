@@ -1,5 +1,11 @@
 # 本地战斗开发计划与主 agent 交接
 
+> **r91 · 2026-12-29**　[扩展目录、模板和验收记录](ADDONS_R91.md)。启动扫描 app/data/addons。当前 145 名角色中 37 保留专用规则，128 名支持部分直伤，16 名仅展示。已验证 37 和槲寄生混编进入训练场第二回合。下方单人限制为 r90 历史记录。
+
+> **2026-12-29 · r90**　[10805 交接、证据与文件清单](R90_EVIDENCE.md)。下文 r89 的工厂缺失说明仅适用于历史版本。无夹具 local_start 已支持单人 37 对河盗。local_preview 新增 draft.canSubmit，剩余 AP 未用完且有手牌时提交返回 AP_REMAINING。其他编队未开放。
+>
+> Debug、Release 引擎测试通过，11 组原面板种子和 1 组高生命 8 回合夹具。Debug 桌面回归 75 项通过，含无夹具首轮结束及伤害分类。日志见 work/r90-final-Debug.log、work/r90-final-Release.log 和 work/r90-ui.log。构建请串行执行，曾因重复构建 Release 占用同一 obj 而失败。
+
 依据为用户本轮裁定及 [Round 80 工程日志](ENGINEERING_LOG.md)。本计划仅涉及本地模拟。原始回放仍按输入包解释 isFinish 和已有结果。下列用户规则作为产品要求，原版机制的验证状态单独记录。研究任务见 [仍需研究的原版机制](仍需研究的原版机制.md)。
 
 ## 一、已裁定规则
@@ -88,3 +94,17 @@ M0–M4 是全项目开发阶段。单场战斗按上方单回合循环运行。
 ## M0 实施补记
 
 已落地宿主请求校验、独立 Session 及部分 M2–M4 的通用能力。具体范围见 [总 agent 交接](HANDOFF_M0_CORE.md)。本地流程按行动段提交副本与事件，保留回放分支。当前没有 RoundPacket 导出，也未将模拟入口接到正式界面。后续禁止把同一段既直接提交又回放扣血。
+
+## M1 数据适配补记（2026-12-29）
+
+- 新增 `local::BuildWorldFromContent`（`app/src/engine/include/re1999/local_world.hpp`、`src/local_world.cpp`）：从正式角色/关卡接口构建完整 `local::World`，不再使用只含前排的旧预览。
+- 我方总编队人数由关卡 `roleNum` 决定（10805=4），`playerMax=3` 为在场容量；敌方总槽位由 `enemySlots` 决定（10805=5），`monsterMax=3` 为在场容量。超出的我方/敌方成员作为 `listType="sub"`、`isSub=true`、`position=0` 的后备进入 `World.battle.entities`。
+- `catalog`/`battle_preview` 增加 `roleNum/maxPartySize` 与成员 `reserve`；旧 `BuildBattlePreviewMessage` 的 `PARTY_TOO_LARGE` 改按 `roleNum` 校验；`BattleRuntimeFromPreview` 仍只取在场单位。
+- 验收：10805 正式内容得到 1 名我方 + 5 个敌方槽位（敌方 3 normal + 2 sub）；合成 4 人编队得到 3 normal + 1 ally sub 并通过 `Session` 构造校验；本地 Rules、宿主 local 模式、统计窗口和界面本地执行仍待后续接入。
+
+## M4 统计核心补记（2026-12-29）
+
+- 新增 `local::BattleStatistics`（`battle_statistics.hpp/.cpp`）：消费成功 `Result.events` 的 `Amount` 事件，按场次/revision/事件下标去重，按实例累计造成伤害、受到伤害、提供治疗及伤害分类；支持护盾吸收/过量分量和零值预注册行。
+- 独立窗口、事件接线与 UI 展示尚未接入；当前只是统计消费者核心，后续由宿主在 `Session::Advance` 成功后提交事件，并保持跨回合累计、阵亡保留、重开清零。
+- 新增 `local::LocalMatch`（`local_match.hpp/.cpp`）：绑定一个 Session 与一个 Statistics，校验场次 ID，仅将成功 Advance 的事件按提交后 revision 送入统计；宿主 local 模式应优先使用该协调层。
+- `LocalMatch::ToJson` 提供本地状态投影（phase/revision/预告/统计/BattleState），供后续宿主 local 消息与 UI 消费；仍不是现有回放协议。

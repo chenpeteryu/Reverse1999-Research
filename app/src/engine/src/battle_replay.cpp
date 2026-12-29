@@ -833,6 +833,39 @@ bool ValidateHurtInfo(const Json& hurt, const std::string& path, ReplayResult& r
             ok = false;
         }
     }
+    for (const char* key : {"careerRestraint", "assassinate", "hurtEffect", "damageFromType", "configEffect",
+                            "buffActId", "effectId", "skillId", "immunityFromType"})
+    {
+        const auto it = hurt.find(key);
+        std::int64_t v = 0;
+        if (it != hurt.end() && !it->is_null() && !TryInt64(*it, v))
+        {
+            AddError(result, "INVALID_FIELD", path + "." + key, std::string(key) + " must be an integer");
+            ok = false;
+        }
+    }
+    if (const auto it = hurt.find("hurtMergeFlag"); it != hurt.end() && !it->is_null() &&
+        !it->is_boolean() && !IsInt(*it))
+    {
+        AddError(result, "INVALID_FIELD", path + ".hurtMergeFlag", "hurtMergeFlag must be boolean or integer");
+        ok = false;
+    }
+    for (const char* key : {"fromUid", "buffUid"})
+    {
+        const auto it = hurt.find(key);
+        if (it != hurt.end() && !it->is_null() && !it->is_string() && !IsInt(*it))
+        {
+            AddError(result, "INVALID_FIELD", path + "." + key,
+                     std::string(key) + " must be a string or integer");
+            ok = false;
+        }
+    }
+    if (const auto it = hurt.find("critical"); it != hurt.end() && !it->is_null() &&
+        !it->is_boolean() && !IsInt(*it))
+    {
+        AddError(result, "INVALID_FIELD", path + ".critical", "critical must be boolean or integer");
+        ok = false;
+    }
     if (const auto it = hurt.find("broken"); it != hurt.end())
     {
         if (!it->is_boolean() && !IsInt(*it))
@@ -929,6 +962,19 @@ struct HurtOutcome
     std::int64_t reduceTeamShareShield = 0;
     bool absorbAnalysed = false;
     bool broken = false;
+    std::int64_t careerRestraint = 0;
+    std::int64_t assassinate = 0;
+    std::int64_t hurtEffect = 0;
+    bool critical = false;
+    std::int64_t damageFromType = 0;
+    Json fromUid = nullptr;
+    std::int64_t skillId = 0;
+    std::int64_t effectId = 0;
+    std::int64_t configEffect = 0;
+    std::int64_t buffActId = 0;
+    Json buffUid = nullptr;
+    std::int64_t hurtMergeFlag = 0;
+    std::int64_t immunityFromType = 0;
 };
 
 HurtOutcome ApplyHurtInfo(BattleRuntime& state, EntityRuntime& entity, const Json& hurt)
@@ -946,6 +992,28 @@ HurtOutcome ApplyHurtInfo(BattleRuntime& state, EntityRuntime& entity, const Jso
     out.reduceHp = GetI(hurt, "reduceHp");
     out.toughnessValueDelta = GetI(hurt, "toughnessValue");
     out.toughnessPointDelta = GetI(hurt, "toughnessPoint");
+    out.careerRestraint = GetI(hurt, "careerRestraint");
+    out.assassinate = GetI(hurt, "assassinate");
+    out.hurtEffect = GetI(hurt, "hurtEffect");
+    out.critical = out.hurtEffect == 3 || out.hurtEffect == 131 || out.hurtEffect == 268;
+    out.damageFromType = GetI(hurt, "damageFromType");
+    out.skillId = GetI(hurt, "skillId");
+    out.effectId = GetI(hurt, "effectId");
+    out.configEffect = GetI(hurt, "configEffect");
+    out.buffActId = GetI(hurt, "buffActId");
+    out.immunityFromType = GetI(hurt, "immunityFromType");
+    if (const auto it = hurt.find("fromUid"); it != hurt.end() && !it->is_null())
+    {
+        out.fromUid = *it;
+    }
+    if (const auto it = hurt.find("buffUid"); it != hurt.end() && !it->is_null())
+    {
+        out.buffUid = *it;
+    }
+    if (const auto it = hurt.find("hurtMergeFlag"); it != hurt.end() && !it->is_null())
+    {
+        out.hurtMergeFlag = it->is_boolean() ? (it->get<bool>() ? 1 : 0) : GetI(hurt, "hurtMergeFlag");
+    }
     if (const auto it = hurt.find("broken"); it != hurt.end())
     {
         if (it->is_boolean())
@@ -1037,7 +1105,37 @@ Json HurtOutcomeJson(const HurtOutcome& hurt)
                 {"reduceShield", hurt.reduceShield},
                 {"reduceTeamShareShield", hurt.reduceTeamShareShield},
                 {"absorbAnalysed", hurt.absorbAnalysed},
-                {"broken", hurt.broken}};
+                {"broken", hurt.broken},
+                {"hurtEffect", hurt.hurtEffect},
+                {"critical", hurt.critical},
+                {"damageFromType", hurt.damageFromType},
+                {"fromUid", hurt.fromUid},
+                {"skillId", hurt.skillId},
+                {"effectId", hurt.effectId},
+                {"configEffect", hurt.configEffect},
+                {"buffActId", hurt.buffActId},
+                {"buffUid", hurt.buffUid},
+                {"hurtMergeFlag", hurt.hurtMergeFlag},
+                {"careerRestraint", hurt.careerRestraint},
+                {"assassinate", hurt.assassinate},
+                {"immunityFromType", hurt.immunityFromType}};
+}
+
+void AttachHurtAttribution(Json& event, const HurtOutcome& hurt)
+{
+    event["hurtEffect"] = hurt.hurtEffect;
+    event["critical"] = hurt.critical;
+    event["damageFromType"] = hurt.damageFromType;
+    event["fromUid"] = hurt.fromUid;
+    event["skillId"] = hurt.skillId;
+    event["effectId"] = hurt.effectId;
+    event["configEffect"] = hurt.configEffect;
+    event["buffActId"] = hurt.buffActId;
+    event["buffUid"] = hurt.buffUid;
+    event["hurtMergeFlag"] = hurt.hurtMergeFlag;
+    event["careerRestraint"] = hurt.careerRestraint;
+    event["assassinate"] = hurt.assassinate;
+    event["immunityFromType"] = hurt.immunityFromType;
 }
 
 // ---- effect validation (pass 1) ----------------------------------------------
@@ -6117,6 +6215,7 @@ void ApplyStepArray(BattleRuntime& work, const CardRuleTable& rules, int version
                     ev["reduceTeamShareShield"] = hurt.reduceTeamShareShield;
                     ev["absorbAnalysed"] = hurt.absorbAnalysed;
                     ev["broken"] = hurt.broken;
+                    AttachHurtAttribution(ev, hurt);
                     emit(ev);
                     continue;
                 }
@@ -8810,6 +8909,12 @@ BattleRuntime BattleRuntimeFromPreview(const Json& previewMessage)
     {
         for (const Json& actor : *party)
         {
+            // The replay path starts from on-field units only. Local sessions
+            // consume local::World, which also keeps reserves with listType=sub.
+            if (actor.is_object() && actor.value("reserve", false))
+            {
+                continue;
+            }
             addActor(actor, "ally");
         }
     }
@@ -9413,7 +9518,7 @@ CardOperValidation ValidateCardOpers(const BattleRuntime& state, const CardRuleT
                 CombineUniversalIntoCard(hand[targetIndex], hand[toIndex], cardRules);
                 hand.erase(hand.begin() + static_cast<std::ptrdiff_t>(toIndex));
             }
-            CombineAdjacentCards(hand, cardRules);
+            CombineAdjacentCards(hand, cardRules, &validation.mergeOwners);
             localOps.push_back(op);
             continue;
         }
@@ -9461,7 +9566,7 @@ CardOperValidation ValidateCardOpers(const BattleRuntime& state, const CardRuleT
             CardState moving = std::move(hand[fromIndex]);
             hand.erase(hand.begin() + static_cast<std::ptrdiff_t>(fromIndex));
             hand.insert(hand.begin() + static_cast<std::ptrdiff_t>(toIndex), std::move(moving));
-            CombineAdjacentCards(hand, cardRules); // tryGettingHandCardsByOps bottom combine loop
+            CombineAdjacentCards(hand, cardRules, &validation.mergeOwners); // tryGettingHandCardsByOps bottom combine loop
             localOps.push_back(op);
             continue;
         }
@@ -9547,6 +9652,7 @@ CardOperValidation ValidateCardOpers(const BattleRuntime& state, const CardRuleT
         {
             op.cardParam1 = *cardParam1;
         }
+        op.inspiration=playedCard.energy;
         validation.playCost += op.costActPoint;
         validation.effectiveCost += op.costActPoint;
         if (validation.effectiveCost > state.actPoint)
@@ -9563,7 +9669,7 @@ CardOperValidation ValidateCardOpers(const BattleRuntime& state, const CardRuleT
             }
             hand.erase(hand.begin() + static_cast<std::ptrdiff_t>(discardIndex - 1));
         }
-        CombineAdjacentCards(hand, cardRules); // tryGettingHandCardsByOps bottom combine loop
+        CombineAdjacentCards(hand, cardRules, &validation.mergeOwners); // tryGettingHandCardsByOps bottom combine loop
         localOps.push_back(op);
     }
     validation.resolved = std::move(localOps);

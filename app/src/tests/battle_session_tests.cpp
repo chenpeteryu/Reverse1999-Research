@@ -1,4 +1,7 @@
 #include "re1999/battle_session.hpp"
+#include "re1999/local_match.hpp"
+#include "re1999/local_rules.hpp"
+#include <fstream>
 #include <stdexcept>
 
 namespace
@@ -81,9 +84,68 @@ struct Script final : Rules
     }
     void End(World&, Events&) const override {}
 };
+
+struct StatRules final : Rules
+{
+    bool malformed = false;
+    void Begin(World& w, Events&) const override
+    {
+        w.battle.actPoint = 2;
+        CardState card;
+        card.uid = "A";
+        card.skillId = 1;
+        w.battle.hand = {card};
+    }
+    std::vector<Action> EnemyChoices(const World&, const std::vector<Action>& planned) const override
+    {
+        if (!planned.empty()) return {};
+        return {{"E", 2, "A", false}};
+    }
+    Draft Plan(World& w, const Json& ops) const override
+    {
+        Draft draft;
+        if (!ops.empty())
+        {
+            draft.actions.push_back({"A", 1, "E", false});
+            --w.battle.actPoint;
+            w.battle.hand.clear();
+        }
+        draft.remaining = w.battle.actPoint;
+        return draft;
+    }
+    bool Controlled(const World&, const Action&) const override { return false; }
+    std::vector<std::string> Targets(const World&, const Action& action) const override
+    {
+        return action.actor == "A" ? std::vector<std::string>{"E"} : std::vector<std::string>{"A"};
+    }
+    bool Resolve(World& w, const Action& action, std::size_t segment, Events& out) const override
+    {
+        if (action.actor == "A" && segment == 0)
+        {
+            Amount{Amount::Kind::Damage, "A", "E", "mental", 100, 30, 20}.Emit(out);
+            Amount{Amount::Kind::Healing, "A", "A", "", 80, 0, 70}.Emit(out);
+            w.battle.entities.at(0).currentHp = 100;
+            w.battle.entities.at(1).currentHp = 0;
+            w.battle.entities.at(1).shieldValue = 0;
+            w.battle.entities.at(1).dead = true;
+            if (malformed) out.push_back({{"type", "damage"}});
+        }
+        return true;
+    }
+    void End(World&, Events&) const override {}
+};
+
+struct BaseRules final : LocalRulesBase
+{
+    using LocalRulesBase::LocalRulesBase;
+    void Begin(World&, Events&) const override {}
+    std::vector<Action> EnemyChoices(const World&, const std::vector<Action>&) const override { return {}; }
+    bool Resolve(World&, const Action&, std::size_t, Events&) const override { return true; }
+    void End(World&, Events&) const override {}
+};
 }
 
-void TestBattleSession(void (*check)(bool, const std::string&))
+void TestBattleSession(void (*check)(bool, const std::string&), bool exportTrace)
 {
     Events amounts;
     Amount{Amount::Kind::Damage, "S", "A", "mental", 100, 30, 20}.Emit(amounts);
@@ -137,4 +199,187 @@ void TestBattleSession(void (*check)(bool, const std::string&))
         catch (const std::runtime_error&) { refused = true; }
         check(refused, "no reserve in four/five ally stage");
     }
+
+    const StatRules statRules;
+    {
+        auto world = Fixture();
+        world.battle.maxRound = world.limit;
+        for (auto& unit : world.battle.entities) unit.maxHp = unit.currentHp = 100;
+        world.battle.entities.at(0).currentHp = 90;
+        world.battle.entities.at(1).currentHp = 50;
+        world.battle.entities.at(1).shieldValue = 30;
+        LocalMatch demo("demo-89", world, 99);
+        Json trace = Json::array();
+        const auto send = [&](Json request) {
+            auto response = demo.Handle(statRules, request);
+            trace.push_back({{"request", request}, {"response", response}});
+            return response;
+        };
+        Json req = {{"protocol", 1}, {"type", "local_state"}, {"matchId", "demo-89"}};
+        check(send(req).at("ok") == true, "snapshot");
+        req["type"] = "local_step";
+        req["revision"] = 0;
+        check(send(req).at("state").at("phase") == "select", "enter select");
+        check(send(req).at("error") == "STALE_REVISION", "duplicate step");
+        req["revision"] = 1;
+        req["type"] = "local_preview";
+        req["opers"] = Json::array({Json{{"operType", 2}, {"param1", 1}, {"toId", "E"}}});
+        check(send(req).at("draft").at("remaining") == 1 && demo.State().revision == 1 &&
+              demo.State().world.battle.hand.size() == 1, "preview is read only");
+        req["type"] = "local_submit";
+        check(send(req).at("ok") == true, "accept local submission");
+        check(send(req).at("error") == "STALE_REVISION", "duplicate submission");
+        req["type"] = "local_step";
+        req["revision"] = 2;
+        check(send(req).at("error") == "INVALID_OPERATIONS", "step rejects operations");
+        req.erase("opers");
+        for (int rev = 2; rev <= 5; ++rev)
+        {
+            req["revision"] = rev;
+            check(send(req).at("ok") == true, "advance one committed frame");
+        }
+        check(demo.State().reason == "round-limit" &&
+                  demo.Statistics().Rows().size() == 1 &&
+                  demo.Statistics().Rows().at("A").damageDealt == 100 &&
+                  demo.Statistics().Rows().at("A").healingDone == 80 &&
+                  !demo.Statistics().Rows().contains("E") &&
+                  !demo.Statistics().Rows().contains("S"),
+              "serialized sequence to finish");
+        req["revision"] = 6;
+        check(send(req).at("error") == "BATTLE_FINISHED", "reject after finish");
+        req["matchId"] = "old";
+        check(send(req).at("state").is_null(), "do not expose another match");
+        if (exportTrace)
+        {
+            std::ofstream output("r89-local-trace.json");
+            output << trace.dump(2) << '\n';
+            output.flush();
+            check(output.good(), "write synthetic trace");
+        }
+    }
+    LocalMatch match("match-1", Fixture(), 99);
+    check(match.Statistics().Rows().size() == 1 &&
+              match.Statistics().Rows().contains("A") &&
+              !match.Statistics().Rows().contains("E") &&
+              !match.Statistics().Rows().contains("S"),
+          "local match registers only allied statistics rows");
+    check(match.Advance(statRules, "wrong-match", match.State().revision).error == "MATCH_MISMATCH",
+          "local match rejects cross-match message");
+    const Result start = match.Advance(statRules, "match-1", match.State().revision);
+    check(start.ok && match.State().phase == Phase::Select &&
+              match.Statistics().Rows().at("A").damageDealt == 0,
+          "local match start moves to Select without statistics");
+    const auto startedJson = match.ToJson();
+    check(startedJson.value("format", std::string()) == "re1999-local-match-state" &&
+              startedJson.value("matchId", std::string()) == "match-1" &&
+              startedJson.value("phase", std::string()) == "select" &&
+              startedJson.value("revision", 0) == 1 &&
+              startedJson.at("enemies").size() == 1 &&
+              startedJson.at("enemies").at(0).at("actor") == "E" &&
+              startedJson.at("battle").at("entities").size() == 3 &&
+              startedJson.at("statistics").at("rows").size() == 1 &&
+              startedJson.at("statistics").at("rows").at(0).at("entityId") == "A",
+          "local match JSON exposes phase, revision, forecast, battle and statistics");
+    check(!match.Advance(statRules, "match-1", 0).ok &&
+              match.Statistics().Rows().at("A").damageDealt == 0,
+          "local match stale revision leaves statistics untouched");
+    check(match.Advance(statRules, "match-1", 1, Json::array({1})).ok &&
+              match.State().phase == Phase::Allies,
+          "local match locks ally queue");
+    StatRules malformed;
+    malformed.malformed = true;
+    const auto beforeFailure = match.ToJson();
+    const auto rejected = match.Advance(malformed, "match-1", 2);
+    check(!rejected.ok && rejected.error == "INVALID_STAT_EVENT" && rejected.events.empty() &&
+          match.ToJson() == beforeFailure, "invalid statistics rolls back the whole action");
+    check(match.Advance(statRules, "match-1", 2).ok &&
+              match.State().phase == Phase::Enemies &&
+              match.Statistics().Rows().at("A").damageDealt == 100 &&
+              match.Statistics().Rows().at("A").healingDone == 80 &&
+              match.Statistics().Rows().size() == 1 &&
+              !match.Statistics().Rows().contains("E") &&
+              !match.Statistics().Rows().contains("S"),
+          "local match applies committed Amount events after successful Advance");
+    const auto afterAlly = match.Statistics().ToJson();
+    check(match.Advance(statRules, "match-1", 3).ok &&
+              match.Statistics().ToJson() == afterAlly,
+          "local match enemy action without Amount leaves totals unchanged");
+    bool emptyRejected = false;
+    try
+    {
+        LocalMatch invalidMatch("", Fixture(), 1);
+        (void)invalidMatch;
+    }
+    catch (const std::runtime_error&)
+    {
+        emptyRejected = true;
+    }
+    check(emptyRejected, "local match requires match id");
+
+    CardRuleTable cards;
+    SkillRuleInfo normal;
+    normal.skillId = 1;
+    normal.playable = true;
+    normal.targetLimit = 1;
+    normal.logicTarget = "1";
+    cards.Add(normal);
+    SkillRuleInfo ultimate;
+    ultimate.skillId = 2;
+    ultimate.playable = true;
+    ultimate.isBigSkill = true;
+    ultimate.targetLimit = 1;
+    cards.Add(ultimate);
+    const BaseRules baseRules(cards);
+    World rulesWorld = Fixture();
+    rulesWorld.battle.actPoint = 3;
+    rulesWorld.battle.hand = {{"A", 1}};
+    const auto planned = baseRules.Plan(rulesWorld, Json::array({Json{{"operType", 2}, {"param1", 1}}}));
+    check(planned.actions.size() == 1 && planned.actions.at(0).actor == "A" &&
+              planned.actions.at(0).skill == 1 && planned.remaining == 2,
+          "local rules base plans through client card rules");
+
+    const auto targets = baseRules.Targets(rulesWorld, Action{"A", 1, "E", false});
+    check(targets.size() == 1 && targets.at(0) == "E",
+          "local rules base returns MySide target candidates");
+    bool enemyTargetsRejected = false;
+    try
+    {
+        (void)baseRules.Targets(rulesWorld, Action{"E", 1, "A", false});
+    }
+    catch (const std::runtime_error&)
+    {
+        enemyTargetsRejected = true;
+    }
+    check(enemyTargetsRejected, "local rules base rejects unmodelled enemy target candidates");
+
+    const Action normalAction{"A", 1, "E", false};
+    const Action ultimateAction{"A", 2, "E", true};
+    auto& actor = rulesWorld.battle.entities.front();
+    actor.buffs["b1"] = Json{{"uid", "b1"}, {"featureTypes", Json::array({"Dizzy"})}};
+    check(baseRules.Controlled(rulesWorld, normalAction), "local rules base detects hard Dizzy control");
+    actor.buffs.clear();
+    actor.buffs["b1"] = Json{{"uid", "b1"}, {"featureTypes", Json::array({"Seal"})}};
+    check(baseRules.Controlled(rulesWorld, ultimateAction),
+          "local rules base treats Seal as blocking ultimate actions");
+    bool sealNonBigRejected = false;
+    try
+    {
+        (void)baseRules.Controlled(rulesWorld, normalAction);
+    }
+    catch (const std::runtime_error&)
+    {
+        sealNonBigRejected = true;
+    }
+    check(sealNonBigRejected, "local rules base fails closed for unresolved Seal non-big control");
+    actor.buffs["b1"] = Json{{"uid", "b1"}, {"featureTypes", Json::array({"Disarm"})}};
+    bool disarmRejected = false;
+    try
+    {
+        (void)baseRules.Controlled(rulesWorld, normalAction);
+    }
+    catch (const std::runtime_error&)
+    {
+        disarmRejected = true;
+    }
+    check(disarmRejected, "local rules base fails closed for unresolved Disarm control");
 }
