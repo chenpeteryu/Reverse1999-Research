@@ -1,0 +1,278 @@
+#include "re1999/battle_session.hpp"
+#include <algorithm>
+#include <climits>
+#include <stdexcept>
+
+namespace re1999::battle::local
+{
+namespace
+{
+void Require(bool ok, const char* code)
+{
+    if (!ok) throw std::runtime_error(code);
+}
+
+bool Active(const EntityRuntime& unit)
+{
+    return unit.inList && unit.listType == "normal" && !unit.dead;
+}
+
+bool Present(const World& world, const std::string& id, const std::string& team)
+{
+    return std::any_of(world.battle.entities.begin(), world.battle.entities.end(), [&](const auto& unit) {
+        return unit.entityId == id && Active(unit) && (team.empty() || unit.team == team);
+    });
+}
+
+void CheckRoster(const World& world)
+{
+    Require(world.limit > 0 && world.allyCapacity > 0 && world.enemyCapacity > 0, "INVALID_LIMIT");
+    std::set<std::string> ids;
+    std::set<std::pair<std::string, std::int64_t>> slots;
+    int reserves = 0;
+    for (const auto& unit : world.battle.entities)
+    {
+        Require(!unit.entityId.empty() && ids.insert(unit.entityId).second, "INVALID_INSTANCE");
+        if (!unit.inList) continue;
+        Require(unit.team == "ally" || unit.team == "enemy", "INVALID_TEAM");
+        if (unit.listType == "sub")
+        {
+            if (unit.team == "ally") Require(world.allyCapacity == 3 && ++reserves <= 1, "INVALID_RESERVE");
+            continue;
+        }
+        Require(unit.listType == "normal", "UNSUPPORTED_ROSTER_KIND");
+        const int capacity = unit.team == "ally" ? world.allyCapacity : world.enemyCapacity;
+        Require(unit.position > 0 && unit.position <= capacity &&
+                slots.emplace(unit.team, unit.position).second, "INVALID_SLOT");
+    }
+}
+
+void Finish(Frame& frame, Events& events, const char* reason)
+{
+    frame.world.battle.isFinish = true;
+    frame.phase = Phase::Finished;
+    frame.reason = reason;
+    events.push_back({{"type", "finished"}, {"reason", reason}});
+}
+
+// Called only after the action and its reactions have settled.
+void Settle(Frame& frame, Events& events)
+{
+    auto& units = frame.world.battle.entities;
+    // Do not infer a disputed slot priority from container iteration order.
+    {
+        int vacancies = 0;
+        bool hasReserve = false;
+        for (const auto& unit : units)
+        {
+            if (unit.team != "ally" || !unit.inList) continue;
+            if (unit.dead && unit.listType == "normal") ++vacancies;
+            if (!unit.dead && unit.listType == "sub") hasReserve = true;
+        }
+        Require(vacancies < 2 || !hasReserve, "UNRESOLVED_RESERVE_PRIORITY");
+    }
+    for (auto& lost : units)
+    {
+        if (!lost.inList || !lost.dead || lost.listType != "normal") continue;
+        const auto next = std::find_if(units.begin(), units.end(), [&](const auto& unit) {
+            return unit.team == lost.team && unit.inList && !unit.dead && unit.listType == "sub";
+        });
+        lost.inList = false;
+        if (next == units.end()) continue;
+        next->position = lost.position;
+        next->isSub = false;
+        next->listType = "normal";
+        events.push_back({{"type", "replacement"}, {"out", lost.entityId}, {"in", next->entityId},
+                          {"position", next->position}});
+    }
+    bool allies = false;
+    bool enemies = false;
+    for (const auto& unit : units)
+    {
+        if (!Active(unit)) continue;
+        if (unit.team == "ally") allies = true;
+        else enemies = true;
+    }
+    if (!allies || !enemies)
+        Finish(frame, events, !allies && !enemies ? "both-empty" : allies ? "enemy-empty" : "ally-empty");
+}
+
+std::size_t Pick(World& world, std::size_t count)
+{
+    Require(count != 0, "EMPTY_CHOICES");
+    return std::uniform_int_distribution<std::size_t>(0, count - 1)(world.random);
+}
+
+void PlanEnemies(Frame& frame, const Rules& rules)
+{
+    for (;;)
+    {
+        auto choices = rules.EnemyChoices(frame.world, frame.enemies);
+        if (choices.empty()) return;
+        // A broken adapter returning the same free action forever must not hang the host.
+        Require(frame.enemies.size() < 1024, "ENEMY_PLAN_NOT_TERMINATING");
+        if (std::any_of(choices.begin(), choices.end(), [](const Action& a) { return a.ultimate; }))
+            std::erase_if(choices, [](const Action& a) { return !a.ultimate; });
+        auto selected = choices[Pick(frame.world, choices.size())];
+        Require(Present(frame.world, selected.actor, "enemy"), "INVALID_ENEMY_ACTOR");
+        frame.enemies.push_back(std::move(selected));
+    }
+}
+
+Draft BuildDraft(World& world, const Rules& rules, const Json& operations)
+{
+    Require(operations.is_array(), "INVALID_OPERATIONS");
+    auto draft = rules.Plan(world, operations);
+    Require(draft.remaining >= 0, "INSUFFICIENT_AP");
+    for (const auto& action : draft.actions)
+        Require(Present(world, action.actor, "ally"), "INVALID_ALLY_ACTOR");
+    return draft;
+}
+
+void Execute(Frame& frame, const Rules& rules, Events& events)
+{
+    auto& world = frame.world;
+    const bool ally = frame.phase == Phase::Allies;
+    auto& queue = ally ? frame.allies : frame.enemies;
+    if (frame.cursor < queue.size())
+    {
+        auto& action = queue[frame.cursor];
+        if (!Present(world, action.actor, ally ? "ally" : "enemy") || rules.Controlled(world, action))
+        {
+            events.push_back({{"type", "cancelled"}, {"actor", action.actor}, {"skill", action.skill}});
+        }
+        else
+        {
+            if (!action.target.empty())
+            {
+                auto legal = rules.Targets(world, action);
+                std::erase_if(legal, [&](const auto& id) { return !Present(world, id, ""); });
+                if (std::find(legal.begin(), legal.end(), action.target) == legal.end())
+                {
+                    Require(!legal.empty(), "NO_LEGAL_TARGET");
+                    action.target = legal[Pick(world, legal.size())];
+                    events.push_back({{"type", "retarget"}, {"target", action.target}});
+                }
+            }
+            const bool done = rules.Resolve(world, action, frame.segment, events);
+            if (!done)
+            {
+                ++frame.segment;
+                return;
+            }
+        }
+        ++frame.cursor;
+        frame.segment = 0;
+        Settle(frame, events);
+        if (frame.phase == Phase::Finished || frame.cursor < queue.size()) return;
+    }
+    frame.cursor = 0;
+    frame.phase = ally ? Phase::Enemies : Phase::End;
+}
+
+void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operations, Events& events)
+{
+    auto& world = frame.world;
+    Require(frame.phase != Phase::Finished, "BATTLE_FINISHED");
+    Require((frame.phase == Phase::Select) == operations.has_value(), "WRONG_PHASE");
+    switch (frame.phase)
+    {
+    case Phase::Start:
+        if (world.battle.round > world.limit)
+        {
+            Finish(frame, events, "round-limit");
+            return;
+        }
+        rules.Begin(world, events);
+        Settle(frame, events);
+        if (frame.phase == Phase::Finished) return;
+        PlanEnemies(frame, rules);
+        frame.phase = Phase::Select;
+        break;
+    case Phase::Select:
+        frame.allies = BuildDraft(world, rules, *operations).actions;
+        frame.phase = Phase::Allies;
+        break;
+    case Phase::Allies:
+    case Phase::Enemies:
+        Execute(frame, rules, events);
+        break;
+    case Phase::End:
+        rules.End(world, events);
+        Settle(frame, events);
+        if (frame.phase == Phase::Finished) return;
+        Require(world.battle.round < INT_MAX, "ROUND_OVERFLOW");
+        ++world.battle.round;
+        frame.allies.clear();
+        frame.enemies.clear();
+        frame.phase = Phase::Start;
+        break;
+    case Phase::Finished: break;
+    }
+}
+}
+
+void Amount::Emit(Events& events) const
+{
+    Require(!source.empty() && !recipient.empty() && gross >= 0 && absorbed >= 0 &&
+            excess >= 0 && absorbed <= gross && excess <= gross - absorbed, "INVALID_AMOUNT");
+    events.push_back({{"type", kind == Kind::Damage ? "damage" : "healing"},
+                      {"source", source}, {"recipient", recipient}, {"category", category},
+                      {"gross", gross}, {"absorbed", absorbed}, {"excess", excess}});
+}
+
+Draft PlanCards(World& world, const Json& operations, const CardRuleTable& cards)
+{
+    auto checked = ValidateCardOpers(world.battle, cards, operations);
+    if (!checked.ok)
+    {
+        const auto& issue = checked.errors.at(0);
+        throw std::runtime_error(issue.code + " @ " + issue.path);
+    }
+    Draft result;
+    for (std::size_t i = 0; i < checked.resolved.size(); ++i)
+    {
+        const auto& op = checked.resolved[i];
+        if (op.operType == enum_value::kCardOpPlayCard)
+            result.actions.push_back({op.belongToEntityId, op.skillId, op.toId.value_or(""), false, operations.at(i)});
+    }
+    world.battle.hand = std::move(checked.finalHand);
+    world.battle.actPoint -= checked.effectiveCost;
+    result.remaining = world.battle.actPoint;
+    return result;
+}
+
+Session::Session(World initial, std::uint32_t seed)
+{
+    CheckRoster(initial);
+    Require(!initial.battle.isFinish && initial.battle.round > 0 && !initial.battle.stageId.empty(), "INVALID_START");
+    initial.random.seed(seed);
+    frame_.world = std::move(initial);
+}
+
+Draft Session::Preview(const Rules& rules, const Json& operations) const
+{
+    Require(frame_.phase == Phase::Select, "WRONG_PHASE");
+    auto work = frame_.world;
+    return BuildDraft(work, rules, operations);
+}
+
+Result Session::Advance(const Rules& rules, std::uint64_t expectedRevision, const std::optional<Json>& operations)
+{
+    if (expectedRevision != frame_.revision) return {false, "STALE_REVISION", {}};
+    try
+    {
+        auto work = frame_;
+        Events events;
+        Step(work, rules, operations, events);
+        CheckRoster(work.world);
+        ++work.revision;
+        frame_ = std::move(work);
+        return {true, {}, std::move(events)};
+    }
+    catch (const std::exception& error)
+    {
+        return {false, error.what(), {}};
+    }
+}
+}

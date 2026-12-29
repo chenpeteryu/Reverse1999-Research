@@ -1,0 +1,1339 @@
+#include "re1999/engine.hpp"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <bcrypt.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <set>
+#include <sstream>
+#include <system_error>
+
+#ifdef _MSC_VER
+#pragma comment(lib, "bcrypt.lib")
+#endif
+
+namespace re1999
+{
+namespace
+{
+constexpr const char* kCharacterFormat = "re1999-character";
+constexpr const char* kStageFormat = "re1999-stage";
+constexpr const char* kSchemaVersion = "0.1";
+
+std::optional<Json> ReadJsonFile(const std::filesystem::path& path, Diagnostics& diagnostics,
+                                 const std::string& label)
+{
+    std::ifstream input(path, std::ios::binary);
+    if (!input)
+    {
+        diagnostics.Add("JSON_READ_FAILED", label, "cannot open file");
+        return std::nullopt;
+    }
+    std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
+        static_cast<unsigned char>(text[1]) == 0xBB && static_cast<unsigned char>(text[2]) == 0xBF)
+    {
+        text.erase(0, 3);
+    }
+    try
+    {
+        return Json::parse(text);
+    }
+    catch (const std::exception& error)
+    {
+        diagnostics.Add("JSON_PARSE_FAILED", label, error.what());
+        return std::nullopt;
+    }
+}
+
+bool GetString(const Json& object, const char* key, std::string& output)
+{
+    if (!object.is_object())
+    {
+        return false;
+    }
+    const auto found = object.find(key);
+    if (found == object.end() || !found->is_string())
+    {
+        return false;
+    }
+    output = found->get<std::string>();
+    return true;
+}
+
+std::string GetStringOr(const Json& object, const char* key, const std::string& fallback = {})
+{
+    std::string value;
+    return GetString(object, key, value) ? value : fallback;
+}
+
+std::optional<std::int64_t> GetInt64(const Json& object, const char* key)
+{
+    if (!object.is_object())
+    {
+        return std::nullopt;
+    }
+    const auto found = object.find(key);
+    if (found == object.end())
+    {
+        return std::nullopt;
+    }
+    if (found->is_number_integer())
+    {
+        return found->get<std::int64_t>();
+    }
+    if (found->is_number_unsigned())
+    {
+        const auto value = found->get<std::uint64_t>();
+        if (value <= static_cast<std::uint64_t>(INT64_MAX))
+        {
+            return static_cast<std::int64_t>(value);
+        }
+    }
+    return std::nullopt;
+}
+
+std::int64_t GetInt64Or(const Json& object, const char* key, std::int64_t fallback = 0)
+{
+    const auto value = GetInt64(object, key);
+    return value.has_value() ? *value : fallback;
+}
+
+bool IsSafeRelativePath(const std::string& path)
+{
+    if (path.empty() || path.find('\\') != std::string::npos || path.front() == '/' ||
+        path.find(':') != std::string::npos)
+    {
+        return false;
+    }
+    std::size_t start = 0;
+    while (start <= path.size())
+    {
+        const std::size_t end = path.find('/', start);
+        const std::string part =
+            path.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        if (part.empty() || part == "." || part == "..")
+        {
+            return false;
+        }
+        if (end == std::string::npos)
+        {
+            break;
+        }
+        start = end + 1;
+    }
+    return true;
+}
+
+std::string AsciiLower(std::string value)
+{
+    for (char& ch : value)
+    {
+        if (ch >= 'A' && ch <= 'Z')
+        {
+            ch = static_cast<char>(ch - 'A' + 'a');
+        }
+    }
+    return value;
+}
+
+bool InterfaceRootsOverlap(const std::string& left, const std::string& right)
+{
+    return left == right || left.rfind(right + "/", 0) == 0 || right.rfind(left + "/", 0) == 0;
+}
+
+bool IsLowerHex64(const std::string& value)
+{
+    if (value.size() != 64)
+    {
+        return false;
+    }
+    return std::all_of(value.begin(), value.end(), [](const unsigned char ch) {
+        return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+    });
+}
+
+bool Sha256FileMatches(const std::filesystem::path& path, const std::string& expectedLowerHex)
+{
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    bool matches = false;
+    do
+    {
+        if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0)
+        {
+            break;
+        }
+        DWORD objectLength = 0;
+        DWORD hashLength = 0;
+        DWORD resultLength = 0;
+        if (BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&objectLength),
+                              sizeof(objectLength), &resultLength, 0) < 0 ||
+            BCryptGetProperty(algorithm, BCRYPT_HASH_LENGTH, reinterpret_cast<PUCHAR>(&hashLength),
+                              sizeof(hashLength), &resultLength, 0) < 0 ||
+            hashLength != 32)
+        {
+            break;
+        }
+        std::vector<UCHAR> objectBuffer(objectLength);
+        if (BCryptCreateHash(algorithm, &hash, objectBuffer.data(), objectLength, nullptr, 0, 0) < 0)
+        {
+            break;
+        }
+        std::ifstream input(path, std::ios::binary);
+        if (!input)
+        {
+            break;
+        }
+        std::vector<char> buffer(64 * 1024);
+        bool hashOk = true;
+        while (input)
+        {
+            input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+            const std::streamsize got = input.gcount();
+            if (got > 0 &&
+                BCryptHashData(hash, reinterpret_cast<PUCHAR>(buffer.data()), static_cast<ULONG>(got), 0) < 0)
+            {
+                hashOk = false;
+                break;
+            }
+        }
+        if (!hashOk || !input.eof())
+        {
+            break;
+        }
+        std::vector<UCHAR> digest(hashLength);
+        if (BCryptFinishHash(hash, digest.data(), hashLength, 0) < 0)
+        {
+            break;
+        }
+        static constexpr char kHex[] = "0123456789abcdef";
+        std::string actual(64, '0');
+        for (std::size_t i = 0; i < digest.size(); ++i)
+        {
+            actual[i * 2] = kHex[(digest[i] >> 4) & 0x0F];
+            actual[i * 2 + 1] = kHex[digest[i] & 0x0F];
+        }
+        matches = actual == expectedLowerHex;
+    } while (false);
+    if (hash != nullptr)
+    {
+        BCryptDestroyHash(hash);
+    }
+    if (algorithm != nullptr)
+    {
+        BCryptCloseAlgorithmProvider(algorithm, 0);
+    }
+    return matches;
+}
+
+std::string JoinResourcePath(const std::string& base, const std::string& relative)
+{
+    if (base.empty())
+    {
+        return relative;
+    }
+    return base + "/" + relative;
+}
+
+bool IsRegularFileInside(const std::filesystem::path& root, const std::string& relative)
+{
+    if (!IsSafeRelativePath(relative))
+    {
+        return false;
+    }
+    std::error_code error;
+    const auto candidate = root / std::filesystem::path(relative);
+    return std::filesystem::is_regular_file(candidate, error) &&
+           !std::filesystem::is_symlink(candidate, error);
+}
+
+std::vector<std::filesystem::path> SortedJsonFiles(const std::filesystem::path& directory)
+{
+    std::vector<std::filesystem::path> files;
+    std::error_code error;
+    if (!std::filesystem::is_directory(directory, error))
+    {
+        return files;
+    }
+    for (const auto& entry : std::filesystem::directory_iterator(directory, error))
+    {
+        if (error)
+        {
+            break;
+        }
+        if (entry.is_regular_file() && entry.path().extension() == ".json")
+        {
+            files.push_back(entry.path());
+        }
+    }
+    std::sort(files.begin(), files.end(),
+              [](const auto& left, const auto& right) { return left.filename() < right.filename(); });
+    return files;
+}
+
+Json StatsForClient(const Json& stats)
+{
+    if (!stats.is_object())
+    {
+        return Json::object();
+    }
+    Json copy = stats;
+    copy.erase("rawTemplate");
+    return copy;
+}
+
+} // namespace
+
+void Diagnostics::Add(std::string code, std::string path, std::string message)
+{
+    items_.push_back(Diagnostic{std::move(code), std::move(path), std::move(message)});
+}
+
+bool Diagnostics::Empty() const noexcept
+{
+    return items_.empty();
+}
+
+const std::vector<Diagnostic>& Diagnostics::Items() const noexcept
+{
+    return items_;
+}
+
+Json Diagnostics::ToJson() const
+{
+    Json result = Json::array();
+    for (const auto& item : items_)
+    {
+        result.push_back({{"code", item.code}, {"path", item.path}, {"message", item.message}});
+    }
+    return result;
+}
+
+Json ResolvedAsset::ToWebJson() const
+{
+    Json result = {
+        {"id", id},
+        {"type", type},
+        {"usage", usage},
+        {"packId", packId},
+        {"packVersion", packVersion},
+        {"origin", origin},
+    };
+    if (type == "spine")
+    {
+        result["skeleton"] = JoinResourcePath(packRelativeDirectory, manifestAsset.value("skeleton", ""));
+        result["skeletonFormat"] = manifestAsset.value("skeletonFormat", "binary");
+        result["spineVersion"] = manifestAsset.value("spineVersion", "");
+        result["atlas"] = JoinResourcePath(packRelativeDirectory, manifestAsset.value("atlas", ""));
+        Json pages = Json::object();
+        if (const auto found = manifestAsset.find("pages"); found != manifestAsset.end() && found->is_object())
+        {
+            for (const auto& item : found->items())
+            {
+                if (item.value().is_string())
+                {
+                    pages[item.key()] =
+                        JoinResourcePath(packRelativeDirectory, item.value().get<std::string>());
+                }
+            }
+        }
+        result["pages"] = std::move(pages);
+    }
+    else if (type == "image")
+    {
+        result["path"] = JoinResourcePath(packRelativeDirectory, manifestAsset.value("path", ""));
+    }
+    if (!sourceInterface.empty())
+    {
+        result["sourceInterface"] = sourceInterface;
+    }
+    return result;
+}
+
+const ResolvedAsset* ResourceRegistry::Find(const std::string& id) const
+{
+    const auto found = assets_.find(id);
+    return found == assets_.end() ? nullptr : &found->second;
+}
+
+const std::map<std::string, ResolvedAsset>& ResourceRegistry::Assets() const noexcept
+{
+    return assets_;
+}
+
+bool ResourceRegistry::Load(const std::filesystem::path& resourcesRoot, Diagnostics& diagnostics)
+{
+    assets_.clear();
+    interfaceRoots_.clear();
+    const auto registryPath = resourcesRoot / "installed-packs.json";
+    const auto registry = ReadJsonFile(registryPath, diagnostics, "resources/installed-packs.json");
+    if (!registry.has_value())
+    {
+        return false;
+    }
+    if (!registry->is_object() || registry->value("format", "") != "re1999-resource-index" ||
+        registry->value("schemaVersion", "") != kSchemaVersion ||
+        !registry->contains("packs") || !registry->at("packs").is_array())
+    {
+        diagnostics.Add("RESOURCE_INDEX_INVALID", "resources/installed-packs.json",
+                        "registry has invalid format or schemaVersion");
+        return false;
+    }
+    for (const auto& packEntry : registry->at("packs"))
+    {
+        if (!packEntry.is_object())
+        {
+            diagnostics.Add("RESOURCE_INDEX_INVALID", "resources/installed-packs.json",
+                            "pack entry is not an object");
+            continue;
+        }
+        const std::string packId = GetStringOr(packEntry, "packId");
+        const std::string relDir = GetStringOr(packEntry, "relativePath");
+        if (packId.empty() || !IsSafeRelativePath(relDir))
+        {
+            diagnostics.Add("RESOURCE_INDEX_INVALID", "resources/installed-packs.json",
+                            "pack entry has invalid packId or relativePath");
+            continue;
+        }
+        const auto packDirectory = resourcesRoot / std::filesystem::path(relDir);
+        const std::string manifestLabel = relDir + "/resource-pack.json";
+        const auto manifest = ReadJsonFile(packDirectory / "resource-pack.json", diagnostics, manifestLabel);
+        if (!manifest.has_value() || !manifest->is_object() || !manifest->contains("assets") ||
+            !manifest->at("assets").is_array())
+        {
+            diagnostics.Add("RESOURCE_PACK_INVALID", manifestLabel, "manifest is missing an assets array");
+            continue;
+        }
+        if (manifest->value("packId", "") != packId)
+        {
+            diagnostics.Add("RESOURCE_PACK_INVALID", manifestLabel, "manifest packId differs from index");
+            continue;
+        }
+        const std::string packVersion = manifest->value("packVersion", "");
+        const std::string origin = manifest->value("origin", "");
+        for (const auto& assetJson : manifest->at("assets"))
+        {
+            if (!assetJson.is_object() || !assetJson.contains("id") || !assetJson.at("id").is_string())
+            {
+                diagnostics.Add("RESOURCE_ASSET_INVALID", manifestLabel, "asset entry has no valid id");
+                continue;
+            }
+            ResolvedAsset asset;
+            asset.id = assetJson.at("id").get<std::string>();
+            asset.type = GetStringOr(assetJson, "type");
+            asset.usage = GetStringOr(assetJson, "usage");
+            asset.packId = packId;
+            asset.packVersion = packVersion;
+            asset.origin = origin;
+            asset.packRelativeDirectory = relDir;
+            asset.manifestAsset = assetJson;
+
+            if (assets_.contains(asset.id))
+            {
+                diagnostics.Add("RESOURCE_DUPLICATE_ASSET", manifestLabel,
+                                "duplicate assetId: " + asset.id);
+                continue;
+            }
+            bool filesOk = true;
+            if (asset.type == "spine")
+            {
+                filesOk &= IsRegularFileInside(packDirectory, GetStringOr(assetJson, "skeleton"));
+                filesOk &= IsRegularFileInside(packDirectory, GetStringOr(assetJson, "atlas"));
+                if (const auto pages = assetJson.find("pages"); pages != assetJson.end() && pages->is_object())
+                {
+                    for (const auto& page : pages->items())
+                    {
+                        filesOk &= page.value().is_string() &&
+                                   IsRegularFileInside(packDirectory, page.value().get<std::string>());
+                    }
+                }
+                else
+                {
+                    filesOk = false;
+                }
+            }
+            else if (asset.type == "image")
+            {
+                filesOk &= IsRegularFileInside(packDirectory, GetStringOr(assetJson, "path"));
+            }
+            else
+            {
+                diagnostics.Add("RESOURCE_UNSUPPORTED_ASSET", manifestLabel,
+                                "unsupported asset type: " + asset.type);
+                continue;
+            }
+            if (!filesOk)
+            {
+                diagnostics.Add("RESOURCE_FILE_MISSING", manifestLabel,
+                                "asset points to a missing or unsafe file: " + asset.id);
+                continue;
+            }
+            assets_.emplace(asset.id, std::move(asset));
+        }
+    }
+    return diagnostics.Empty();
+}
+
+bool ResourceRegistry::AddInterfaceResources(const Json& resources, const std::filesystem::path& resourcesRoot,
+                                             const std::string& interfaceId, const std::string& label,
+                                             Diagnostics& diagnostics)
+{
+    bool ok = true;
+    const auto fail = [&](const std::string& code, const std::string& message) {
+        diagnostics.Add(code, label, message);
+        ok = false;
+    };
+    if (!resources.is_object())
+    {
+        fail("INTERFACE_ART_INVALID", "art.resources must be an object");
+        return false;
+    }
+    const std::string relativeRoot = GetStringOr(resources, "root");
+    if (!IsSafeRelativePath(relativeRoot) || relativeRoot.rfind("interfaces/", 0) != 0)
+    {
+        fail("INTERFACE_ART_INVALID", "art.resources.root must be a safe path under resources/interfaces/");
+        return false;
+    }
+    const auto rootDirectory = resourcesRoot / std::filesystem::path(relativeRoot);
+    std::error_code error;
+    if (!std::filesystem::is_directory(rootDirectory, error) ||
+        std::filesystem::is_symlink(rootDirectory, error))
+    {
+        fail("INTERFACE_ART_ROOT_MISSING", "art.resources.root directory is missing: " + relativeRoot);
+        return false;
+    }
+    const std::string rootKey = AsciiLower(relativeRoot);
+    for (const auto& existing : interfaceRoots_)
+    {
+        if (InterfaceRootsOverlap(rootKey, existing))
+        {
+            fail("INTERFACE_ART_ROOT_CONFLICT",
+                 "art.resources.root overlaps another interface art directory: " + relativeRoot);
+            return false;
+        }
+    }
+
+    std::set<std::string> declaredFiles;
+    const auto filesIt = resources.find("files");
+    if (filesIt == resources.end() || !filesIt->is_array() || filesIt->empty())
+    {
+        fail("INTERFACE_ART_INVALID", "art.resources.files must be a non-empty array");
+    }
+    else
+    {
+        for (std::size_t i = 0; i < filesIt->size(); ++i)
+        {
+            const Json& fileJson = (*filesIt)[i];
+            const std::string at = label + " art.resources.files[" + std::to_string(i) + "]";
+            if (!fileJson.is_object())
+            {
+                diagnostics.Add("INTERFACE_ART_INVALID", at, "file entry must be an object");
+                ok = false;
+                continue;
+            }
+            const std::string filePath = GetStringOr(fileJson, "path");
+            const auto bytesIt = fileJson.find("bytes");
+            const auto shaIt = fileJson.find("sha256");
+            if (!IsSafeRelativePath(filePath) || filePath.rfind("files/", 0) != 0 ||
+                declaredFiles.contains(filePath))
+            {
+                diagnostics.Add("INTERFACE_ART_INVALID", at,
+                                "file path must be a unique safe path under files/");
+                ok = false;
+                continue;
+            }
+            if (bytesIt == fileJson.end() || !GetInt64(fileJson, "bytes").has_value() ||
+                *GetInt64(fileJson, "bytes") < 0)
+            {
+                diagnostics.Add("INTERFACE_ART_INVALID", at, "file bytes must be a non-negative integer");
+                ok = false;
+                continue;
+            }
+            if (shaIt == fileJson.end() || !shaIt->is_string() || !IsLowerHex64(shaIt->get<std::string>()))
+            {
+                diagnostics.Add("INTERFACE_ART_INVALID", at, "file sha256 must be 64 lowercase hex characters");
+                ok = false;
+                continue;
+            }
+            if (!IsRegularFileInside(rootDirectory, filePath))
+            {
+                diagnostics.Add("INTERFACE_ART_FILE_MISSING", at,
+                                "interface art file is missing or unsafe: " + filePath);
+                ok = false;
+                continue;
+            }
+            const auto actualSize = std::filesystem::file_size(rootDirectory / std::filesystem::path(filePath), error);
+            if (error || actualSize != static_cast<std::uintmax_t>(*GetInt64(fileJson, "bytes")))
+            {
+                diagnostics.Add("INTERFACE_ART_FILE_SIZE", at, "interface art file size differs from manifest: " + filePath);
+                ok = false;
+                continue;
+            }
+            if (!Sha256FileMatches(rootDirectory / std::filesystem::path(filePath), shaIt->get<std::string>()))
+            {
+                diagnostics.Add("INTERFACE_ART_FILE_HASH", at, "interface art file SHA-256 differs from manifest: " + filePath);
+                ok = false;
+                continue;
+            }
+            declaredFiles.insert(filePath);
+        }
+    }
+
+    const auto assetsIt = resources.find("assets");
+    if (assetsIt == resources.end() || !assetsIt->is_array() || assetsIt->empty())
+    {
+        fail("INTERFACE_ART_INVALID", "art.resources.assets must be a non-empty array");
+        return false;
+    }
+    for (std::size_t i = 0; i < assetsIt->size(); ++i)
+    {
+        const Json& assetJson = (*assetsIt)[i];
+        const std::string at = label + " art.resources.assets[" + std::to_string(i) + "]";
+        if (!assetJson.is_object() || !assetJson.contains("id") || !assetJson.at("id").is_string())
+        {
+            diagnostics.Add("INTERFACE_ART_ASSET_INVALID", at, "asset entry has no valid id");
+            ok = false;
+            continue;
+        }
+        ResolvedAsset asset;
+        asset.id = assetJson.at("id").get<std::string>();
+        asset.type = GetStringOr(assetJson, "type");
+        asset.usage = GetStringOr(assetJson, "usage");
+        asset.packId = interfaceId;
+        asset.packVersion = "0.1";
+        asset.origin = "interface";
+        asset.sourceInterface = interfaceId;
+        asset.packRelativeDirectory = relativeRoot;
+        asset.manifestAsset = assetJson;
+        if (asset.id.empty() || asset.usage.empty())
+        {
+            diagnostics.Add("INTERFACE_ART_ASSET_INVALID", at, "asset id and usage are required");
+            ok = false;
+            continue;
+        }
+        if (assets_.contains(asset.id))
+        {
+            diagnostics.Add("RESOURCE_DUPLICATE_ASSET", at, "duplicate assetId: " + asset.id);
+            ok = false;
+            continue;
+        }
+        bool referencesOk = true;
+        const auto requireFile = [&](const std::string& filePath, const std::string& field) {
+            if (!declaredFiles.contains(filePath) || !IsRegularFileInside(rootDirectory, filePath))
+            {
+                diagnostics.Add("INTERFACE_ART_ASSET_INVALID", at,
+                                field + " must reference a declared interface art file: " + filePath);
+                referencesOk = false;
+            }
+        };
+        if (asset.type == "spine")
+        {
+            const std::string format = GetStringOr(assetJson, "skeletonFormat");
+            if (format != "binary" && format != "json")
+            {
+                diagnostics.Add("INTERFACE_ART_ASSET_INVALID", at, "skeletonFormat must be binary or json");
+                referencesOk = false;
+            }
+            if (GetStringOr(assetJson, "spineVersion").empty())
+            {
+                diagnostics.Add("INTERFACE_ART_ASSET_INVALID", at, "spineVersion is required");
+                referencesOk = false;
+            }
+            requireFile(GetStringOr(assetJson, "skeleton"), "skeleton");
+            requireFile(GetStringOr(assetJson, "atlas"), "atlas");
+            const auto pages = assetJson.find("pages");
+            if (pages == assetJson.end() || !pages->is_object() || pages->empty())
+            {
+                diagnostics.Add("INTERFACE_ART_ASSET_INVALID", at, "pages must be a non-empty object");
+                referencesOk = false;
+            }
+            else
+            {
+                for (const auto& page : pages->items())
+                {
+                    if (!page.value().is_string())
+                    {
+                        diagnostics.Add("INTERFACE_ART_ASSET_INVALID", at, "page path must be a string");
+                        referencesOk = false;
+                        continue;
+                    }
+                    requireFile(page.value().get<std::string>(), "pages." + page.key());
+                }
+            }
+        }
+        else if (asset.type == "image")
+        {
+            requireFile(GetStringOr(assetJson, "path"), "path");
+        }
+        else
+        {
+            diagnostics.Add("RESOURCE_UNSUPPORTED_ASSET", at, "unsupported asset type: " + asset.type);
+            referencesOk = false;
+        }
+        if (!referencesOk)
+        {
+            ok = false;
+            continue;
+        }
+        assets_.emplace(asset.id, std::move(asset));
+    }
+    if (!ok)
+    {
+        return false;
+    }
+    interfaceRoots_.push_back(rootKey);
+    return true;
+}
+
+bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics)
+{
+    root_ = appRoot;
+    notices_.clear();
+    content_ = {};
+
+    if (!resources_.Load(root_ / "resources", diagnostics))
+    {
+        return false;
+    }
+
+    const auto charactersDirectory = root_ / "data" / "characters";
+    for (const auto& file : SortedJsonFiles(charactersDirectory))
+    {
+        const std::string label = "data/characters/" + file.filename().string();
+        const auto document = ReadJsonFile(file, diagnostics, label);
+        if (!document.has_value())
+        {
+            continue;
+        }
+        if (!document->is_object() || document->value("format", "") != kCharacterFormat ||
+            document->value("schemaVersion", "") != kSchemaVersion ||
+            document->value("kind", "") != "character")
+        {
+            diagnostics.Add("CONTENT_SCHEMA", label,
+                            "expected format=re1999-character, schemaVersion=0.1, kind=character");
+            continue;
+        }
+        CharacterDef character;
+        character.id = GetStringOr(*document, "id");
+        character.name = GetStringOr(*document, "name");
+        character.nameEn = GetStringOr(*document, "nameEn");
+        character.team = GetStringOr(*document, "team");
+        const auto numericId = GetInt64(*document, "numericId");
+        if (character.id.empty() || character.name.empty() || !numericId.has_value() ||
+            (character.team != "ally" && character.team != "enemy"))
+        {
+            diagnostics.Add("CONTENT_SCHEMA", label,
+                            "character needs id, name, team (ally/enemy), numericId");
+            continue;
+        }
+        if (content_.characters.contains(character.id))
+        {
+            diagnostics.Add("CONTENT_DUPLICATE", label, "duplicate character id: " + character.id);
+            continue;
+        }
+        character.numericId = *numericId;
+        if (const auto stats = document->find("stats");
+            stats == document->end() || !stats->is_object() || !GetInt64(*stats, "maxHp").has_value())
+        {
+            diagnostics.Add("CONTENT_SCHEMA", label, "character stats.maxHp is required");
+            continue;
+        }
+        character.stats = document->at("stats");
+        if (document->contains("statsEasy") && document->at("statsEasy").is_object())
+        {
+            character.statsEasy = document->at("statsEasy");
+        }
+        const auto art = document->find("art");
+        if (art == document->end() || !art->is_object() || !art->contains("resources") ||
+            !art->at("resources").is_object())
+        {
+            diagnostics.Add("INTERFACE_ART_MISSING", label,
+                            "character interface must carry art.resources (self-contained art files/assets)");
+            continue;
+        }
+        if (!resources_.AddInterfaceResources(art->at("resources"), root_ / "resources", character.id, label,
+                                              diagnostics))
+        {
+            continue;
+        }
+        std::set<std::string> localAssetIds;
+        for (const auto& assetJson : art->at("resources").at("assets"))
+        {
+            if (assetJson.is_object() && assetJson.contains("id") && assetJson.at("id").is_string())
+            {
+                localAssetIds.insert(assetJson.at("id").get<std::string>());
+            }
+        }
+        character.battleAssetId = GetStringOr(*art, "battleAssetId");
+        character.portraitAssetId = GetStringOr(*art, "portraitAssetId");
+        if (art->contains("animations"))
+        {
+            character.animations = art->at("animations");
+        }
+        if (character.battleAssetId.empty() || !localAssetIds.contains(character.battleAssetId))
+        {
+            diagnostics.Add("INTERFACE_ART_ASSET_REF", label,
+                            "art.battleAssetId must be declared in this character's art.resources.assets");
+            continue;
+        }
+        const ResolvedAsset* battleAsset = resources_.Find(character.battleAssetId);
+        if (battleAsset == nullptr || battleAsset->type != "spine")
+        {
+            diagnostics.Add("CONTENT_ASSET_REF", label,
+                            "art.battleAssetId must reference an interface spine asset");
+            continue;
+        }
+        if (!character.portraitAssetId.empty())
+        {
+            if (!localAssetIds.contains(character.portraitAssetId))
+            {
+                diagnostics.Add("INTERFACE_ART_ASSET_REF", label,
+                                "art.portraitAssetId must be declared in this character's art.resources.assets");
+                continue;
+            }
+            const ResolvedAsset* portrait = resources_.Find(character.portraitAssetId);
+            if (portrait == nullptr || portrait->type != "image")
+            {
+                diagnostics.Add("CONTENT_ASSET_REF", label,
+                                "art.portraitAssetId must reference an interface image asset");
+                continue;
+            }
+        }
+        if (const auto skills = document->find("skills"); skills != document->end() && skills->is_array())
+        {
+            for (const auto& skillJson : *skills)
+            {
+                if (!skillJson.is_object())
+                {
+                    continue;
+                }
+                CharacterSkill skill;
+                skill.id = GetInt64Or(skillJson, "id");
+                skill.name = GetStringOr(skillJson, "name");
+                skill.group = GetStringOr(skillJson, "group");
+                skill.timeline = GetStringOr(skillJson, "timeline");
+                skill.rank = GetInt64Or(skillJson, "rank");
+                skill.skillEffect = GetInt64Or(skillJson, "skillEffect");
+                skill.description = GetStringOr(skillJson, "description");
+                skill.presentationAnimation = GetStringOr(skillJson, "presentationAnimation");
+                skill.raw = skillJson;
+                character.skills.push_back(std::move(skill));
+            }
+        }
+        if (const auto logic = document->find("battleLogic"); logic != document->end() && logic->is_object())
+        {
+            character.battleLogicStatus = GetStringOr(*logic, "status", "unknown");
+        }
+        if (const auto trace = document->find("trace"); trace != document->end() && trace->is_object())
+        {
+            character.verification = GetStringOr(*trace, "verification");
+        }
+        character.definition = *document;
+        content_.characters.emplace(character.id, std::move(character));
+    }
+
+    const auto stagesDirectory = root_ / "data" / "stages";
+    for (const auto& file : SortedJsonFiles(stagesDirectory))
+    {
+        const std::string label = "data/stages/" + file.filename().string();
+        const auto document = ReadJsonFile(file, diagnostics, label);
+        if (!document.has_value())
+        {
+            continue;
+        }
+        if (!document->is_object() || document->value("format", "") != kStageFormat ||
+            document->value("schemaVersion", "") != kSchemaVersion ||
+            document->value("kind", "") != "stage")
+        {
+            diagnostics.Add("CONTENT_SCHEMA", label,
+                            "expected format=re1999-stage, schemaVersion=0.1, kind=stage");
+            continue;
+        }
+        StageDef stage;
+        stage.id = GetStringOr(*document, "id");
+        stage.name = GetStringOr(*document, "name");
+        stage.nameEn = GetStringOr(*document, "nameEn");
+        stage.episodeId = GetInt64Or(*document, "episodeId");
+        if (stage.id.empty() || stage.name.empty())
+        {
+            diagnostics.Add("CONTENT_SCHEMA", label, "stage id and name are required");
+            continue;
+        }
+        if (content_.stages.contains(stage.id))
+        {
+            diagnostics.Add("CONTENT_DUPLICATE", label, "duplicate stage id: " + stage.id);
+            continue;
+        }
+        const auto stageArt = document->find("art");
+        if (stageArt == document->end() || !stageArt->is_object() || !stageArt->contains("resources") ||
+            !stageArt->at("resources").is_object())
+        {
+            diagnostics.Add("INTERFACE_ART_MISSING", label,
+                            "stage interface must carry art.resources (self-contained art files/assets)");
+            continue;
+        }
+        if (!resources_.AddInterfaceResources(stageArt->at("resources"), root_ / "resources", stage.id, label,
+                                              diagnostics))
+        {
+            continue;
+        }
+        std::set<std::string> stageLocalAssetIds;
+        for (const auto& assetJson : stageArt->at("resources").at("assets"))
+        {
+            if (assetJson.is_object() && assetJson.contains("id") && assetJson.at("id").is_string())
+            {
+                stageLocalAssetIds.insert(assetJson.at("id").get<std::string>());
+            }
+        }
+        if (const auto chapter = document->find("chapter"); chapter != document->end() && chapter->is_object())
+        {
+            stage.chapterId = GetInt64Or(*chapter, "id");
+            stage.chapterName = GetStringOr(*chapter, "name");
+            stage.chapterNameEn = GetStringOr(*chapter, "nameEn");
+            stage.chapterIndex = GetStringOr(*chapter, "index");
+            stage.coverAssetId = GetStringOr(*chapter, "coverAssetId");
+            if (const auto music = chapter->find("ambientMusic"); music != chapter->end() && music->is_object())
+            {
+                stage.chapterMusicRawId = GetInt64Or(*music, "rawId");
+            }
+        }
+        if (const auto episode = document->find("episode"); episode != document->end() && episode->is_object())
+        {
+            stage.battleId = GetInt64Or(*episode, "battleId");
+        }
+        if (const auto battle = document->find("battle"); battle != document->end() && battle->is_object())
+        {
+            stage.maxRound = GetInt64Or(*battle, "maxRound");
+            stage.playerMax = GetInt64Or(*battle, "playerMax");
+            stage.monsterMax = GetInt64Or(*battle, "monsterMax");
+            stage.roleNum = GetInt64Or(*battle, "roleNum");
+        }
+        if (const auto enemyTeam = document->find("enemyTeam"); enemyTeam != document->end() && enemyTeam->is_object())
+        {
+            if (const auto groupRaw = enemyTeam->find("groupRaw");
+                groupRaw != enemyTeam->end() && groupRaw->is_object())
+            {
+                stage.monsterGroupId = GetInt64Or(*groupRaw, "id");
+            }
+            if (const auto slots = enemyTeam->find("slots"); slots != enemyTeam->end() && slots->is_array())
+            {
+                for (const auto& slotJson : *slots)
+                {
+                    if (!slotJson.is_object())
+                    {
+                        continue;
+                    }
+                    StageEnemySlot slot;
+                    slot.slot = GetInt64Or(slotJson, "slot");
+                    slot.monsterId = GetInt64Or(slotJson, "monsterId");
+                    slot.characterId = GetStringOr(slotJson, "characterId");
+                    stage.enemySlots.push_back(std::move(slot));
+                }
+            }
+        }
+        if (const auto scene = document->find("scene"); scene != document->end() && scene->is_object())
+        {
+            stage.sceneId = GetInt64Or(*scene, "id");
+            stage.sceneLevelId = GetInt64Or(*scene, "sceneLevelId");
+            stage.sceneName = GetStringOr(*scene, "name");
+            stage.sceneNameEn = GetStringOr(*scene, "nameEn");
+            stage.sceneResName = GetStringOr(*scene, "resName");
+            stage.backgroundAssetId = GetStringOr(*scene, "backgroundAssetId");
+            if (const auto bgm = scene->find("bgm"); bgm != scene->end() && bgm->is_object())
+            {
+                stage.bgmRawId = GetInt64Or(*bgm, "rawId");
+                stage.bgmAssetId = GetStringOr(*bgm, "assetId");
+                stage.bgmStatus = GetStringOr(*bgm, "status");
+            }
+            if (const auto ambient = scene->find("ambientSound");
+                ambient != scene->end() && ambient->is_object())
+            {
+                stage.ambientRawId = GetInt64Or(*ambient, "rawId");
+                stage.ambientAssetId = GetStringOr(*ambient, "assetId");
+                stage.ambientStatus = GetStringOr(*ambient, "status");
+            }
+        }
+        const auto cover = resources_.Find(stage.coverAssetId);
+        if (cover == nullptr || cover->type != "image" || !stageLocalAssetIds.contains(stage.coverAssetId))
+        {
+            diagnostics.Add("CONTENT_ASSET_REF", label,
+                            "chapter.coverAssetId must reference an image asset declared in this stage's art.resources");
+            continue;
+        }
+        const auto background = resources_.Find(stage.backgroundAssetId);
+        if (background == nullptr || background->type != "image" ||
+            !stageLocalAssetIds.contains(stage.backgroundAssetId))
+        {
+            diagnostics.Add("CONTENT_ASSET_REF", label,
+                            "scene.backgroundAssetId must reference an image asset declared in this stage's art.resources");
+            continue;
+        }
+        if (stage.bgmStatus == "imported" && resources_.Find(stage.bgmAssetId) == nullptr)
+        {
+            diagnostics.Add("CONTENT_ASSET_REF", label, "bgm status is imported but assetId is missing");
+            continue;
+        }
+        if (stage.enemySlots.empty())
+        {
+            diagnostics.Add("CONTENT_SCHEMA", label, "enemyTeam.slots must not be empty");
+            continue;
+        }
+        bool slotsOk = true;
+        for (const auto& slot : stage.enemySlots)
+        {
+            const auto found = content_.characters.find(slot.characterId);
+            if (found == content_.characters.end() || found->second.team != "enemy")
+            {
+                diagnostics.Add("CONTENT_CHARACTER_REF", label,
+                                "enemy slot references missing or non-enemy character: " + slot.characterId);
+                slotsOk = false;
+            }
+        }
+        if (!slotsOk)
+        {
+            continue;
+        }
+        if (const auto trace = document->find("trace"); trace != document->end() && trace->is_object())
+        {
+            stage.verification = GetStringOr(*trace, "verification");
+        }
+        stage.definition = *document;
+        content_.stages.emplace(stage.id, std::move(stage));
+    }
+
+    if (content_.characters.empty())
+    {
+        diagnostics.Add("CONTENT_EMPTY", "data/characters", "no valid character definitions loaded");
+    }
+    if (content_.stages.empty())
+    {
+        diagnostics.Add("CONTENT_EMPTY", "data/stages", "no valid stage definitions loaded");
+    }
+
+    notices_ = {
+        "战斗逻辑接口尚未导入：原版客户端只收集操作并回放服务器下发的 fightStep/actEffect，当前工程不会伪造伤害、AI、胜利条件或回合结果。",
+        "本界面为工程初版：可使用已导入的关卡、角色、美术与有效编队进入战备预览；正式战斗需接入原版权威逻辑包。",
+        "关卡 10805 背景为其他对话提供的近似预览图，不是原版实时截图；BGM/环境音仅保留原始 ID，音频文件尚未导入。",
+        "角色 37 与河盗的数值为客户端配置原始记录（37 取 120 级行）；未应用洞悉、共鸣、心相、塑造或服务器运行时加成。",
+    };
+    return diagnostics.Empty();
+}
+
+std::filesystem::path Engine::FindAppRoot(const std::string& argv0)
+{
+    const auto looksLikeRoot = [](const std::filesystem::path& candidate) {
+        std::error_code error;
+        return std::filesystem::is_directory(candidate / "data", error) &&
+               std::filesystem::is_directory(candidate / "resources", error) &&
+               std::filesystem::is_directory(candidate / "web", error);
+    };
+
+    std::string envRoot;
+#ifdef _MSC_VER
+    char* envBuffer = nullptr;
+    std::size_t envSize = 0;
+    if (_dupenv_s(&envBuffer, &envSize, "RE1999_APP_ROOT") == 0 && envBuffer != nullptr)
+    {
+        envRoot = envBuffer;
+        std::free(envBuffer);
+    }
+#else
+    if (const char* envBuffer = std::getenv("RE1999_APP_ROOT"); envBuffer != nullptr)
+    {
+        envRoot = envBuffer;
+    }
+#endif
+    if (!envRoot.empty())
+    {
+        const auto fromEnv = std::filesystem::path(envRoot);
+        if (looksLikeRoot(fromEnv))
+        {
+            return fromEnv;
+        }
+    }
+
+    std::vector<std::filesystem::path> starts;
+    std::error_code error;
+    starts.push_back(std::filesystem::current_path(error));
+    if (!argv0.empty())
+    {
+        const auto absolute = std::filesystem::absolute(std::filesystem::path(argv0), error);
+        if (!error)
+        {
+            starts.push_back(absolute.parent_path());
+        }
+    }
+    for (auto candidate : starts)
+    {
+        for (int depth = 0; depth < 10 && !candidate.empty(); ++depth)
+        {
+            if (looksLikeRoot(candidate))
+            {
+                return candidate;
+            }
+            const auto parent = candidate.parent_path();
+            if (parent == candidate)
+            {
+                break;
+            }
+            candidate = parent;
+        }
+    }
+    return std::filesystem::path();
+}
+
+Json Engine::BuildCatalogMessage() const
+{
+    Json assets = Json::object();
+    for (const auto& [id, asset] : resources_.Assets())
+    {
+        assets[id] = asset.ToWebJson();
+    }
+
+    Json characters = Json::array();
+    for (const auto& [id, character] : content_.characters)
+    {
+        Json skills = Json::array();
+        for (const auto& skill : character.skills)
+        {
+            skills.push_back({
+                {"id", skill.id},
+                {"name", skill.name},
+                {"group", skill.group},
+                {"rank", skill.rank},
+                {"timeline", skill.timeline},
+                {"skillEffect", skill.skillEffect},
+                {"description", skill.description},
+                {"presentationAnimation", skill.presentationAnimation},
+            });
+        }
+        Json entry = {
+            {"id", character.id},
+            {"name", character.name},
+            {"nameEn", character.nameEn},
+            {"team", character.team},
+            {"numericId", character.numericId},
+            {"stats", StatsForClient(character.stats)},
+            {"skills", std::move(skills)},
+            {"battleAssetId", character.battleAssetId},
+            {"portraitAssetId", character.portraitAssetId},
+            {"animations", character.animations},
+            {"battleLogicStatus", character.battleLogicStatus},
+            {"verification", character.verification},
+        };
+        if (!character.statsEasy.is_null() && character.statsEasy.is_object())
+        {
+            entry["statsEasy"] = StatsForClient(character.statsEasy);
+        }
+        if (character.definition.contains("statProfileSelection"))
+        {
+            entry["statProfileSelection"] = character.definition.at("statProfileSelection");
+        }
+        characters.push_back(std::move(entry));
+    }
+
+    Json stages = Json::array();
+    for (const auto& [id, stage] : content_.stages)
+    {
+        Json slots = Json::array();
+        for (const auto& slot : stage.enemySlots)
+        {
+            slots.push_back(
+                {{"slot", slot.slot}, {"monsterId", slot.monsterId}, {"characterId", slot.characterId}});
+        }
+        std::string description;
+        if (const auto episode = stage.definition.find("episode");
+            episode != stage.definition.end() && episode->is_object())
+        {
+            description = GetStringOr(*episode, "description");
+        }
+        stages.push_back({
+            {"id", stage.id},
+            {"name", stage.name},
+            {"nameEn", stage.nameEn},
+            {"description", description},
+            {"episodeId", stage.episodeId},
+            {"chapterId", stage.chapterId},
+            {"chapterName", stage.chapterName},
+            {"chapterNameEn", stage.chapterNameEn},
+            {"chapterIndex", stage.chapterIndex},
+            {"coverAssetId", stage.coverAssetId},
+            {"backgroundAssetId", stage.backgroundAssetId},
+            {"battleId", stage.battleId},
+            {"monsterGroupId", stage.monsterGroupId},
+            {"sceneId", stage.sceneId},
+            {"sceneLevelId", stage.sceneLevelId},
+            {"sceneName", stage.sceneName},
+            {"sceneNameEn", stage.sceneNameEn},
+            {"sceneResName", stage.sceneResName},
+            {"maxRound", stage.maxRound},
+            {"playerMax", stage.playerMax},
+            {"monsterMax", stage.monsterMax},
+            {"roleNum", stage.roleNum},
+            {"enemySlots", std::move(slots)},
+            {"bgm", {{"rawId", stage.bgmRawId}, {"assetId", stage.bgmAssetId}, {"status", stage.bgmStatus}}},
+            {"ambientSound",
+             {{"rawId", stage.ambientRawId},
+              {"assetId", stage.ambientAssetId},
+              {"status", stage.ambientStatus}}},
+            {"chapterMusicRawId", stage.chapterMusicRawId},
+            {"verification", stage.verification},
+        });
+    }
+
+    return Json{
+        {"protocol", 1},
+        {"type", "catalog"},
+        {"appVersion", "0.1.0"},
+        {"battleResolutionStatus", "awaiting-battle-logic"},
+        {"characters", std::move(characters)},
+        {"stages", std::move(stages)},
+        {"assets", std::move(assets)},
+        {"notices", notices_},
+    };
+}
+
+Json Engine::BuildBattlePreviewMessage(const std::string& stageId,
+                                       const std::vector<std::string>& partyIds) const
+{
+    const auto stageIt = content_.stages.find(stageId);
+    if (stageIt == content_.stages.end())
+    {
+        return Json{{"protocol", 1},
+                    {"type", "host_error"},
+                    {"code", "STAGE_NOT_FOUND"},
+                    {"message", "stage not found: " + stageId}};
+    }
+    if (partyIds.empty())
+    {
+        return Json{{"protocol", 1},
+                    {"type", "host_error"},
+                    {"code", "EMPTY_PARTY"},
+                    {"message", "编队不能为空"}};
+    }
+    const StageDef& stage = stageIt->second;
+    if (static_cast<std::int64_t>(partyIds.size()) > stage.playerMax)
+    {
+        return Json{{"protocol", 1},
+                    {"type", "host_error"},
+                    {"code", "PARTY_TOO_LARGE"},
+                    {"message", "队伍人数超过关卡 playerMax"}};
+    }
+    std::set<std::string> unique;
+    for (const auto& id : partyIds)
+    {
+        if (!unique.insert(id).second)
+        {
+            return Json{{"protocol", 1},
+                        {"type", "host_error"},
+                        {"code", "DUPLICATE_PARTY_MEMBER"},
+                        {"message", "编队包含重复角色"}};
+        }
+        const auto found = content_.characters.find(id);
+        if (found == content_.characters.end() || found->second.team != "ally")
+        {
+            return Json{{"protocol", 1},
+                        {"type", "host_error"},
+                        {"code", "INVALID_PARTY_MEMBER"},
+                        {"message", "角色不存在或不是我方单位: " + id}};
+        }
+    }
+
+    const auto actorJson = [](const CharacterDef& character, const std::string& entityId,
+                              std::int64_t slot, const std::string& team) {
+        Json actor{
+            {"entityId", entityId}, {"characterId", character.id}, {"slot", slot},
+            {"name", character.name}, {"nameEn", character.nameEn}, {"team", team},
+            {"hp", GetInt64Or(character.stats, "maxHp")},
+            {"maxHp", GetInt64Or(character.stats, "maxHp")},
+            {"attack", GetInt64Or(character.stats, "attack")},
+            {"defense", GetInt64Or(character.stats, "defense")},
+            {"battleAssetId", character.battleAssetId},
+            {"portraitAssetId", character.portraitAssetId},
+            {"animations", character.animations},
+        };
+        if (const auto identity = character.definition.find("identity");
+            identity != character.definition.end() && identity->is_object())
+        {
+            if (const auto career = GetInt64(*identity, "career"); career.has_value())
+            {
+                actor["career"] = *career;
+            }
+        }
+        return actor;
+    };
+
+    Json party = Json::array();
+    int partyIndex = 1;
+    for (const auto& id : partyIds)
+    {
+        party.push_back(actorJson(content_.characters.at(id), "ally-" + std::to_string(partyIndex),
+                                  partyIndex, "ally"));
+        ++partyIndex;
+    }
+    Json enemies = Json::array();
+    for (const auto& slot : stage.enemySlots)
+    {
+        Json actor = actorJson(content_.characters.at(slot.characterId),
+                               "enemy-" + std::to_string(slot.slot), slot.slot, "enemy");
+        actor["frontlinePreview"] = slot.slot <= stage.monsterMax;
+        enemies.push_back(std::move(actor));
+    }
+
+    return Json{
+        {"protocol", 1},
+        {"type", "battle_preview"},
+        {"phase", "awaiting-battle-logic"},
+        {"stage", {{"id", stage.id},
+                   {"name", stage.name},
+                   {"nameEn", stage.nameEn},
+                   {"maxRound", stage.maxRound},
+                   {"playerMax", stage.playerMax},
+                   {"monsterMax", stage.monsterMax},
+                   {"backgroundAssetId", stage.backgroundAssetId},
+                   {"coverAssetId", stage.coverAssetId},
+                   {"chapterName", stage.chapterName},
+                   {"chapterIndex", stage.chapterIndex},
+                   {"sceneName", stage.sceneName},
+                   {"bgm", {{"rawId", stage.bgmRawId}, {"status", stage.bgmStatus}}}}},
+        {"party", std::move(party)},
+        {"enemies", std::move(enemies)},
+        {"revision", 0},
+        {"round", 1},
+        {"notes",
+         Json::array({
+             "当前为战备/阵容预览：角色和敌人使用真实导入资产与原始配置数值。",
+             "原版客户端不包含权威伤害、技能结算、敌方 AI 或胜负求解；在战斗逻辑接口导入前，不执行或伪造战斗结果。",
+             "敌方前排仅按 monsterMax 作界面展示提示，波次、入场与替补规则未验证。",
+         })},
+    };
+}
+
+const std::filesystem::path& Engine::Root() const noexcept
+{
+    return root_;
+}
+
+const ResourceRegistry& Engine::Resources() const noexcept
+{
+    return resources_;
+}
+
+const ContentCatalog& Engine::Content() const noexcept
+{
+    return content_;
+}
+
+const std::vector<std::string>& Engine::Notices() const noexcept
+{
+    return notices_;
+}
+
+} // namespace re1999

@@ -1,0 +1,22 @@
+# Visual Studio local state
+.vs/
+*.user
+*.suo
+*.aps
+*.VC.db
+*.VC.opendb
+*.ipch
+
+# Build output (the repository .gitignore also ignores build/)
+build/
+x64/
+Debug/
+Release/
+obj/
+*.obj
+*.pdb
+*.ilk
+*.tlog
+*.log
+*.lastbuildstate
+*.idb
