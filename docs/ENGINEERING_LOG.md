@@ -512,3 +512,7 @@ git diff --check -- app docs work/battle-analysis
 
 ## r97 战斗属性、乘区与飘字
 调整 stage10805.hpp、stage10805.cpp 和测试 main.cpp，合并常驻与限时修正，接入动态攻防、威力、克制、暴击、持续伤害、治疗和护盾。index.html、app.js、style.css 新增乘区明细与六种普通或本源伤害样式。说明、接入参数及证据见 docs/R97_ATTRIBUTES.md。Debug、Release 通过，WebView2 93 项通过，JS 12 组输入通过。只提交代码与文档。
+
+
+## r98 队伍资源持续整局
+按用户裁定修正 stage10805.cpp 的来源刷新逻辑，已激活的队伍机制在角色死亡或退场后仍持续。测试 main.cpp 覆盖跨回合累计、分配、衰减及无被动对照。Debug 和 Release 测试通过。详见 docs/R95_MECHANICS.md 末节。

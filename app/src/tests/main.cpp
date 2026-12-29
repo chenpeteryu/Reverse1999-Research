@@ -357,12 +357,33 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     gatedRules->Resolve(state,cost,0,log);
                     Check(m.value("bloodRemainder",0.0)==(passive==31200142?2100:0),"resource: two sources count once");
                     Check(m.value("used",0)==(enabled?1:0),"resource: reject notes without source");
+                    const auto mode=m.at("mode").get<std::string>();
+                    if (enabled) m["pool"]=2;
+                    if (mode=="glow") m["glow"]=10;
                     state.battle.entities.at(0).dead=true;
-                    state.battle.entities.at(1).dead=true;
+                    state.battle.entities.at(1).inList=false;
                     const auto before=log.size();
                     gatedRules->AfterAllies(state,log);
-                    Check(!m.value("inspire",false) && m.value("mode","")==""
-                        && log.size()==before && m.value("used",0)==0,"resource: last provider left");
+                    bool improvised=false;
+                    for (auto i=before;i<log.size();++i)
+                        if (log[i].value("type","")=="improvised") improvised=true;
+                    Check(improvised==enabled && m.at("mode")==mode && m.at("inspire")==enabled,
+                          "resource: death and withdrawal keep unlocked team effects");
+                    gatedRules->End(state,log);
+                    state.battle.round=2;
+                    gatedRules->Begin(state,log);
+                    int nextNotes=0;
+                    for (const auto& card:state.battle.hand) nextNotes+=card.energy;
+                    Check(m.at("mode")==mode && m.at("inspire")==enabled && nextNotes==(enabled?2:0),
+                          "resource: activation and pending notes survive round boundary");
+                    if (mode=="eye") Check(m.at("eye")==8,"resource: retain eye without regrant");
+                    if (mode=="glow") Check(m.at("glow")==5,"resource: glow still decays");
+                    if (mode=="blood")
+                    {
+                        gatedRules->Resolve(state,cost,0,log);
+                        Check(m.at("bloodEarned")==1 && m.at("bloodRemainder")==990,
+                              "resource: surviving ally still contributes blood");
+                    }
                 }
             }
             for (unsigned seed=0; seed<12; ++seed)

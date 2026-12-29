@@ -318,7 +318,9 @@ class StageRules final : public LocalRulesBase
     {
         auto& d=w.mechanics;
         std::set<std::string> modes;
-        bool inspire=false, extended=false;
+        // Activation belongs to this battle. Re-scan for new unlocks and live bonuses only.
+        const auto unlocked=d.value("mode","");
+        bool inspire=d.value("inspire",false), extended=false;
         double teamMax=0;
         for (const auto& u:w.battle.entities)
         {
@@ -333,11 +335,12 @@ class StageRules final : public LocalRulesBase
             if (p.contains(31080141)||p.contains(31130141)||p.contains(31170141)||p.contains(31410141)) inspire=true;
             extended |= p.contains(31410141);
         }
+        if (!unlocked.empty()) modes.insert(unlocked);
         const bool conflict=modes.size()>1;
         if (conflict && !d.value("resourceConflict",false))
             events.push_back({{"type","unverified"},{"reason","EXCLUSIVE_TEAM_RESOURCES"}});
         d["resourceConflict"]=conflict;
-        d["mode"]=modes.size()==1 ? *modes.begin() : "";
+        if (unlocked.empty()) d["mode"]=modes.size()==1 ? *modes.begin() : "";
         d["inspire"]=inspire;
         d["noteLimit"]=extended ? 8 : 5;
         if (d["mode"]=="blood") d["teamMaxHp"]=teamMax;
