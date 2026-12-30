@@ -1,3 +1,7 @@
+## r111 开屏进度与防重复启动
+
+app/run.cmd 选版本前显示启动信息。win_host/main.cpp、startup.hpp 提前创建窗口，后台加载并按应用根目录和 WebView 配置防重开。engine.hpp、engine.cpp 回报包序号与名称，百分比按阶段分配。web/index.html、web/js/app.js 接管最后的渲染提示。Release 引擎测试通过，独立配置复测进程启动约 0.63 秒出现窗口、5.19 秒关卡就绪，第二进程退出。计时不含脚本选版。
+
 ## r110 攻击特效目标
 
 app/web/js/app.js 优先按实际受击人分配飞行与命中特效，修正缩放轴心，回放按步骤去重并传递受击人。scripts/runtime_vfx_420.py 和 scripts/install_presentation.py 读取本地时间线 type 6、flyType 2，给 37 和曲娘一技能三阶共 12 条绑定补充 flightMs 和 target。本地 character_3066、character_3083 的 definition.json 同步，资源不提交。当前用屏幕角色中心线性插值，未还原世界偏移。37 二技能固定终点保留原场景定位。scripts/test_vfx_targets.py 用独立窗口调试检查 12 张截图，未跑整场及回放。

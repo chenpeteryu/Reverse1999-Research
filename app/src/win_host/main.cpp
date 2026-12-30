@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iomanip>
 #include <map>
 #include <memory>
@@ -382,6 +383,7 @@ private:
 };
 
 #include "statistics_window.hpp"
+#include "startup.hpp"
 
 class App
 {
@@ -408,35 +410,7 @@ public:
             return false;
         }
 
-        re1999::Diagnostics diagnostics;
-        extensions_.Read(appRoot_);
-        if (!engine_.Load(appRoot_, diagnostics))
-        {
-            const std::wstring detail = Utf8ToWide(diagnostics.ToJson().dump(2));
-            const std::wstring message = L"Failed to load local game data:\n\n" + detail;
-            MessageBoxW(nullptr, message.c_str(), L"Reverse1999Local", MB_ICONERROR);
-            return false;
-        }
-
-        // Merge every loaded character's card rule table (active_1/active_2/unique
-        // plus passives; playable flags used for hand payload validation).
-        for (const auto& [characterId, character] : engine_.Content().characters)
-        {
-            (void)characterId;
-            const auto table = re1999::battle::CardRuleTableFromCharacterJson(character.definition);
-            for (const auto& skill : character.skills)
-            {
-                if (const auto* info = table.Find(static_cast<int>(skill.id)))
-                {
-                    cardRules_.Add(*info);
-                }
-            }
-        }
-        if (const auto fixtureEnv = GetEnvironmentString(L"RE1999_LOCAL_FIXTURE"); !fixtureEnv.empty())
-        {
-            fixturePath_ = WideToUtf8(fixtureEnv);
-            LoadFixtureFile(fixturePath_);
-        }
+        if (!startup_.Acquire(appRoot_)) return false;
 
         WNDCLASSEXW windowClass{};
         windowClass.cbSize = sizeof(windowClass);
@@ -479,14 +453,74 @@ public:
         {
             return false;
         }
+        startup_.Bind(hwnd_,appRoot_);
+        ShowWindow(hwnd_,showCommand);
+        UpdateWindow(hwnd_);
+        re1999::Diagnostics diagnostics;
+        std::atomic<bool> closing=false;
+        auto load=std::async(std::launch::async,[&] {
+            extensions_.Read(appRoot_);
+            startup_.Set(5,L"扫描角色、敌人和关卡包");
+            if (!engine_.Load(appRoot_, diagnostics,[&](std::size_t index,std::size_t total,const auto& path) {
+                if (closing) throw std::runtime_error("cancelled");
+                const auto name=path.filename()=="definition.json" ? path.parent_path().filename() : path.filename();
+                startup_.Set(10+static_cast<int>(70*(index-1)/total),
+                    L"读取数据并校验资源    "+std::to_wstring(index)+L" / "+std::to_wstring(total)+L"    "+name.wstring());
+            })) return false;
+            startup_.Set(80,L"建立角色技能和卡牌规则");
+            // Merge every loaded character's card rule table (active_1/active_2/unique
+            // plus passives; playable flags used for hand payload validation).
+            for (const auto& [characterId, character] : engine_.Content().characters)
+            {
+                (void)characterId;
+                const auto table = re1999::battle::CardRuleTableFromCharacterJson(character.definition);
+                for (const auto& skill : character.skills)
+                {
+                    if (const auto* info = table.Find(static_cast<int>(skill.id)))
+                    {
+                        cardRules_.Add(*info);
+                    }
+                }
+            }
+            return true;
+        });
+        while (load.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready)
+        {
+            MSG msg{};
+            while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE))
+            {
+                if (msg.message==WM_QUIT) { closing=true; return false; }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if (!IsWindow(hwnd_)) { closing=true; return false; }
+            InvalidateRect(hwnd_,nullptr,FALSE);
+            UpdateWindow(hwnd_);
+            MsgWaitForMultipleObjects(0,nullptr,FALSE,70,QS_ALLINPUT);
+        }
+        try
+        {
+            if (!load.get()) throw std::runtime_error(diagnostics.ToJson().dump(2));
+        }
+        catch (const std::exception& error)
+        {
+            MessageBoxW(hwnd_,Utf8ToWide(error.what()).c_str(),L"本地资源加载失败",MB_ICONERROR);
+            return false;
+        }
+        Progress(85,L"启动 WebView2 界面");
+        SetTimer(hwnd_,901,45000,nullptr);
+        if (const auto fixtureEnv = GetEnvironmentString(L"RE1999_LOCAL_FIXTURE"); !fixtureEnv.empty())
+        {
+            fixturePath_ = WideToUtf8(fixtureEnv);
+            LoadFixtureFile(fixturePath_);
+        }
+
         controlPipe_ = std::make_shared<ControlPipeServer>(hwnd_);
         controlPipe_->SetReplayHandler([this](const re1999::Json& request) { return HandleReplayFileRequest(request); });
         controlPipe_->SetReplayRoundHandler([this](const re1999::Json& request) { return HandleReplayRoundRequest(request); });
         controlPipe_->SetRoundRequestHandler([this]() { return HandleRoundRequestQuery(); });
         controlPipe_->SetCardRulesHandler([this]() { return HandleCardRulesQuery(); });
         controlPipe_->Start();
-        ShowWindow(hwnd_, showCommand);
-        UpdateWindow(hwnd_);
         InitializeWebView(exeDir);
         return true;
     }
@@ -528,6 +562,15 @@ private:
     {
         switch (message)
         {
+        case WM_PAINT:
+            if (startup_.visible) { startup_.Paint(hwnd_); return 0; }
+            return DefWindowProcW(hwnd_,message,wParam,lParam);
+        case WM_TIMER:
+            if (wParam==901 && startup_.visible) {
+                Reveal();
+                MessageBoxW(hwnd_,L"界面加载超时，请检查本地资源和 WebView2。",L"启动提示",MB_ICONWARNING);
+            }
+            return 0;
         case kPostedControlMessage:
         {
             std::unique_ptr<std::wstring> payload(reinterpret_cast<std::wstring*>(lParam));
@@ -714,7 +757,8 @@ private:
             &token);
 
         ResizeWebView();
-        controller_->put_IsVisible(TRUE);
+        controller_->put_IsVisible(!startup_.visible);
+        Progress(90,L"加载界面和渲染组件");
         const HRESULT navigateResult = webview_->Navigate(kAppStartUrl);
         if (FAILED(navigateResult))
         {
@@ -814,8 +858,11 @@ private:
             return;
         }
         const std::string type = message.at("type").get<std::string>();
+        if (type=="startup_ready") { Reveal(); return; }
+        if (type=="startup_render") { Reveal(); return; }
         if (type == "ui_ready")
         {
+            Progress(94,L"准备角色、关卡和特效索引");
             re1999::Json catalog = engine_.BuildCatalogMessage();
             catalog["extensions"]=extensions_.entries;
             catalog["extensionErrors"]=extensions_.errors;
@@ -1716,8 +1763,24 @@ private:
         controller_->put_Bounds(bounds);
     }
 
+    Startup startup_;
+    void Progress(int value,const wchar_t* step)
+    {
+        if (!startup_.visible) return;
+        startup_.Set(value,step);
+        InvalidateRect(hwnd_,nullptr,FALSE);
+        UpdateWindow(hwnd_);
+    }
+    void Reveal()
+    {
+        if (!startup_.visible) return;
+        KillTimer(hwnd_,901);
+        startup_.visible=false;
+        if (controller_) controller_->put_IsVisible(TRUE);
+    }
     void ShowFatal(const wchar_t* operation, HRESULT result)
     {
+        Reveal();
         wchar_t message[512]{};
         swprintf_s(message, L"%s failed (HRESULT 0x%08X).\n\nInstall or repair the Microsoft Edge WebView2 Runtime and retry.",
                    operation, static_cast<unsigned int>(result));

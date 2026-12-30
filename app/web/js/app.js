@@ -4062,7 +4062,15 @@
     }
     if (!message || message.protocol !== 1) return;
     if (message.type === "catalog") {
-      void onCatalog(message);
+      const overlay=document.getElementById("startup-progress");
+      overlay.hidden=false;
+      send({protocol:1,type:"startup_render"});
+      void onCatalog(message).then(()=>{
+        overlay.hidden=true;
+      }).catch(error=>{
+        overlay.textContent="加载失败："+error.message;
+        console.error(error);
+      });
     } else if (message.type === "local_result") {
       onLocalResult(message);
     } else if (message.type === "replay_setup") {
@@ -4385,6 +4393,7 @@
       spineStage = new SpineStage(dom.spineCanvas);
     } catch (error) {
       console.error(error);
+      send({protocol:1,type:"startup_ready"});
       setBootStatus(`渲染层初始化失败：${error.message || error}`);
       showToast(`渲染层不可用：${error.message || error}`, 7000);
     }

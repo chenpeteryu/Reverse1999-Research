@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; img-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; font-src 'self'; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <style>
+    #startup-progress:not([hidden]) { position: fixed; inset: 0; z-index: 99999; display: grid; place-items: center; background: #0c1a1d; color: #f1eee3; font-family: "Microsoft YaHei UI",sans-serif; }
+  </style>
   <title>Reverse1999Local — 重返未来：1999 本地模拟器</title>
   <link rel="stylesheet" href="./css/style.css">
   <script src="./vendor/spine-webgl.js"></script>
@@ -18,6 +21,15 @@
   <script src="./js/app.js" defer></script>
 </head>
 <body>
+  <div id="startup-progress" hidden role="status">
+    <div style="width:min(580px,80vw)">
+      <div style="font-size:14px;color:#dec18f;letter-spacing:3px">REVERSE / 1999</div>
+      <div style="font-size:30px;margin:20px 0 30px"><span style="float:right;color:#dec18f">98%</span>正在启动本地模拟器</div>
+      <div style="height:4px;background:linear-gradient(to right,#dec18f 98%,#304446 98%)"></div>
+      <div style="font-size:17px;margin:21px 0">初始化关卡背景与角色显示</div>
+      <div style="font-size:14px;color:#a0b6b5">程序已启动，请勿重复打开。</div>
+    </div>
+  </div>
   <div id="app" data-screen="boot">
     <div id="backdrop" aria-hidden="true">
       <img id="backdrop-image" alt="">

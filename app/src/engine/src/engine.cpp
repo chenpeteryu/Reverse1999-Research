@@ -439,7 +439,8 @@ struct InterfaceFiles
 };
 
 // Resolve stage references after all actors have loaded.
-void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& paths, ContentCatalog& catalog, ResourceRegistry& registry, Diagnostics& diagnostics)
+void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& paths, ContentCatalog& catalog, ResourceRegistry& registry, Diagnostics& diagnostics,
+                const std::function<void(const std::filesystem::path&)>& report)
 {
     battle::local::mechanics::BuffTable buffs;
     for (const auto* file:{"buffs.json","buffs.custom.json"})
@@ -455,6 +456,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
     std::vector<std::pair<std::string, Json>> stages;
     for (const auto& file : paths)
     {
+        report(file);
         const auto label=file.lexically_relative(dir.parent_path().parent_path()).generic_string();
         const auto doc = ReadJsonFile(file, diagnostics, label);
         if (!doc) continue;
@@ -1089,7 +1091,7 @@ int MaxPartySize(const StageDef& stage)
     return static_cast<int>(requested);
 }
 
-bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics)
+bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics, LoadProgress progress)
 {
     root_ = appRoot;
     notices_.clear();
@@ -1101,8 +1103,14 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
     }
 
     const InterfaceFiles files(root_,diagnostics);
+    const auto total=files.actors.size()+files.extensions.size()+files.stages.size();
+    std::size_t index=0;
+    auto report=[&](const std::filesystem::path& path) {
+        if (progress) progress(++index,total,path);
+    };
     for (const auto& file : files.actors)
     {
+        report(file);
         const auto label=file.lexically_relative(root_).generic_string();
         const auto document = ReadJsonFile(file, diagnostics, label);
         if (!document.has_value())
@@ -1237,9 +1245,10 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
         content_.characters.emplace(character.id, std::move(character));
     }
 
-    LoadAddons(root_/"data/addons",files.extensions,content_,resources_,diagnostics);
+    LoadAddons(root_/"data/addons",files.extensions,content_,resources_,diagnostics,report);
     for (const auto& file : files.stages)
     {
+        report(file);
         const auto label=file.lexically_relative(root_).generic_string();
         const auto document = ReadJsonFile(file, diagnostics, label);
         if (!document.has_value())

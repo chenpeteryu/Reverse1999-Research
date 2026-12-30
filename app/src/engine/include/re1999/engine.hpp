@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -154,10 +155,12 @@ struct ContentCatalog
     std::map<std::string, StageDef> stages;
 };
 
+using LoadProgress = std::function<void(std::size_t,std::size_t,const std::filesystem::path&)>;
+
 class Engine
 {
 public:
-    bool Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics);
+    bool Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics, LoadProgress progress = {});
 
     [[nodiscard]] Json BuildCatalogMessage() const;
     [[nodiscard]] Json BuildReplaySetupMessage(
