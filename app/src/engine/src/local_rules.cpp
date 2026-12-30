@@ -1,4 +1,5 @@
 #include "re1999/local_rules.hpp"
+#include "re1999/mechanics/buffs.hpp"
 
 #include <stdexcept>
 #include <utility>
@@ -9,29 +10,9 @@ LocalRulesBase::LocalRulesBase(CardRuleTable cards) : cards_(std::move(cards))
 {
 }
 
-bool LocalRulesBase::HasBuffFeature(const EntityRuntime& entity, const std::string& feature)
+bool LocalRulesBase::HasBuffFeature(const EntityRuntime& entity,const std::string& feature)
 {
-    for (const auto& [uid, buff] : entity.buffs)
-    {
-        (void)uid;
-        if (!buff.is_object())
-        {
-            continue;
-        }
-        const auto features = buff.find("featureTypes");
-        if (features == buff.end() || !features->is_array())
-        {
-            continue;
-        }
-        for (const Json& value : *features)
-        {
-            if (value.is_string() && value.get<std::string>() == feature)
-            {
-                return true;
-            }
-        }
-    }
-    return false;
+    return mechanics::Buffs::HasEntity(entity,feature);
 }
 
 Draft LocalRulesBase::Plan(World& world, const Json& operations) const
@@ -58,12 +39,12 @@ bool LocalRulesBase::Controlled(const World& world, const Action& action) const
     }
     for (const char* feature : {"Dizzy", "Charm", "Petrified", "Sleep", "Frozen", "Freeze", "CastChannel"})
     {
-        if (HasBuffFeature(*actor, feature))
+        if (mechanics::Buffs::Has(world,*actor, feature))
         {
             return true;
         }
     }
-    if (HasBuffFeature(*actor, "Seal"))
+    if (mechanics::Buffs::Has(world,*actor, "Seal"))
     {
         if (action.ultimate)
         {
@@ -71,7 +52,7 @@ bool LocalRulesBase::Controlled(const World& world, const Action& action) const
         }
         throw std::runtime_error("UNSUPPORTED_CONTROL_FEATURE_SEAL");
     }
-    if (HasBuffFeature(*actor, "Disarm") || HasBuffFeature(*actor, "Forbid"))
+    if (mechanics::Buffs::Has(world,*actor, "Disarm") || mechanics::Buffs::Has(world,*actor, "Forbid"))
     {
         throw std::runtime_error("UNSUPPORTED_CONTROL_FEATURE");
     }

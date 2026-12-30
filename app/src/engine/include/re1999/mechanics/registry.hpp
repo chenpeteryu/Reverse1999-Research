@@ -4,10 +4,11 @@
 #include "glow.hpp"
 #include "eye.hpp"
 #include "field.hpp"
+#include "purification.hpp"
 
 namespace re1999::battle::local::mechanics
 {
-using Modules=Pipeline<Inspiration,Power,Eye,Glow,Blood,Field>;
+using Modules=Pipeline<Inspiration,Power,Eye,Glow,Blood,Field,Purification>;
 
 inline void RefreshSources(World& w,Events& events,const Roster& roster)
 {

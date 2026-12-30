@@ -30,7 +30,29 @@ struct BuffTable
     static bool Valid(const Json& row)
     {
         if (!row.is_object() || !row.contains("modifiers") || !row.at("modifiers").is_object() ||
-            row.at("modifiers").empty()) return false;
+            (row.at("modifiers").empty() && !row.contains("featureTypes"))) return false;
+        if (row.contains("dispellable") && !row.at("dispellable").is_boolean()) return false;
+        if (row.contains("typeId") && !row.at("typeId").is_number_integer()) return false;
+        if (row.contains("category"))
+        {
+            const auto& c=row.at("category");
+            if (c!="control" && c!="ailment" && c!="weakening" &&
+                c!="enhancement" && c!="benefit" && c!="counter") return false;
+            if (row.value("negative",Json())!=(c=="control" || c=="ailment" || c=="weakening")) return false;
+        }
+        if (row.contains("featureTypes"))
+        {
+            const auto& features=row.at("featureTypes");
+            if (!features.is_array() || features.empty()) return false;
+            for (const auto& feature:features)
+            {
+                if (feature=="CantSelect" || feature=="CantSelectEx" || feature=="ControlImmune") continue;
+                if (row.value("category",Json())!="control" ||
+                    (feature!="Dizzy" && feature!="Charm" && feature!="Petrified" &&
+                     feature!="Sleep" && feature!="Frozen" && feature!="Freeze" &&
+                     feature!="CastChannel")) return false;
+            }
+        }
         for (auto key:{"group","turns"})
             if (!row.contains(key) || !row.at(key).is_number_integer() ||
                 row.at(key)<(std::string(key)=="turns"?0:1) || row.at(key)>2147483647) return false;
@@ -102,12 +124,58 @@ struct BuffTable
 
 struct Buffs
 {
+    static bool Matches(const Json& mark,const std::string& feature)
+    {
+        if (!mark.is_object() || !mark.contains("featureTypes")) return false;
+        const auto& values=mark.at("featureTypes");
+        return values.is_array() && std::find(values.begin(),values.end(),feature)!=values.end();
+    }
+
+    static bool HasEntity(const EntityRuntime& target,const std::string& feature)
+    {
+        for (const auto& entry:target.buffs) if (Matches(entry.second,feature)) return true;
+        return false;
+    }
+
+    static bool Has(const World& w,const EntityRuntime& target,const std::string& feature)
+    {
+        if (HasEntity(target,feature)) return true;
+        if (w.mechanics.contains("timed"))
+            for (const auto& mark:w.mechanics.at("timed"))
+                if (mark.at("target")==target.entityId && Matches(mark,feature) &&
+                    (mark.value("left",1)>0 || Permanent(mark))) return true;
+        return false;
+    }
+
+    static int Dispel(Context ctx,const std::string& target,const std::set<std::string>& categories,
+                      const std::string& source,int limit=0)
+    {
+        if (!ctx.world.mechanics.contains("timed")) return 0;
+        auto& marks=ctx.world.mechanics.at("timed");
+        int removed=0;
+        for (auto it=marks.begin();it!=marks.end() && (!limit || removed<limit);)
+        {
+            if (it->at("target")!=target || !it->value("dispellable",true) ||
+                !categories.contains(it->value("category",""))) { ++it; continue; }
+            ctx.events.push_back({{"type","dispelled"},{"source",source},{"target",target},{"mark",*it}});
+            it=marks.erase(it);
+            ++removed;
+        }
+        return removed;
+    }
+
     static void Apply(Context ctx,const Action& action,const EntityRuntime& target,const Json& row)
     {
         if (!Active(target)) return;
         auto& marks=ctx.world.mechanics["timed"];
         if (marks.is_null()) marks=Json::array();
         const bool negative=row.at("negative").get<bool>();
+        const auto category=row.value("category",negative?"weakening":"enhancement");
+        if (category=="control" && Has(ctx.world,target,"ControlImmune"))
+        {
+            ctx.events.push_back({{"type","immune"},{"source",action.actor},{"target",target.entityId},{"id",row.at("id")}});
+            return;
+        }
         const int group=row.at("group").get<int>();
         const int turns=row.at("turns").get<int>();
         const int cap=row.value("cap",0);
@@ -142,6 +210,8 @@ struct Buffs
         marks.push_back({{"id",row.at("id")},{"buffGroup",group},{"source",action.actor},
             {"instance",instance},{"name",row.value("name","")},{"stacking",mode},
             {"target",target.entityId},{"left",turns},{"count",0},{"positive",!negative},
+            {"category",category},{"dispellable",row.value("dispellable",true)},
+            {"featureTypes",row.value("featureTypes",Json::array())},{"typeId",row.value("typeId",Json())},
             {"negative",negative},{"modifiers",row.at("modifiers")}});
         ctx.events.push_back({{"type","status"},{"mark",marks.back()}});
     }

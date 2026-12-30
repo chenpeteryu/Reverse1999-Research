@@ -1,3 +1,9 @@
+## R114 本地状态与暴击净化
+
+- app/src/engine/include/re1999/mechanics/ 下 buffs.hpp 增加特征查询、分类、免疫和驱散，interface.hpp 增加技能暴击与主伤害回调，registry.hpp 注册 purification.hpp 的牙仙净化模块。
+- app/src/engine/src/ 下 local_rules.cpp 接通控制，stage10805.cpp 接通目标过滤、伤害通知并分类河盗状态，engine.cpp 更新技能能力标签。
+- app/src/tests/main.cpp 回归控制、到期、目标、免疫和坏齿舞曲暴击分支。Release 引擎与内容测试通过。docs/R114_RUNTIME_PROGRESS.md 记录接口和未覆盖范围。
+
 ## 五人测试场 · 三目标
 
 - 本地 app/resources/interfaces/stages/stage_test5/definition.json 复用四人场敌人。docs/STAGE_INTERFACE.md 补充五人示例。

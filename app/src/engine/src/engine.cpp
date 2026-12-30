@@ -589,7 +589,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                             if (!hit && call.at("targetCode")=="0") skill.raw["selectAlly"]=true;
                     }
                     skill.raw["circle"]=circle;
-                    skill.description=(skill.id/10==3127012 ? "【护盾】" : circle ? "【术阵·部分效果】" : extra ? "【部分效果】" : hit ? "【仅直伤】" : "【效果未实现】")+skill.description;
+                    skill.description=(skill.id==30530131 ? "【直伤·暴击净化】" : skill.id/10==3127012 ? "【护盾】" : circle ? "【术阵·部分效果】" : extra ? "【部分效果】" : hit ? "【仅直伤】" : "【效果未实现】")+skill.description;
                     c.skills.push_back(skill);
                     c.definition["skills"].push_back(skill.raw);
                 }

@@ -53,9 +53,20 @@ inline bool Enabled(const Json& data,const char* key)
 {
     return !data.contains("disabledModules") || !data.at("disabledModules").contains(key);
 }
+struct DamageResult
+{
+    const Action& action;
+    const EntityRuntime& actor;
+    const EntityRuntime& target;
+    double amount, absorbed, hpLoss;
+    bool critical, shared;
+};
+
 struct Module
 {
     static constexpr const char* Id="";
+    static double ActionCrit(const Action&) { return 0; }
+    static void AfterDamage(Context,const DamageResult&) {}
     static void Deal(World&,const UltimateTest&) {}
     static void AfterAllies(Context,const TeamCast&) {}
     static double Crit(const Json&,const EntityRuntime&) { return 0; }
@@ -75,6 +86,14 @@ struct Module
 template<class... Rules>
 struct Pipeline
 {
+    static double ActionCrit(const Json& data,const Action& a)
+    {
+        return (0.0 + ... + (Enabled(data,Rules::Id) ? Rules::ActionCrit(a) : 0.0));
+    }
+    static void AfterDamage(Context ctx,const DamageResult& hit)
+    {
+        ((Enabled(ctx.world.mechanics,Rules::Id) ? Rules::AfterDamage(ctx,hit) : void()), ...);
+    }
     static bool Registered(const std::string& name)
     {
         return ((name==Rules::Id) || ...);

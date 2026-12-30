@@ -267,6 +267,64 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 mechanics::StartTeam(eye,log,roster);
                 Check(eye.mechanics.value("eye",0)==4,"modules: entry once per match");
             }
+            if (engine.Content().characters.contains("character.3053"))
+            {
+                auto built=BuildWorldFromContent(engine.Content(),"stage.10805",{"character.37","character.3053"});
+                auto rules=CreateStage10805(built,engine.Content());
+                Check(built.ok && rules,"status: purification party");
+                if (!rules) return;
+                auto& w=built.world;
+                Events log;
+                rules->Begin(w,log);
+                mechanics::Unit(w,"ally-2").exPoint=5;
+                const Action cast{"ally-2",30530131,"enemy-1",true};
+                const Action normal{"ally-1",30660111,"enemy-1",false};
+                re1999::Json stun={{"id",900},{"group",900},{"turns",1},{"negative",true},
+                    {"category","control"},{"featureTypes",{"Dizzy"}},{"modifiers",re1999::Json::object()}};
+                Check(mechanics::BuffTable::Valid(stun),"status: feature-only control");
+                auto grant=[&](const char* id,const re1999::Json& row) {
+                    mechanics::Buffs::Apply({w,log},cast,mechanics::Unit(w,id),row);
+                };
+                grant("ally-1",stun);
+                Check(rules->Controlled(w,normal),"status: local stun cancels action");
+                auto next=w;
+                next.battle.round=2;
+                rules->Begin(next,log);
+                Check(!rules->Controlled(next,normal),"status: expired stun cleared");
+                auto hidden=stun;
+                hidden["featureTypes"]={"CantSelect"};
+                hidden["category"]="benefit";
+                hidden["negative"]=false;
+                grant("enemy-1",hidden);
+                auto legal=rules->Targets(w,normal);
+                Check(std::find(legal.begin(),legal.end(),"enemy-1")==legal.end(),"status: untargetable");
+                mechanics::Buffs::Dispel({w,log},"enemy-1",{"benefit"},"ally-1");
+                auto immune=hidden;
+                immune["featureTypes"]={"ControlImmune"};
+                grant("ally-2",immune);
+                grant("ally-2",stun);
+                Check(!rules->Controlled(w,cast) && log.back().at("type")=="immune","status: immunity");
+                auto locked=stun;
+                locked["group"]=901;
+                locked["featureTypes"]={"CantSelect"};
+                locked["category"]="ailment";
+                locked["dispellable"]=false;
+                grant("ally-1",locked);
+                for (double rate:{-2.0,2.0})
+                {
+                    auto sample=w;
+                    Events trace;
+                    mechanics::Buffs::Apply({sample,trace},cast,mechanics::Unit(sample,"ally-2"),
+                        {{"id",902},{"group",902},{"turns",2},{"negative",false},{"modifiers",{{"crit",rate}}}});
+                    rules->Resolve(sample,cast,0,trace);
+                    Check(std::any_of(trace.begin(),trace.end(),[&](const auto& event){
+                        return event.at("type")=="damage" && event.at("critical")== (rate>0);
+                    }),"status: ultimate resolves with forced crit outcome");
+                    Check(rules->Controlled(sample,normal)==(rate<0),"status: critical ultimate cleanses stun only on crit");
+                    Check(mechanics::Buffs::Has(sample,mechanics::Unit(sample,"ally-1"),"CantSelect"),
+                          "status: undispellable survives");
+                }
+            }
             {
                 mechanics::BuffTable table;
                 const re1999::Json row={{"group",900},{"turns",2},{"negative",true},{"independent",true},

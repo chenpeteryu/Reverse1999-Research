@@ -559,8 +559,8 @@ public:
         for (const auto& u : w.battle.entities) if (u.entityId == action.actor) actor = &u;
         std::vector<std::string> result;
         for (const auto& unit : w.battle.entities)
-            if (Active(unit) && unit.team != actor->team && !HasBuffFeature(unit, "CantSelect") &&
-                !HasBuffFeature(unit, "CantSelectEx")) result.push_back(unit.entityId);
+            if (Active(unit) && unit.team != actor->team && !mechanics::Buffs::Has(w,unit, "CantSelect") &&
+                !mechanics::Buffs::Has(w,unit, "CantSelectEx")) result.push_back(unit.entityId);
         return result;
     }
 
@@ -596,7 +596,7 @@ public:
             const bool advantage=!shared && Attributes::Advantage(actor.career,victim.career);
             const double chance = out.Get("crit")-in.Get("critResist")+(atk.value("crit", 0.0) - def.value("recri", 0.0)) / 1000
                 + atk.value("technic", 0.0) / 3000 + (hero ? (Level(actor.characterId)>=1?.40:.20) : 0)
-                + TeamCrit(w,actor);
+                + TeamCrit(w,actor) + (shared ? 0 : Modules::ActionCrit(data,a));
             const bool crit = !units_.at(actor.characterId).basicOnly && roll < std::clamp(chance, 0.0, 1.0);
             const double critFactor = crit ? (atk.value("critDmg", 1000.0) - def.value("critDef", 0.0)) / 1000
                 + atk.value("technic", 0.0) / 2000 + (hero ? 0.15 : 0)+out.Get("critDamage")-in.Get("critDefense")
@@ -657,8 +657,9 @@ public:
                 events.back()["calculation"]=resolved.Trace();
                 events.back()["rawAmount"] = amount;
                 events.back()["rawExcess"] = excess;
+                return mechanics::DamageResult{a,actor,victim,amount,absorbed,lost,isCrit,shared!=nullptr};
             };
-            deal(hit, mental ? "mental" : "reality", a.actor,crit);
+            const auto primary=deal(hit, mental ? "mental" : "reality", a.actor,crit);
             if (hero)
             {
                 // Same target even if the main hit already consumed all HP.
@@ -683,11 +684,12 @@ public:
                              "genesis",source,false);
                     }
                 if (actor.characterId=="enemy.180201") data.at("timed").push_back({{"id", a.ultimate ? 5112 : 2220004}, {"target", id},
-                                             {"source", a.actor}, {"left", 2}});
+                                             {"source", a.actor}, {"left", 2}, {"category","ailment"}, {"negative",true}});
             }
             balances[id] = hp;
             victim.currentHp = static_cast<std::int64_t>(std::floor(hp));
             victim.dead = hp <= 0;
+            Modules::AfterDamage({w,events},primary);
             if (buffs_.contains(skill))
                 for (const auto& row:buffs_.at(skill))
                     if (row.at("targetCode")=="0" || row.at("targetCode")=="999")
