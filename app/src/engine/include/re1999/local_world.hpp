@@ -26,5 +26,5 @@ struct WorldBuildResult
 // on-field capacity are emitted as active inList sub entities with position 0.
 [[nodiscard]] WorldBuildResult BuildWorldFromContent(const ContentCatalog& content,
                                                      const std::string& stageId,
-                                                     const std::vector<std::string>& partyIds);
+                                                     const std::vector<std::string>& partyIds, const Json& portrays=Json::object());
 }

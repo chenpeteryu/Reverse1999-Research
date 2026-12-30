@@ -1309,6 +1309,15 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
     }
 
     LoadAddons(root_ / "data" / "addons", content_, resources_, diagnostics);
+    const auto portrayFile = root_ / "data/modifiers/portray.json";
+    if (std::filesystem::is_regular_file(portrayFile))
+    {
+        const auto table = ReadJsonFile(portrayFile, diagnostics, "data/modifiers/portray.json");
+        if (table && table->is_object())
+            for (auto& [id, c] : content_.characters)
+                if (table->contains(id) && table->at(id).is_array() && table->at(id).size()==5)
+                    c.definition["portrayLevels"]=table->at(id);
+    }
     if (content_.characters.empty())
     {
         diagnostics.Add("CONTENT_EMPTY", "data/characters", "no valid character definitions loaded");
@@ -1443,6 +1452,8 @@ Json Engine::BuildCatalogMessage() const
         {
             entry["statsEasy"] = StatsForClient(character.statsEasy);
         }
+        if (character.definition.contains("portrayLevels"))
+            entry["portrayLevels"]=character.definition.at("portrayLevels");
         if (character.definition.contains("statProfileSelection"))
         {
             entry["statProfileSelection"] = character.definition.at("statProfileSelection");

@@ -253,6 +253,30 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 Check(follows==1 && Eureka(hero)==0 && !scenario.mechanics.contains("pool"),
                       "eureka: overflow discarded, follow once, no free inspiration");
             }
+            if (engine.Content().characters.at("character.37").definition.contains("portrayLevels"))
+            {
+                const auto create=[&](const re1999::Json& levels) {
+                    return BuildWorldFromContent(engine.Content(),"stage.10805",{"character.37"},levels);
+                };
+                Check(!create({{"character.37",6}}).ok && !create({{"character.37",1.5}}).ok &&
+                      !create({{"character.3053",1}}).ok,"portray: invalid selection");
+                for (const int level:{3,5,0})
+                {
+                    auto match=create({{"character.37",level}});
+                    auto chosen=CreateStage10805(match,engine.Content());
+                    Check(match.ok && bool(chosen),"portray: create");
+                    if (!chosen) return;
+                    Events events;
+                    chosen->Begin(match.world,events);
+                    auto& unit=match.world.battle.entities.front();
+                    unit.exPoint=5;
+                    chosen->Resolve(match.world,{"ally-1",30660131,"ally-1",true},0,events);
+                    Check(Eureka(unit)==(level==5?0:level==3?4:3),"portray: ritual gain and follow");
+                    if (level==5)
+                        Check(match.world.mechanics.at("portraySkills").at("character.37").at("variants").at("30660141")==30660143 &&
+                              match.world.mechanics.at("enlighten")==2,"portray: cumulative passive and stacks");
+                }
+            }
             if (engine.Content().characters.contains("character.3079") &&
                 engine.Content().characters.contains("character.3113"))
             {

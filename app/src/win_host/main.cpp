@@ -1577,7 +1577,8 @@ private:
             }
             else
             {
-                const auto built = re1999::battle::local::BuildWorldFromContent(engine_.Content(), stageId, party);
+                const auto built = re1999::battle::local::BuildWorldFromContent(engine_.Content(), stageId, party,
+                    message.value("portrays",re1999::Json::object()));
                 if (!built.ok)
                 {
                     reply = MakeLocalResult(false, built.code.empty() ? "WORLD_BUILD_FAILED" : built.code, nullptr,

@@ -332,6 +332,17 @@ class StageRules final : public LocalRulesBase
     std::map<int, bool> mental_;
     std::set<int> dual_, all_, self_;
     std::map<int, double> rates_;
+    std::map<std::string,int> levels_;
+    int Level(const std::string& id) const
+    {
+        const auto it=levels_.find(id);
+        return it==levels_.end()?0:it->second;
+    }
+    int SixCost() const
+    {
+        const int level=Level("character.3079");
+        return level>=5?4:level>=1?5:6;
+    }
 
 
     std::map<std::string,std::set<int>> passive_;
@@ -538,17 +549,26 @@ public:
                 profile.first=222000311; profile.second=222000321; profile.ultimate=enemyRitual;
             }
             units_.emplace(c.id,profile);
+            const auto& mechanics=built.world.mechanics;
+            Json rates=Json::object();
+            if (mechanics.contains("portrays") && mechanics.at("portrays").contains(c.id))
+            {
+                levels_[c.id]=mechanics.at("portrays").at(c.id).get<int>();
+                if (mechanics.contains("portraySkills") && mechanics.at("portraySkills").contains(c.id))
+                    rates=mechanics.at("portraySkills").at(c.id).value("rates",Json::object());
+            }
             for (const auto& skill : c.skills)
             {
                 if (!skill.raw.contains("effect")) continue;
                 const auto& effect = skill.raw.at("effect");
                 if (!effect.contains("damageRate") || !effect.at("damageRate").is_number()) continue;
                 const int id=static_cast<int>(skill.id);
-                rates_[id]=effect.at("damageRate").get<double>() / 1000;
+                const double base=effect.at("damageRate").get<double>();
+                rates_[id]=(base>0 ? rates.value(std::to_string(id),base) : base)/1000;
                 mental_[id]=c.id=="character.37" || effect.value("damageType",Json())=="mental";
             }
         }
-        rates_[follow] = 1.20;
+        rates_[follow] = Level("character.37")>=4?2.40:Level("character.37")>=2?1.80:1.20;
         mental_[follow] = true;
         mental_[2240002]=true;
     }
@@ -759,7 +779,7 @@ public:
             const auto in=Effects(w,target);
             const bool advantage=!shared && Attributes::Advantage(actor.career,victim.career);
             const double chance = out.Get("crit")-in.Get("critResist")+(atk.value("crit", 0.0) - def.value("recri", 0.0)) / 1000
-                + atk.value("technic", 0.0) / 3000 + (hero ? 0.20 : 0)
+                + atk.value("technic", 0.0) / 3000 + (hero ? (Level(actor.characterId)>=1?.40:.20) : 0)
                 + TeamCrit(w,actor);
             const bool crit = roll < std::clamp(chance, 0.0, 1.0);
             const double critFactor = crit ? (atk.value("critDmg", 1000.0) - def.value("critDef", 0.0)) / 1000
@@ -786,7 +806,9 @@ public:
                 +out.Get("damage")-in.Get("reduction")+in.Get("taken")+out.Get(mental?"mental":"reality");
             if (shared) hit.bonus+=data.value("improvBonus",0.0);
             if (skill==31410131) hit.power+=.15*Eureka(actor);
-            if (skill==30790131 && Eureka(actor)>=6)
+            if (skill==30830131 && targets.size()<3)
+                hit.rate+=(3-targets.size())*(Level(actor.characterId)>=1?1.5:1.0);
+            if (!shared && actor.characterId=="character.3079")
             {
                 std::set<int> kinds;
                 for (const auto& mark:data.at("timed"))
@@ -796,7 +818,13 @@ public:
                 for (const auto key:{"burn","halo"})
                     if (data.contains(key) && data.at(key).contains(id) && data.at(key).at(id).value("layers",0)>0)
                         kinds.insert(key[0]=='b' ? -1 : -2);
-                hit.rate+=.75*static_cast<double>(std::min<std::size_t>(4,kinds.size()));
+                const int level=Level(actor.characterId);
+                if (passive_.at(actor.characterId).contains(30790142)) hit.bonus+=.08;
+                if (!kinds.empty() && passive_.at(actor.characterId).contains(30790141))
+                    hit.bonus+=level>=2?.24:.16;
+                if (skill==30790131 && Eureka(actor)>=SixCost())
+                    hit.rate+=(level>=4?1.25:level>=1?1.0:.75)*
+                        static_cast<double>(std::min<std::size_t>(level>=5?6:4,kinds.size()));
             }
             hit.critical = std::max(0.0,critFactor);
 
@@ -823,7 +851,7 @@ public:
             {
                 // Same target even if the main hit already consumed all HP.
                 hit.genesis = true;
-                hit.rate = skill == follow ? 0.40 : skill % 10 == 3 ? 1.00 : skill % 10 == 2 ? 0.60 : 0.40;
+                hit.rate = skill == follow ? rates_.at(follow)/3 : skill % 10 == 3 ? 1.00 : skill % 10 == 2 ? 0.60 : 0.40;
                 hit.genesisBonus = (amplify ? 1.0 : 0)+out.Get("genesis")-in.Get("genesisReduction");
                 hit.finalFactor=1;
                 deal(hit, "genesis", a.actor,crit);
@@ -895,14 +923,16 @@ public:
                 if (Active(u) && u.team==actor.team)
                 {
                     auto& stacks=data["insight"][u.entityId];
-                    stacks=(stacks.is_number_integer()?stacks.get<int>():0)+2;
+                    stacks=(stacks.is_number_integer()?stacks.get<int>():0)+(Level(actor.characterId)>=5?3:2);
                 }
-            data["enlighten"] = data.value("enlighten", 0) + 2;
+            data["enlighten"] = data.value("enlighten", 0) + (Level(actor.characterId)>=3?3:2);
             events.push_back({{"type","cast"},{"actor",a.actor},{"skill",a.skill}});
         }
         else
         {
-            const auto support=SupportFor(a.skill);
+            auto support=SupportFor(a.skill);
+            if (a.skill/10==3053012 && Level(actor.characterId)>=4)
+                support.attack=a.skill%10==1?.90:a.skill%10==2?1.35:2.25;
             const int skill=static_cast<int>(a.skill);
             if (skill/10==3088011 || skill/10==3125011 || skill==30880131)
                 for (auto& u:w.battle.entities)
@@ -955,7 +985,7 @@ public:
             }
             else if (support.target!=Support::None)
                 ApplySupport(w,events,a,units_.at(actor.characterId).stats,support,roll);
-            if (skill==30790131) ChangeEureka(w,actor,-6,events,"ritual");
+            if (skill==30790131) ChangeEureka(w,actor,-SixCost(),events,"ritual");
             if (skill==30650131 || group==3084012) ChangeEureka(w,actor,2,events,"skill");
             if (skill==30840131) ChangeEureka(w,actor,3,events,"ritual");
             if (skill==30740131)
@@ -974,7 +1004,7 @@ public:
                     ChangeEureka(w,actor,1,events,"refund");
             }
         }
-        if (hero && a.skill!=follow) ChangeEureka(w,actor,a.skill==ritual?3:1,events,"cast");
+        if (hero && a.skill!=follow) ChangeEureka(w,actor,a.skill==ritual?(Level(actor.characterId)>=5?5:Level(actor.characterId)>=3?4:3):1,events,"cast");
         if (a.payload.value("extraAction",false))
             for (auto& u:w.battle.entities)
                 if (u.team==actor.team && u.entityId!=a.actor && u.characterId=="character.37")
@@ -1005,7 +1035,7 @@ public:
         if (qualifying)
             for (auto& u:w.battle.entities)
                 if (u.team=="ally" && passive_.at(u.characterId).contains(30790141))
-                    ChangeEureka(w,u,1,events,"fourBuffs");
+                    ChangeEureka(w,u,Level(u.characterId)>=2?2:1,events,"fourBuffs");
         for (const auto key:{"burn","halo"})
         {
             if (!d.contains(key)) continue;

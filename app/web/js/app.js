@@ -18,6 +18,7 @@
     stageId: null,
     detailCharacterId: null,
     partySlots: [],
+    portrays: {},
     battle: null,
     hudEntries: [],
     actorPlacements: new Map(),
@@ -116,6 +117,37 @@
 
   function characterById(id) {
     return state.catalog?.characters?.find((item) => item.id === id) || null;
+  }
+
+  function choosePortray(character) {
+    const dialog = document.createElement("dialog");
+    dialog.className = "portray-dialog";
+    dialog.setAttribute("aria-label", character.name + " · 塑造");
+    const current = state.portrays[character.id] || 0;
+    const rows = [{ description: "使用基础技能与被动" }, ...character.portrayLevels];
+    dialog.innerHTML = `<form method="dialog"><button aria-label="关闭">×</button></form>
+      <strong>${esc(character.name)} · 塑造</strong>
+      <p>所选等级包含此前各档。说明来自客户端，部分特殊机制尚未接入。</p>
+      ${rows.map((row, level) => {
+        const note = character.id === "character.37" || !level ? "" :
+          character.id === "character.3079" && level !== 3 ? "已接入灵光或伤害结算" :
+          character.id === "character.3053" && level === 4 ? "已接入治疗" :
+          Object.keys(row.rates || {}).length ? "已读取直伤倍率，特殊效果待核对" : "特殊效果待接入";
+        return `<button data-level="${level}" aria-pressed="${level === current}">
+          <b>${level} 塑</b><span>${esc(row.description)}${note ? `<small>${note}</small>` : ""}</span></button>`;
+      }).join("")}`;
+    dialog.addEventListener("click", event => {
+      const button = event.target.closest("[data-level]");
+      if (!button) return;
+      state.portrays[character.id] = Number(button.dataset.level);
+      dialog.close();
+      renderFormationScreen();
+      dom.allySlots.querySelector(`[data-portray-id="${CSS.escape(character.id)}"]`)?.focus();
+    });
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+    dialog.querySelector('[aria-pressed="true"]').focus();
   }
 
   function selectedStage() {
@@ -282,6 +314,7 @@
       localLastEvents: state.local.lastEvents.map((event) => ({ ...event })),
       localEventLog: (state.local.eventLog || []).map((event) => ({ ...event })),
       localFinalRows: localStatisticsRows(state.local.state),
+      localPortrays: state.local.state?.mechanics?.portrays || {},
       localEntities: (state.local.state?.battle?.entities || []).map((entity) => ({
         entityId: entity.entityId,
         characterId: entity.characterId,
@@ -817,7 +850,9 @@
         <button class="slot-remove" data-remove-slot="${index}" type="button" title="移出编队" aria-label="移出编队">×</button>
         <span class="slot-portrait">${addonAvatar(character)}</span>
         <span class="slot-name">${esc(character.name)}</span>
-        <span class="slot-sub">${esc(character.id)} · 点击换位</span>
+        ${character.portrayLevels?.length === 5 ?
+          `<button type="button" class="slot-portray" data-portray-id="${esc(character.id)}" title="选择塑造等级">塑造 ${state.portrays[character.id] || 0} / 5 ▾</button>` :
+          `<span class="slot-sub">${esc(character.id)} · 点击换位</span>`}
       </div>`;
     }).join("");
     dom.slotHint.textContent = partyCount
@@ -2726,7 +2761,8 @@
     state.lastOpers = [];
     state.lastAction = "local_start:requested";
     showGlobalLoading(true, "正在启动本地战斗…");
-    const sent = send({ protocol: 1, type: "local_start", stageId: stage.id, party });
+    const portrays = Object.fromEntries(party.filter(id => state.portrays[id]).map(id => [id, state.portrays[id]]));
+    const sent = send({ protocol: 1, type: "local_start", stageId: stage.id, party, portrays });
     if (!sent) {
       local.active = false;
       local.starting = false;
@@ -4222,6 +4258,8 @@
     window.addEventListener("resize", () => positionHudEntries());
 
     dom.allySlots.addEventListener("click", (event) => {
+      const choice = event.target.closest("[data-portray-id]");
+      if (choice) return choosePortray(characterById(choice.dataset.portrayId));
       const remove = event.target.closest("[data-remove-slot]");
       if (remove) {
         event.stopPropagation();
@@ -4246,6 +4284,7 @@
       }
     });
     dom.allySlots.addEventListener("keydown", (event) => {
+      if (event.target.closest("button")) return;
       if (event.key !== "Enter" && event.key !== " ") return;
       const slot = event.target.closest(".ally-slot.occupied[data-slot]");
       if (!slot) return;

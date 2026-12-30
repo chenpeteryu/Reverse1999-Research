@@ -360,6 +360,14 @@ button { font: inherit; color: inherit; }
 .slot-portrait { width: 47px; height: 47px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--line-strong); background: radial-gradient(circle at 35% 30%, #d8e9e3, #3b7a77 62%, #173d40); color: #0b2428; font-family: var(--serif); font-size: 17px; font-weight: 700; box-shadow: 0 0 22px rgba(116, 207, 194, 0.18); }
 .slot-name { font-family: var(--serif); font-size: 16px; color: var(--cream); }
 .slot-sub { color: var(--muted); font-size: 10px; }
+.slot-portray, .portray-dialog button { color: var(--gold-bright); background: #10282a; border: 1px solid #827453; border-radius: 6px; cursor: pointer; }
+.slot-portray { padding: 3px 12px; font-size: 12px; }
+.portray-dialog { width: min(530px, 88vw); max-height: 85vh; padding: 22px; color: #f3e6cb; background: #102124; border: 1px solid #b69867; border-radius: 12px; }
+.portray-dialog::backdrop { background: #020b10b8; }
+.portray-dialog form { float: right; }
+.portray-dialog p, .portray-dialog small { display: block; color: #b2c6c2; font-size: 12px; }
+.portray-dialog [data-level] { display: grid; grid-template-columns: 48px 1fr; width: 100%; text-align: left; padding: 10px; margin-top: 7px; line-height: 1.6; }
+.portray-dialog [aria-pressed=true], .portray-dialog button:hover, .slot-portray:hover { background: #354941; border-color: #ffda95; }
 .slot-empty-plus { font-size: 25px; font-weight: 200; line-height: 1; color: var(--faint); }
 .slot-empty-text { font-size: 10px; letter-spacing: 0.08em; }
 .slot-remove { position: absolute; top: 5px; right: 6px; width: 20px; height: 20px; border-radius: 50%; border: 1px solid rgba(226, 201, 154, 0.22); background: rgba(2, 12, 14, 0.6); color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; }

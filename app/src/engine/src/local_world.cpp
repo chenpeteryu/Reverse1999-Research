@@ -97,7 +97,7 @@ bool MakeUnit(const CharacterDef& character, const std::string& entityId, const 
 }
 
 WorldBuildResult BuildWorldFromContent(const ContentCatalog& content, const std::string& stageId,
-                                       const std::vector<std::string>& partyIds)
+                                       const std::vector<std::string>& partyIds, const Json& portrays)
 {
     const auto stageIt = content.stages.find(stageId);
     if (stageIt == content.stages.end())
@@ -170,6 +170,31 @@ WorldBuildResult BuildWorldFromContent(const ContentCatalog& content, const std:
     });
 
     World world;
+    if (!portrays.is_object()) return Error("INVALID_PORTRAY", "expected character levels");
+    for (const auto& [id, level] : portrays.items())
+    {
+        if (!uniqueParty.contains(id) || !level.is_number_integer() || level<0 || level>5)
+            return Error("INVALID_PORTRAY", "invalid character or level: "+id);
+        if (level==0) continue;
+        const auto& def=content.characters.at(id).definition;
+        if (!def.contains("portrayLevels")) return Error("INVALID_PORTRAY", "no profile: "+id);
+        world.mechanics["portrays"][id]=level;
+        for (int i=0;i<level.get<int>();++i)
+        {
+            const auto& tier=def.at("portrayLevels").at(i);
+            for (const auto key:{"variants","rates"})
+            {
+                if (!tier.contains(key) || !tier.at(key).is_object())
+                    return Error("INVALID_PORTRAY", "invalid profile: "+id);
+                for (const auto& [skill,value]:tier.at(key).items())
+                {
+                    if (!value.is_number_integer() || value<=0 || value>2147483647)
+                        return Error("INVALID_PORTRAY", "invalid variant: "+id);
+                    world.mechanics["portraySkills"][id][key][skill]=value;
+                }
+            }
+        }
+    }
     world.allyCapacity = static_cast<int>(stage.playerMax);
     world.enemyCapacity = static_cast<int>(stage.monsterMax);
     world.limit = static_cast<int>(stage.maxRound);
