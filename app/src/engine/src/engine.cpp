@@ -317,6 +317,25 @@ bool BindVisuals(CharacterDef& c, const Json& art, const ResourceRegistry& regis
     if (art.contains("animations") && art.at("animations").is_object()) c.animations=art.at("animations");
     for (const auto& skill:c.skills)
     {
+        if (skill.raw.contains("presentationEvents"))
+        {
+            const auto& events = skill.raw.at("presentationEvents");
+            const auto valid = [](const Json& event) {
+                if (!event.is_object() || !event.contains("params") || !event.at("params").is_array() ||
+                    event.at("params").size() > 64) return false;
+                for (auto key : {"startMs", "durationMs", "type"})
+                    if (!event.contains(key) || !event.at(key).is_number_integer() ||
+                        event.at(key) < 0 || event.at(key) > 60000) return false;
+                for (const auto& param : event.at("params"))
+                    if (!param.is_string() || param.get_ref<const std::string&>().size() > 4096) return false;
+                return event.at("type") <= 255 && event.at("startMs").get<int>() + event.at("durationMs").get<int>() <= 60000;
+            };
+            if (!events.is_array() || events.size() > 512 || !std::all_of(events.begin(),events.end(),valid))
+            {
+                diagnostics.Add("INVALID_PRESENTATION",label,"invalid skill presentation track");
+                return false;
+            }
+        }
         if (!skill.raw.contains("effectAssets")) continue;
         const auto& effects=skill.raw.at("effectAssets");
         if (!effects.is_array()) { diagnostics.Add("INVALID_EFFECTS",label,"expected effectAssets array"); return false; }
@@ -496,6 +515,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                         {"effect",{{"damageRate",hit ? GetInt64Or(effect,"damageRate") : 0},
                             {"targetLimit",GetInt64Or(effect,"targetLimit")},{"logicTarget",target},
                             {"damageType",mental ? "mental" : "reality"}}}};
+                    if (src.contains("presentationEvents")) skill.raw["presentationEvents"]=src.at("presentationEvents");
                     if (src.contains("effectAssets")) skill.raw["effectAssets"]=src.at("effectAssets");
                     if (!calls.empty())
                     {
@@ -1498,6 +1518,7 @@ Json Engine::BuildCatalogMessage() const
                 {"timeline", skill.timeline},
                 {"skillEffect", skill.skillEffect},
                 {"description", skill.description},
+                {"presentationEvents", skill.raw.value("presentationEvents",Json::array())},
                 {"effectAssets", skill.raw.value("effectAssets",Json::array())},
                 {"allyTarget",skill.raw.value("selectAlly",false) || battle::local::SupportFor(skill.id).target==battle::local::Support::Selected},
                 {"selfTarget",skill.raw.contains("effect") && skill.raw.at("effect").is_object() &&

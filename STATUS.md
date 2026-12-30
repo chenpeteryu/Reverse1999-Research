@@ -1,3 +1,7 @@
+## r106 技能演出通道
+
+四人 43 项特效和 98 条仪式事件已接入本地包。主程序新增演出调度和镜头适配接口。原始镜头与独立骨架仍缺。文件变更、验证及交接见 R106_PRESENTATION.md（docs 目录）。
+
 ## r105 修复启动失败
 
 r104 仅更新 Release，旧 Debug 查找已迁移的 data/characters 和 data/stages，返回 CONTENT_EMPTY。重新构建 Debug。app/run.cmd 与 app/ui.cmd 调用 app/select-build.cmd，按各自的可执行文件修改时间选择较新的版本，平局优先 Release。两版 validate 均通过，实际启动窗口响应正常，ui.cmd state 成功。

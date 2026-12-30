@@ -540,7 +540,7 @@
     drawActor(actor) {
       const width = this.width;
       const height = this.height;
-      const placement = actor.placement;
+      const placement = actor.shotPlacement || actor.placement;
       if (!placement) return;
       const zoom = actor.bounds.height / (placement.height * height);
       const centerPxX = placement.x * width;
@@ -552,7 +552,11 @@
       camera.position.y = actor.bounds.centerY - (centerPxYFromBottom - height / 2) * zoom;
       camera.update();
       this.renderer.begin();
-      this.renderer.drawSkeleton(actor.skeleton, false);
+      const color = actor.skeleton.color;
+      const alpha = color.a;
+      color.a *= actor.shotAlpha ?? 1;
+      try { this.renderer.drawSkeleton(actor.skeleton, false); }
+      finally { color.a = alpha; }
       this.renderer.end();
     }
 
@@ -563,7 +567,9 @@
       this.lastFrame = now;
       this.gl.clearColor(0, 0, 0, 0);
       this.gl.clear(this.gl.COLOR_BUFFER_BIT);
-      for (const actor of this.actors) {
+      const order = this.actors.some(a => a.shotOrder != null)
+        ? [...this.actors].sort((a,b) => (a.shotOrder ?? 0)-(b.shotOrder ?? 0)) : this.actors;
+      for (const actor of order) {
         if (delta > 0) {
           actor.state.update(delta);
           actor.state.apply(actor.skeleton);
@@ -2052,6 +2058,14 @@
     return outcome;
   }
 
+  function playTrack(skill, caster, target, defenders) {
+    return window.BattlePresentation.play({
+      skill, caster, target, defenders, stage:spineStage, hud:state.hudEntries,
+      skin:Math.floor(Number(skill.id)/100), backdrop:dom.backdropImage, layer:dom.battleEffectLayer,
+      cast:epoch => playSkillEffect(skill,caster,"cast",target,epoch)
+    });
+  }
+
   async function playLocalEvents(events, previousState, newState) {
     const local = state.local;
     const list = Array.isArray(events) ? events : [];
@@ -2102,8 +2116,21 @@
         const skill = characterById(actor?.characterId)?.skills?.find(s=>s.id===event.skill);
         currentCast = {actor:event.actor, skill};
         playedActions.add(`${event.actor}:${event.skill}`);
-        playSkillEffect(skill,event.actor,"cast",action?.target);
-        await playLocalAction(previousState,newState,event.actor,event.skill);
+        if (skill?.presentationEvents?.length && spineStage && window.BattlePresentation) {
+          const defenders = new Set();
+          for (let i=list.indexOf(event)+1; i<list.length && list[i].type!=="cast"; ++i) {
+            const hit = list[i];
+            if (hit.type==="damage" && (!hit.source || hit.source===event.actor))
+              defenders.add(hit.recipient || hit.target);
+          }
+          const target = event.target || action?.target || defenders.values().next().value;
+          if (target && !defenders.size) defenders.add(target);
+          await playTrack(skill,event.actor,target,defenders);
+        } else {
+          playSkillEffect(skill,event.actor,"cast",action?.target);
+          await playLocalAction(previousState,newState,event.actor,event.skill);
+        }
+        if (local.generation !== state.local.generation) break;
         if (!local.skipPresentation) playSkillEffect(skill,event.actor,"afterCast",action?.target);
         continue;
       }
@@ -2762,6 +2789,7 @@
   }
 
   function leaveLocalMode(options = {}) {
+    window.BattlePresentation?.cancel();
     dom.battleEffectLayer?.querySelectorAll(".skill-frame").forEach(el=>el.remove());
     const local = state.local;
     if (!local.active && !local.starting) {
@@ -2825,6 +2853,8 @@
     const local = state.local;
     if (!local.presenting) return;
     local.skipPresentation = true;
+    window.BattlePresentation?.cancel();
+    dom.battleEffectLayer?.querySelectorAll(".skill-frame").forEach(el=>el.remove());
     dom.battleEffectLayer?.querySelectorAll(".skill-frame").forEach(el=>el.remove());
     try {
       local.assetSession?.cancelAll("skip-presentation");
@@ -3501,7 +3531,7 @@
     return skill.effectAssets.filter((item) => item && typeof item.assetId === "string");
   }
 
-  function playSkillEffect(skill, actorKey, trigger = "cast", targetKey = null) {
+  function playSkillEffect(skill, actorKey, trigger = "cast", targetKey = null, epoch = performance.now()) {
     if (!dom.battleEffectLayer) return false;
     let played = false;
     for (const fx of skillEffectAssets(skill)) {
@@ -3512,9 +3542,23 @@
       const place = fx.anchor === "center" ? null : state.actorPlacements?.get(key);
       if (fx.anchor === "target" && !place) continue;
       for (const layer of asset.layers || [{frames:[asset.path]}]) {
-        const img = document.createElement("img");
+        const img = document.createElement("canvas");
         img.className = "btl-effect skill-frame";
-        img.alt = "";
+        const paint = img.getContext("2d");
+        const source = new Image();
+        let pending = false;
+        source.onload = () => {
+          pending = false;
+          if (!img.isConnected) return;
+          if (img.width !== source.naturalWidth || img.height !== source.naturalHeight) {
+            img.width = source.naturalWidth;
+            img.height = source.naturalHeight;
+          }
+          paint.globalCompositeOperation = "copy";
+          paint.drawImage(source,0,0);
+          img.style.visibility = "visible";
+        };
+        source.onerror = () => { pending = false; };
         const scale = (Number(fx.scale)||1)*(Number(layer.scale)||1);
         const x = Number(asset.anchor?.x ?? .5), y = Number(asset.anchor?.y ?? .5);
         Object.assign(img.style,{
@@ -3527,19 +3571,24 @@
         });
         dom.battleEffectLayer.appendChild(img);
         const fps = asset.fps || 1;
-        const start = performance.now() + Math.max(0,Number(fx.delayMs)||0) + Math.max(0,Number(layer.delayMs)||0);
+        const start = epoch + Math.max(0,Number(fx.delayMs)||0) + Math.max(0,Number(layer.delayMs)||0);
         const ttl = Math.min(30000,Math.max(1,Number(fx.durationMs)||Number(asset.durationMs)||1000*layer.frames.length/fps));
         let last = -1;
         const update = now => {
           if (!img.isConnected) return;
+          const shot = place && spineStage?.actors.find(a => a.key === key)?.shotPlacement;
+          if (shot) {
+            img.style.left = (shot.x*100)+"%";
+            img.style.top = ((shot.baseline-shot.height/2)*100)+"%";
+          }
           const age = now-start;
           if (age>=ttl) { img.remove(); return; }
           if (age>=0) {
             const frame = Math.floor(age*fps/1000);
             const idx = (fx.loop ?? asset.loop) ? frame%layer.frames.length : Math.min(frame,layer.frames.length-1);
-            if (idx!==last) {
-              img.src=ASSET_BASE+layer.frames[idx];
-              img.style.visibility="visible";
+            if (idx!==last && !pending) {
+              pending = true;
+              source.src=ASSET_BASE+layer.frames[idx];
               last=idx;
             }
           }
@@ -4460,6 +4509,12 @@
       if (!actor) return false;
       actor.flipX = Boolean(flip);
       actor.skeleton.scaleX = flip ? -1 : 1;
+      return true;
+    },
+    debugPresentation: (key, id, target) => {
+      const skill = findSkillAnywhere(id)?.skill;
+      if (!skill?.presentationEvents?.length || !spineStage?.actors.some(a => a.key===key)) return false;
+      playTrack(skill,key,target,new Set([target]));
       return true;
     },
     debugPlay: (key, animation) => (spineStage ? spineStage.playOneShot(key, animation) : false),
