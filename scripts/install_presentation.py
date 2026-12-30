@@ -81,8 +81,25 @@ def install(source, dest, timelines, backup, flights):
             shutil.copyfile(src, target)
         if hashlib.sha256(target.read_bytes()).hexdigest() != item["sha256"].lower():
             raise ValueError(target)
+    resources = new["art"]["resources"]
+    fragment = dict(interfaceId=new["id"], art=dict(resources=dict(
+        root=resources["root"],
+        assets=[x for x in resources["assets"] if x["type"]=="vfx"],
+        files=[x for x in resources["files"] if x["path"].startswith("files/vfx/")])) ,
+        skills=[dict(id=x["id"],effectAssets=x["effectAssets"]) for x in new["skills"] if x.get("effectAssets")])
+    sidecar = dest / "runtime.fragment.json"
+    if sidecar.exists() and read(sidecar)!=fragment:
+        raise ValueError(f"Existing effects differ: {sidecar}")
+    clean = baseline(new)
+    clean_skills = {x["id"]:x for x in clean["skills"]}
+    for x in new["skills"]:
+        if "presentationEvents" in x:
+            clean_skills[x["id"]]["presentationEvents"]=x["presentationEvents"]
+    fragment_tmp = sidecar.with_suffix(".tmp")
+    fragment_tmp.write_text(json.dumps(fragment,ensure_ascii=False,indent=2)+"\n",encoding="utf8")
+    fragment_tmp.replace(sidecar)
     tmp = path.with_suffix(".presentation.tmp")
-    tmp.write_text(json.dumps(new, ensure_ascii=False, indent=2)+"\n", encoding="utf8")
+    tmp.write_text(json.dumps(clean, ensure_ascii=False, indent=2)+"\n", encoding="utf8")
     tmp.replace(path)
     print(dest.name, sum(len(s.get("presentationEvents", [])) for s in new["skills"]), flush=True)
 

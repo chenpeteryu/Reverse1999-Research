@@ -36,7 +36,7 @@ def bundle(path):
     return env
 
 
-def timelines(wanted, flights=None):
+def timelines(wanted, flights=None, actions=None):
     env = bundle(VFX/'source/rolestimeline.dat')
     objects = {o.path_id:o for o in env.objects}
     result = {}
@@ -52,6 +52,9 @@ def timelines(wanted, flights=None):
                     continue
                 item = ref.read_typetree()
                 typ, params = item.get('type'), item.get('ParamList')
+                if actions is not None and typ==9:
+                    ms=round(clip["m_Start"]*1000)
+                    actions[name]=min(ms,actions.get(name,ms))
                 if typ in (5,6,7,8,28) and params and '/' in params[0]:
                     if flights is not None and typ == 6 and (params[1] or "2") == "2":
                         flights[(name,"effects/prefabs/"+params[0]+".prefab")] = round(clip["m_Duration"]*1000)
@@ -89,18 +92,19 @@ def packages():
         yield path.parent,d,c
 
 
-def prepare():
+def prepare(actions=None):
     OUT.mkdir(parents=True,exist_ok=True)
     previous = Path.cwd()
     try:
         os.chdir(OUT)
-        return timelines({s.get('timeline') for _,d,c in packages() for s in c['skills']})
+        return timelines({s.get('timeline') for _,d,c in packages() for s in c['skills']}, actions=actions)
     finally:
         os.chdir(previous)
 
 
 def plan():
-    tracks = prepare()
+    actions={}
+    tracks = prepare(actions)
     write(OUT/'timelines.json', tracks)
     jobs, missing = {}, []
     for folder,d,c in packages():
@@ -131,7 +135,7 @@ def plan():
                 jobs[key]['bindings'].append(dict(skillId=skill['id'],timeline=timeline,
                     eventType=typ, startMs=round(start*1000), trigger='hit' if hit else 'cast',
                     anchor='target' if hit else 'caster' if typ==5 else 'center',
-                    delayMs=0 if hit else round(start*1000)))
+                    delayMs=0 if hit else max(0,round(start*1000)-actions.get(timeline,0))))
     bind_flights(jobs.values())
     write(OUT/'jobs.json',dict(format='runtime-vfx-jobs-v1',assets=list(jobs.values()),missing=missing))
     print('Inventory',len(jobs),'active jobs',sum(bool(j['bindings']) for j in jobs.values()),
@@ -195,7 +199,7 @@ def compile_packages(jobs,renders,destination):
     fragments=[]
     for _,d,c in packages():
         ident=c['id']
-        folder=destination/ident
+        folder=destination/Path(c["art"]["resources"]["root"]).name
         files,assets,skills={},{},{}
         for key,j in jobs.items():
             if j['interfaceId']!=ident or not j['bindings']:
@@ -224,6 +228,8 @@ def compile_packages(jobs,renders,destination):
         fragment=dict(interfaceId=ident,art=dict(resources=dict(root=c['art']['resources']['root'],
             files=list(files.values()),assets=list(assets.values()))),
             skills=[dict(id=k,effectAssets=v) for k,v in skills.items()])
+        if not skills:
+            continue
         write(folder/'runtime.fragment.json',fragment)
         fragments.append(fragment)
     report=dict(pending=pending,ready=sum(len(f['art']['resources']['assets']) for f in fragments),
@@ -254,30 +260,19 @@ def install(fragments,app,destination):
                 raise ValueError(target)
             target.parent.mkdir(parents=True,exist_ok=True)
             if not target.exists():
-                shutil.copyfile(destination/ident/rel,target)
+                shutil.copyfile(destination/root.name/rel,target)
             if digest(target)!=file['sha256']:
                 raise ValueError(target)
-        for group,field in [('assets','id'),('files','path')]:
-            existing={v[field]:v for v in resources[group]}
-            for item in src[group]:
-                key=item[field]
-                if key in existing and existing[key]!=item:
-                    raise ValueError(f'conflict: {key}')
-                existing[key]=item
-            resources[group]=list(existing.values())
-        skills={s['id']:s for s in c['skills']}
-        for row in frag['skills']:
-            effects=skills[row['id']].setdefault('effectAssets',[])
-            ids={fx['assetId'] for fx in row['effectAssets']}
-            old=[fx for fx in effects if fx['assetId'] in ids]
-            if old and old!=row['effectAssets']:
-                raise ValueError(f'conflict on skill {row["id"]}')
-            if not old:
-                effects.extend(row['effectAssets'])
-        changes.append((fp,c))
-    for fp,c in changes:
-        if read(fp)!=c:
-            write(fp,c)
+        existing={asset["id"] for asset in resources["assets"]}
+        if any(asset["id"] in existing for asset in src["assets"]):
+            raise ValueError(f"Remove duplicate inline VFX first: {ident}")
+        sidecar=root/"runtime.fragment.json"
+        if sidecar.exists() and read(sidecar)!=frag:
+            raise ValueError(f"Review replacement before overwriting {sidecar}")
+        changes.append((sidecar,frag))
+    for path,fragment in changes:
+        if not path.exists():
+            write(path,fragment)
     print('Checked character installs',len(changes))
 
 
@@ -286,7 +281,7 @@ if __name__=='__main__':
     parser.add_argument('--install',action='store_true',help='merge validated default-skin clips into app')
     args=parser.parse_args()
     jobs=plan()
-    dest=OUT/'interfaces'
+    dest=OUT/'drop-in'/'characters'
     clips=compile_packages(jobs,VFX/'renders',dest)
     if args.install:
         install(clips,APP,dest)

@@ -1,5 +1,7 @@
 # r104 角色、敌人和关卡接入
 
+角色特效独立交付见 [r112 特效接口](R112_CHARACTER_VFX.md)。
+
 主程序启动时扫描 app/resources/interfaces 下三类目录。每个对象一个文件夹，入口为 UTF-8 definition.json。复制整个文件夹后重启主程序。不要多套一层目录，也不要同时安装旧版 JSON。
 
 |对象|包目录示例|接入步骤|

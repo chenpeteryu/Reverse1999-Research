@@ -377,6 +377,69 @@ bool BindVisuals(CharacterDef& c, const Json& art, const ResourceRegistry& regis
 }
 
 // One definition per package. Do not scan arbitrary metadata under files/.
+// Runtime fragments can supply visuals only. Never merge arbitrary gameplay fields.
+bool AttachEffects(const std::filesystem::path& file, Json& character, Diagnostics& diagnostics)
+{
+    if (file.filename()!="definition.json" || !character.is_object() ||
+        GetStringOr(character,"format")!=kCharacterFormat) return true;
+    const auto path=file.parent_path()/"runtime.fragment.json";
+    if (!std::filesystem::exists(path)) return true;
+    const auto label=path.generic_string();
+    try
+    {
+        if (std::filesystem::is_symlink(path) || !std::filesystem::is_regular_file(path))
+            throw std::runtime_error("expected a local fragment file");
+        const auto fragment=ReadJsonFile(path,diagnostics,label);
+        if (!fragment) return false;
+        auto& art=character.at("art").at("resources");
+        const auto& src=fragment->at("art").at("resources");
+        if (fragment->at("interfaceId")!=character.at("id") || src.at("root")!=art.at("root") ||
+            !src.at("assets").is_array() || !src.at("files").is_array() || !fragment->at("skills").is_array())
+            throw std::runtime_error("invalid fragment identity, root or arrays");
+        std::set<std::string> ids;
+        for (const auto& asset:src.at("assets"))
+        {
+            const auto id=asset.at("id").get<std::string>();
+            if (asset.at("type")!="vfx" || asset.at("usage")!="skill" || !ids.insert(id).second)
+                throw std::runtime_error("expected unique skill VFX assets");
+            art.at("assets").push_back(asset);
+        }
+        for (const auto& entry:src.at("files"))
+        {
+            if (!entry.at("path").get<std::string>().starts_with("files/vfx/"))
+                throw std::runtime_error("expected files/vfx/ path");
+            art.at("files").push_back(entry);
+        }
+        std::set<std::int64_t> bound;
+        for (const auto& row:fragment->at("skills"))
+        {
+            const auto id=GetInt64Or(row,"id");
+            auto& skills=character.at("skills");
+            auto it=std::find_if(skills.begin(),skills.end(),[&](const Json& s){return GetInt64Or(s,"id")==id;});
+            if (it==skills.end() || !bound.insert(id).second || !row.at("effectAssets").is_array())
+                throw std::runtime_error("unknown or duplicate skill: "+std::to_string(id));
+            for (const auto& fx:row.at("effectAssets"))
+            {
+                const auto anchor=GetStringOr(fx,"anchor");
+                const auto trigger=GetStringOr(fx,"trigger");
+                if (!ids.contains(fx.at("assetId").get<std::string>()) ||
+                    (anchor!="target" && anchor!="caster" && anchor!="center") ||
+                    (trigger!="hit" && trigger!="cast" && trigger!="afterCast") ||
+                    (fx.contains("flightMs") && (anchor!="target" || GetInt64Or(fx,"flightMs")<=0)))
+                    throw std::runtime_error("invalid effect binding: "+std::to_string(id));
+                (*it)["effectAssets"].push_back(fx);
+            }
+            if (row.contains("presentationEvents")) (*it)["presentationEvents"]=row.at("presentationEvents");
+        }
+        return true;
+    }
+    catch (const std::exception& ex)
+    {
+        diagnostics.Add("INVALID_VFX_FRAGMENT",label,ex.what());
+        return false;
+    }
+}
+
 struct InterfaceFiles
 {
     using Paths=std::vector<std::filesystem::path>;
@@ -458,8 +521,8 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
     {
         report(file);
         const auto label=file.lexically_relative(dir.parent_path().parent_path()).generic_string();
-        const auto doc = ReadJsonFile(file, diagnostics, label);
-        if (!doc) continue;
+        auto doc = ReadJsonFile(file, diagnostics, label);
+        if (!doc || !AttachEffects(file,*doc,diagnostics)) continue;
         try
         {
             const auto& d = *doc;
@@ -1112,8 +1175,8 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
     {
         report(file);
         const auto label=file.lexically_relative(root_).generic_string();
-        const auto document = ReadJsonFile(file, diagnostics, label);
-        if (!document.has_value())
+        auto document = ReadJsonFile(file, diagnostics, label);
+        if (!document.has_value() || !AttachEffects(file,*document,diagnostics))
         {
             continue;
         }
@@ -1250,8 +1313,8 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
     {
         report(file);
         const auto label=file.lexically_relative(root_).generic_string();
-        const auto document = ReadJsonFile(file, diagnostics, label);
-        if (!document.has_value())
+        auto document = ReadJsonFile(file, diagnostics, label);
+        if (!document.has_value() || !AttachEffects(file,*document,diagnostics))
         {
             continue;
         }

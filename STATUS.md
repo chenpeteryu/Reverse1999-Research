@@ -1,3 +1,7 @@
+## r112 角色特效自动接入
+
+四角色 44 项正式特效，牙仙二技能三阶已验证。角色目录自动读取 runtime.fragment.json，制作、交付、验证及文件记录见 docs/R112_CHARACTER_VFX.md。
+
 ## r111 开屏进度与防重复启动
 
 app/run.cmd 选版本前显示启动信息。win_host/main.cpp、startup.hpp 提前创建窗口，后台加载并按应用根目录和 WebView 配置防重开。engine.hpp、engine.cpp 回报包序号与名称，百分比按阶段分配。web/index.html、web/js/app.js 接管最后的渲染提示。Release 引擎测试通过，独立配置复测进程启动约 0.63 秒出现窗口、5.19 秒关卡就绪，第二进程退出。计时不含脚本选版。

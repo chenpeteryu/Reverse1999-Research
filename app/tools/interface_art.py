@@ -43,6 +43,22 @@ def validate_document(
     root_owner: dict[str, str],
 ) -> dict[str, Any]:
     doc = load_json(path)
+    fragment = path.parent / "runtime.fragment.json"
+    if path.name=="definition.json" and fragment.is_file():
+        fx = load_json(fragment)
+        base = doc["art"]["resources"]
+        extra = fx["art"]["resources"]
+        if fx["interfaceId"]!=doc["id"] or extra["root"]!=base["root"]:
+            errors.append(f"{fragment}: wrong interface or root")
+            return
+        for key in ("files","assets"):
+            base[key].extend(extra[key])
+        skills = {s["id"]:s for s in doc["skills"]}
+        for row in fx["skills"]:
+            if row["id"] not in skills:
+                errors.append(f"{fragment}: unknown skill {row['id']}")
+                continue
+            skills[row["id"]].setdefault("effectAssets",[]).extend(row["effectAssets"])
     label = f"{kind}:{path.name}"
     art = doc.get("art")
     resources = art.get("resources") if isinstance(art, dict) else None
