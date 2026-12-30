@@ -134,10 +134,20 @@ Draft BuildDraft(World& world, const Rules& rules, const Json& operations)
 void ScheduleFollowUps(Frame& frame, const Rules& rules, bool ally, const Action& completed)
 {
     auto extra = rules.FollowUps(frame.world,completed,ally);
+    for (auto& action:extra) action.payload["extraAction"]=true;
+    for (const auto& action:extra)
+        Require(Present(frame.world,action.actor,ally?"ally":"enemy"),"INVALID_FOLLOW_UP");
+    for (auto& reaction:frame.world.reactions)
+    {
+        if (!Present(frame.world,reaction.actor,"")) continue;
+        reaction.payload["extraAction"]=true;
+        extra.push_back(std::move(reaction));
+    }
+    frame.world.reactions.clear();
     if (extra.empty()) return;
     Require(extra.size() <= 64u-frame.insertedThisRound,"ACTION_CHAIN_LIMIT");
     for (const auto& action : extra)
-        Require(action.skill>0 && Present(frame.world,action.actor,ally?"ally":"enemy"),
+        Require(action.skill>0 && Present(frame.world,action.actor,""),
                 "INVALID_FOLLOW_UP");
     auto& queue=ally ? frame.allies : frame.enemies;
     queue.insert(queue.begin()+static_cast<std::ptrdiff_t>(frame.cursor),extra.begin(),extra.end());
@@ -160,8 +170,18 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
     if (frame.cursor < queue.size())
     {
         auto& action = queue[frame.cursor];
+        auto& area=world.mechanics["actionArea"];
+        if (!frame.segment)
+        {
+            area={{"cursor",frame.cursor},{"side",ally?"ally":"enemy"},{"actions",Json::array()}};
+            for (const auto& item:queue)
+                area["actions"].push_back({{"actor",item.actor},{"skill",item.skill},{"target",item.target},
+                    {"ultimate",item.ultimate},{"extra",item.payload.value("extraAction",false)}});
+            world.mechanics["actionDamage"]=Json::array();
+            world.mechanics["lastSource"]=Json::object();
+        }
         bool resolved = false;
-        if (!Present(world, action.actor, ally ? "ally" : "enemy") || rules.Controlled(world, action))
+        if (!Present(world,action.actor,"") || rules.Controlled(world, action))
         {
             events.push_back({{"type", "cancelled"}, {"actor", action.actor}, {"skill", action.skill}});
         }
@@ -178,13 +198,37 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
                     events.push_back({{"type", "retarget"}, {"target", action.target}});
                 }
             }
+            if (!frame.segment)
+            {
+                area["actions"][frame.cursor]["target"]=action.target;
+                rules.BeforeAction(world,action,events);
+            }
             const bool done = rules.Resolve(world, action, frame.segment, events);
+            for (const auto& event:events)
+            {
+                if (event.value("type","")!="damage" || !event.contains("recipient") || !event.contains("source")) continue;
+                auto& ledger=world.mechanics["actionDamage"];
+                ledger.push_back(event);
+                ledger.back().erase("calculation");
+                ledger.back()["segment"]=frame.segment;
+                ledger.back()["index"]=ledger.size()-1;
+                if (event.value("rawLoss",event.value("gross",0.0)-event.value("absorbed",0.0)-event.value("excess",0.0))>0)
+                    world.mechanics["lastSource"][event.at("recipient").get<std::string>()]=event.at("source");
+            }
             resolved = done;
             if (!done)
             {
                 ++frame.segment;
                 return;
             }
+        }
+        for (const auto& lost:world.battle.entities)
+        {
+            if (!lost.dead || !lost.inList || lost.listType!="normal") continue;
+            const auto source=world.mechanics.at("lastSource").value(lost.entityId,"");
+            if (source.empty()) continue;
+            events.push_back({{"type","kill"},{"source",source},{"recipient",lost.entityId},{"skill",action.skill}});
+            rules.Killed(world,source,lost.entityId,events);
         }
         ++frame.cursor;
         frame.segment = 0;
@@ -243,6 +287,7 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
         if (CheckElimination(frame, events)) return;
         Require(world.battle.round < INT_MAX, "ROUND_OVERFLOW");
         ++world.battle.round;
+        world.mechanics.erase("actionArea");
         frame.allies.clear();
         frame.enemies.clear();
         frame.phase = Phase::Start;
@@ -283,6 +328,7 @@ Draft PlanCards(World& world, const Json& operations, const CardRuleTable& cards
             result.actions.push_back(
                 {op.belongToEntityId, op.skillId, op.toId.value_or(""), info != nullptr && info->isBigSkill,
                  operations.at(i)});
+            result.actions.back().payload.erase("extraAction");
             if (op.inspiration>0) result.actions.back().payload["inspiration"]=op.inspiration;
         }
     }

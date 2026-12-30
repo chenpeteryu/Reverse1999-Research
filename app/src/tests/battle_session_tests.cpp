@@ -247,6 +247,7 @@ void TestBattleSession(void (*check)(bool, const std::string&), bool exportTrace
         {
             for (auto& unit:w.battle.entities) if (unit.team=="enemy") unit.dead=true;
             events.push_back({{"type",segment==0?"hit":"last-hit"}});
+            Amount{Amount::Kind::Damage,"A","E","mental",12,1,segment?11:0}.Emit(events);
             return segment==1;
         }
         std::vector<Action> FollowUps(const World&,const Action&,bool) const override
@@ -255,10 +256,16 @@ void TestBattleSession(void (*check)(bool, const std::string&), bool exportTrace
     Session chain(Fixture(),77);
     check(chain.Advance(multi,0).ok && chain.Advance(multi,1,Json::array({1,2})).ok &&
           chain.Advance(multi,2).events.at(0).at("type")=="hit" &&
-          chain.Advance(multi,3).events.at(0).at("type")=="last-hit" &&
+          [&]() {
+              const auto result=chain.Advance(multi,3);
+              return result.ok && result.events.front().at("type")=="last-hit" && result.events.back().at("type")=="kill";
+          }() &&
           !chain.State().world.battle.isFinish && chain.State().cursor==1 &&
           chain.Advance(multi,4).events.at(0).at("type")=="finished" &&
           chain.State().cursor==1,"finish only before the next card, never between hits");
+    check(chain.State().world.mechanics.at("actionDamage").size()==2 &&
+          chain.State().world.mechanics.at("actionArea").at("actions").size()==2,
+          "damage ledger preserves both segments and locked actions");
     Session bad(Fixture(), 77);
     check(next(bad).ok && bad.Advance(script, 1, Json::array({5})).ok, "unsupported fixture");
     const auto rng = bad.State().world.random;

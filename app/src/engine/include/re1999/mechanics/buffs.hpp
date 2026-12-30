@@ -61,7 +61,17 @@ struct BuffTable
         if (row.contains("stacking") && row["stacking"]!="replace" && row["stacking"]!="refresh" &&
             row["stacking"]!="independent" && row["stacking"]!="extend") return false;
         if (row.contains("cap") && (!row["cap"].is_number_integer() || row["cap"]<0 || row["cap"]>2147483647)) return false;
-        if (row.contains("count") && row.at("count")!=0) return false;
+        if (row.contains("count") && (!row.at("count").is_number_integer() ||
+            row.at("count")<0 || row.at("count")>2147483647)) return false;
+        if (row.contains("trigger"))
+        {
+            const auto& t=row.at("trigger");
+            if (!t.is_string() || (t!="controlBlocked" && t!="cast" && t!="critical" &&
+                t!="damaged" && t!="roundStart" && t!="kill")) return false;
+            if (t=="controlBlocked" && (!row.contains("featureTypes") ||
+                std::find(row.at("featureTypes").begin(),row.at("featureTypes").end(),"ControlImmune")==row.at("featureTypes").end())) return false;
+        }
+        else if (row.value("count",0)>0) return false;
         if (row.contains("name") && !row["name"].is_string()) return false;
         for (const auto& [key,value]:row.at("modifiers").items())
         {
@@ -164,6 +174,56 @@ struct Buffs
         return removed;
     }
 
+    // Match the owner and event before spending a charge. Zero means unlimited.
+    static void Trigger(Context ctx,const std::string& owner,const std::string& event)
+    {
+        if (!ctx.world.mechanics.contains("timed")) return;
+        auto& marks=ctx.world.mechanics.at("timed");
+        for (auto it=marks.begin();it!=marks.end();)
+        {
+            if (it->at("target")!=owner || it->value("trigger","")!=event) { ++it; continue; }
+            const int n=it->value("count",0);
+            if (n>0) (*it)["count"]=n-1;
+            ctx.events.push_back({{"type","buffTriggered"},{"condition",event},{"mark",*it}});
+            if (n==1)
+            {
+                ctx.events.push_back({{"type","expired"},{"mark",*it}});
+                it=marks.erase(it);
+            }
+            else ++it;
+            if (event=="controlBlocked") break;
+        }
+    }
+
+    static int PurifyKinds(Context ctx,const std::string& target,const std::string& source,int limit,
+                            const std::set<std::string>& categories)
+    {
+        auto& marks=ctx.world.mechanics.at("timed");
+        std::vector<int> kinds;
+        for (const auto& mark:marks)
+        {
+            if (mark.at("target")!=target || !mark.value("dispellable",true) ||
+                !categories.contains(mark.value("category",""))) continue;
+            const int id=mark.value("buffGroup",mark.at("id").get<int>());
+            if (std::find(kinds.begin(),kinds.end(),id)==kinds.end()) kinds.push_back(id);
+        }
+        if (kinds.size()>static_cast<std::size_t>(limit))
+        {
+            std::shuffle(kinds.begin(),kinds.end(),ctx.world.random);
+            kinds.resize(limit);
+        }
+        for (auto it=marks.begin();it!=marks.end();)
+        {
+            const int id=it->value("buffGroup",it->at("id").get<int>());
+            if (it->at("target")!=target || !it->value("dispellable",true) ||
+                !categories.contains(it->value("category","")) ||
+                std::find(kinds.begin(),kinds.end(),id)==kinds.end()) { ++it; continue; }
+            ctx.events.push_back({{"type","dispelled"},{"source",source},{"target",target},{"mark",*it}});
+            it=marks.erase(it);
+        }
+        return static_cast<int>(kinds.size());
+    }
+
     static void Apply(Context ctx,const Action& action,const EntityRuntime& target,const Json& row)
     {
         if (!Active(target)) return;
@@ -173,6 +233,7 @@ struct Buffs
         const auto category=row.value("category",negative?"weakening":"enhancement");
         if (category=="control" && Has(ctx.world,target,"ControlImmune"))
         {
+            Trigger(ctx,target.entityId,"controlBlocked");
             ctx.events.push_back({{"type","immune"},{"source",action.actor},{"target",target.entityId},{"id",row.at("id")}});
             return;
         }
@@ -209,7 +270,7 @@ struct Buffs
         ctx.world.mechanics["nextBuffInstance"]=instance;
         marks.push_back({{"id",row.at("id")},{"buffGroup",group},{"source",action.actor},
             {"instance",instance},{"name",row.value("name","")},{"stacking",mode},
-            {"target",target.entityId},{"left",turns},{"count",0},{"positive",!negative},
+            {"target",target.entityId},{"left",turns},{"count",row.value("count",0)},{"trigger",row.value("trigger","")},{"positive",!negative},
             {"category",category},{"dispellable",row.value("dispellable",true)},
             {"featureTypes",row.value("featureTypes",Json::array())},{"typeId",row.value("typeId",Json())},
             {"negative",negative},{"modifiers",row.at("modifiers")}});
@@ -258,11 +319,11 @@ struct Buffs
         }
     }
 
-    // Only a live zero-duration, zero-count record is permanent.
+    // No turn clock. A separate trigger can still spend charges.
     // A finite record reaching zero is removed in the same tick.
     static bool Permanent(const Json& mark)
     {
-        return mark.value("left",1)==0 && mark.value("count",-1)==0;
+        return mark.value("left",1)==0 && mark.value("count",-1)>=0;
     }
 
     static void Collect(const Json& data,const std::string& id,Attributes& result)

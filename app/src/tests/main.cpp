@@ -2,6 +2,7 @@
 #include "re1999/battle_statistics.hpp"
 #include "re1999/stage10805.hpp"
 #include "re1999/mechanics/registry.hpp"
+#include "re1999/mechanics/recipes.hpp"
 #include "re1999/mechanics/buffs.hpp"
 #include "re1999/local_match.hpp"
 #include "re1999/round_request.hpp"
@@ -279,6 +280,17 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 mechanics::Unit(w,"ally-2").exPoint=5;
                 const Action cast{"ally-2",30530131,"enemy-1",true};
                 const Action normal{"ally-1",30660111,"enemy-1",false};
+                auto copied=w;
+                copied.battle.round=2;
+                copied.battle.hand.clear();
+                auto copy=w.battle.hand.front();
+                copy.tempCard=true;
+                copied.nextHand.push_back(copy);
+                Events copyLog;
+                rules->Begin(copied,copyLog);
+                Check(copied.nextHand.empty() && std::any_of(copyLog.begin(),copyLog.end(),[](const auto& entry){
+                    return entry.at("type")=="cardCreated";
+                }),"queued copy delivered once");
                 re1999::Json stun={{"id",900},{"group",900},{"turns",1},{"negative",true},
                     {"category","control"},{"featureTypes",{"Dizzy"}},{"modifiers",re1999::Json::object()}};
                 Check(mechanics::BuffTable::Valid(stun),"status: feature-only control");
@@ -687,7 +699,8 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     Check(healing.mechanics["hp"]["ally-1"]==1000,"attributes: healing zones multiply");
                 }
                 if (catalog.characters.contains("character.3127") &&
-                    catalog.characters.at("character.3127").battleLogicStatus=="partial")
+                    catalog.characters.at("character.3127").battleLogicStatus=="partial" &&
+                    !catalog.characters.at("character.3127").definition.at("battleRules").empty())
                 {
                     auto shielded=BuildWorldFromContent(catalog,"stage.10805",{"character.3127"});
                     auto shieldRules=CreateStage10805(shielded,catalog);
@@ -696,16 +709,38 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     auto& arena=shielded.world;
                     Events log;
                     shieldRules->Begin(arena,log);
+                    auto& medic=arena.battle.entities.front();
+                    Check(medic.shieldValue>0 && mechanics::Buffs::Has(arena,medic,"ControlImmune"),"medic entry shield and immunity");
+                    for (int attempt=0;attempt<2;++attempt)
+                        mechanics::Buffs::Apply({arena,log},{"enemy-1",900},medic,{{"id",900},{"group",900},{"turns",1},
+                            {"category","control"},{"negative",true},{"featureTypes",{"Dizzy"}},{"modifiers",re1999::Json::object()}});
+                    Check(mechanics::Buffs::Has(arena,medic,"Dizzy") && !mechanics::Buffs::Has(arena,medic,"ControlImmune"),"single immunity spent");
+                    mechanics::Buffs::Dispel({arena,log},medic.entityId,{"control"},"ally-1");
+                    medic.exPoint=5;
+                    for(int j=0;j<4;++j) mechanics::Moxie::Gain(arena,medic,5);
+                    medic.exPoint=0;
+                    mechanics::Moxie::Restore({arena,log},medic,5);
+                    Check(medic.exPoint==2,"moxie overflow capped");
                     arena.mechanics["attributes"]["ally-1"]={{"shield",.5},{"shieldReceived",.25},{"periodic",.5}};
-                    shieldRules->Resolve(arena,{"ally-1",31270121,"ally-1",false},0,log);
+                    shieldRules->Resolve(arena,{"ally-1",31270121,"ally-1",false,{{"extraAction",true}}},0,log);
                     const auto atk=catalog.characters.at("character.3127").stats.at("attack").get<double>();
-                    Check(arena.battle.entities.front().shieldValue==static_cast<std::int64_t>(atk*1.5*1.5*1.25),
+                    Check(arena.battle.entities.front().shieldValue==static_cast<std::int64_t>(atk*1.5+atk*1.5*1.5*1.25),
                           "attributes: outgoing and received shield");
+                    auto reacted=arena;
+                    reacted.mechanics["actionArea"]=re1999::Json::object();
+                    mechanics::Recipes renamed;
+                    renamed.Bind("character.9900",{{{"on","teamAttacked"},{"op","react"},{"passive",91},{"cast",701},
+                        {"spend","supply"},{"requireSpend",true}}},{91});
+                    auto& model=reacted.battle.entities.front();
+                    model.characterId="character.9900";
+                    reacted.mechanics["charges"][model.entityId]["supply"]=1;
+                    for(int j=0;j<2;++j) renamed.Run("teamAttacked",{reacted,log},model,{"enemy-1",1});
+                    Check(reacted.reactions.size()==1 && reacted.reactions.front().skill==701,"rule reused under different character, passive, skill and charge IDs");
                     arena.mechanics["halo"]["enemy-1"]={{"source","ally-1"},{"attack",100},{"layers",2}};
                     shieldRules->End(arena,log);
                     bool tick=false;
                     for (const auto& event:log)
-                        if (event.value("periodic",false)) tick=event.at("rawAmount")==12;
+                        if (event.value("periodic",false) && event.contains("rawAmount") && event.at("rawAmount")==12) tick=true;
                     Check(tick,"attributes: periodic multiplier and snapshot");
                 }
                 // Synthetic passive sets isolate the trigger from the character and card.
@@ -714,6 +749,8 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     catalog.characters.at("character.3125").definition["passives"]=nlohmann::json::array();
                     catalog.characters.at("character.3030").definition["passives"]=nlohmann::json::array({passive});
                     catalog.characters.at("character.3024").definition["passives"]=nlohmann::json::array({passive});
+                    catalog.characters.at("character.3030").definition["battleRules"]=re1999::Json::array({
+                        {{"on","entry"},{"op","provider"},{"mode","glow"},{"passive",31270141}}});
                     auto gated=BuildWorldFromContent(catalog,"stage.10805",{"character.3030","character.3024","character.3125"});
                     auto gatedRules=CreateStage10805(gated,catalog);
                     auto& state=gated.world;
@@ -6755,13 +6792,18 @@ void TestBattleCardOperValidation(const std::filesystem::path& appRoot)
 }
 } // namespace
 
-int main(int argc, char** argv)
+int main(int argc, char** argv) try
 {
     const std::filesystem::path appRoot = re1999::Engine::FindAppRoot(argc > 0 ? argv[0] : "");
     if (appRoot.empty())
     {
         std::cerr << "[FAIL] cannot locate app root; set RE1999_APP_ROOT\n";
         return 1;
+    }
+    if (argc==2 && std::string(argv[1])=="--session-only")
+    {
+        TestBattleSession(Check,false);
+        return failures==0?0:1;
     }
     TestEngineLoadAndCatalog(appRoot);
     TestInterfaceArtRequirements();
@@ -6778,5 +6820,10 @@ int main(int argc, char** argv)
         return 0;
     }
     std::cerr << failures << " test(s) failed.\n";
+    return 1;
+}
+catch (const std::exception& error)
+{
+    std::cerr<<"[FAIL] exception: "<<error.what()<<"\n";
     return 1;
 }

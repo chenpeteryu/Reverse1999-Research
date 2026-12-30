@@ -30,6 +30,8 @@ struct World
     int limit = 0; // effective limit supplied by stage/rule adapter
     Json mechanics = Json::object(); // mutable extension data must live here, not in callbacks
     std::mt19937 random;
+    std::vector<CardState> nextHand;
+    std::vector<Action> reactions;
 };
 
 // Composition boundary: stage, party and monster adapters supply World, never raw files here.
@@ -73,6 +75,8 @@ struct Rules
 {
     virtual ~Rules() = default;
     virtual void Begin(World&, Events&) const = 0;
+    virtual void BeforeAction(World&,const Action&,Events&) const {}
+    virtual void Killed(World&,const std::string&,const std::string&,Events&) const {}
     virtual std::vector<Action> EnemyChoices(const World&, const std::vector<Action>& planned) const = 0;
     virtual Draft Plan(World&, const Json& operations) const = 0;
     virtual bool Controlled(const World&, const Action&) const = 0;

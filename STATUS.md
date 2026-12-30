@@ -1,3 +1,10 @@
+## R114 四角色美术与可读取规则
+
+- app/resources/interfaces/characters 下 character_3127、character_3134、character_3139、character_3158 安装 4565 个美术文件并逐项 CRC 核验，分别添加 mechanics.json。四个规则包另存 work/R114-Local-Rules.zip。资源、规则包和解包数据不提交。
+- app/src/engine/include/re1999/ 下 battle_session.hpp 与 app/src/engine/src/battle_session.cpp 新增延迟发牌、行动区、反应、分段账本及整牌击杀。mechanics/ 下 buffs.hpp 支持次数和按种类净化，resources.hpp 处理护盾与激情，recipes.hpp 解释规则，glow.hpp 与 registry.hpp 改由角色声明层数和队伍来源。
+- app/src/engine/src/ 下 engine.cpp 读取规则和变长技能组，battle_rules.cpp 注册可用卡，stage10805.cpp 接入事件与技能池。app/web/js/app.js 识别额外组。app/src/tests/main.cpp 和 battle_session_tests.cpp 验证换编号、消耗、净化、复制和多段击杀。docs/extensions/README.md、MAINLINE_SCOPE.md、docs/R114_RUNTIME_PROGRESS.md 记录分工。
+- Release 独立会话与完整回归通过。独立窗口记录 57 项特效，37 加四名角色进入第二回合，余辉启用、五人入场盾各 1381、急救 2。未验证所有技能与特效，详见分工。灵感耐受度暂不开发。
+
 ## R114 本地状态与暴击净化
 
 - app/src/engine/include/re1999/mechanics/ 下 buffs.hpp 增加特征查询、分类、免疫和驱散，interface.hpp 增加技能暴击与主伤害回调，registry.hpp 注册 purification.hpp 的牙仙净化模块。

@@ -525,6 +525,14 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
         if (!doc || !AttachEffects(file,*doc,diagnostics)) continue;
         try
         {
+            const auto sidecar=file.parent_path()/"mechanics.json";
+            if (file.filename()=="definition.json" && std::filesystem::is_regular_file(sidecar))
+            {
+                auto config=ReadJsonFile(sidecar,diagnostics,label+"/mechanics.json");
+                if (!config || config->at("format")!="battle-rules-v1" || !config->at("rules").is_array())
+                    throw std::runtime_error("invalid mechanics.json");
+                (*doc)["battleRules"]=config->at("rules");
+            }
             const auto& d = *doc;
             if (d.at("format") == "re1999-character")
             {
@@ -544,6 +552,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                 bool eligible = d.at("identity").at("uniqueSkillPoint")=="0#5" &&
                     d.at("identity").at("isOnline")=="1";
                 c.definition["passives"]=Json::array();
+                c.definition["battleRules"]=d.value("battleRules",Json::array());
                 bool hasDamage = false;
                 std::set<std::string> groups;
                 std::set<int> ids;
@@ -552,7 +561,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                     CharacterSkill skill;
                     skill.group=src.at("group").get<std::string>();
                     if (skill.group=="passive") c.definition["passives"].push_back(GetInt64Or(src,"id"));
-                    if (skill.group!="active_1" && skill.group!="active_2" && skill.group!="unique") continue;
+                    if (!skill.group.starts_with("active_") && skill.group!="unique" && !skill.group.starts_with("unique_") && skill.group!="alternate") continue;
                     skill.id=GetInt64Or(src,"id");
                     skill.rank=GetInt64Or(src,"rank");
                     skill.name=GetStringOr(src,"name");
@@ -566,16 +575,20 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                         (target=="1" || target=="201" || target=="202") && mental!=physical;
                     const auto support = battle::local::SupportFor(skill.id);
                     const auto calls=buffs.Bind(effect,skill.id,hit);
-                    const bool extra = !calls.empty() || support.target != battle::local::Support::None;
+                    const auto& rules=c.definition.at("battleRules");
+                    const bool configured=std::any_of(rules.begin(),rules.end(),[&](const Json& rule) {
+                        return rule.value("skill",std::int64_t{0})==skill.id;
+                    });
+                    const bool extra = configured || !calls.empty() || support.target != battle::local::Support::None;
                     const auto field=GetStringOr(effect,"behavior1");
                     const int circle=field=="50019#10002" ? 10002 : field=="50019#10004" ? 10004 :
                         field=="50019#22100003" ? 22100003 : field=="50019#10006" ? 10006 : 0;
                     hasDamage |= hit || extra || circle;
                     if (skill.id<=0 || skill.id>2000000000 || !ids.insert(static_cast<int>(skill.id)).second)
                         throw std::runtime_error("invalid skill id");
-                    if (skill.rank==1 || skill.group=="unique") groups.insert(skill.group);
+                    if (skill.rank==1 && skill.group.starts_with("active_")) groups.insert(skill.group);
                     skill.raw={{"id",skill.id},{"rank",skill.rank},{"group",skill.group},
-                        {"isBigSkill",skill.group=="unique"},{"nextSkillId",GetInt64Or(src,"nextSkillId")},
+                        {"isBigSkill",skill.group=="unique" || skill.group.starts_with("unique_")},{"nextSkillId",GetInt64Or(src,"nextSkillId")},
                         {"bigSkillPoint",GetInt64Or(src,"bigSkillPoint")},
                         {"effect",{{"damageRate",hit ? GetInt64Or(effect,"damageRate") : 0},
                             {"targetLimit",GetInt64Or(effect,"targetLimit")},{"logicTarget",target},
@@ -589,11 +602,11 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                             if (!hit && call.at("targetCode")=="0") skill.raw["selectAlly"]=true;
                     }
                     skill.raw["circle"]=circle;
-                    skill.description=(skill.id==30530131 ? "【直伤·暴击净化】" : skill.id/10==3127012 ? "【护盾】" : circle ? "【术阵·部分效果】" : extra ? "【部分效果】" : hit ? "【仅直伤】" : "【效果未实现】")+skill.description;
+                    skill.description=(skill.id==30530131 ? "【直伤·暴击净化】" : circle ? "【术阵·部分效果】" : extra ? "【部分效果】" : hit ? "【仅直伤】" : "【效果未实现】")+skill.description;
                     c.skills.push_back(skill);
                     c.definition["skills"].push_back(skill.raw);
                 }
-                eligible=eligible && groups.size()==3 && hasDamage;
+                eligible=eligible && !groups.empty() && hasDamage;
                 if (eligible)
                 {
                     for (int id : ids) if (used.contains(id)) throw std::runtime_error("duplicate skill id");
@@ -631,35 +644,44 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
             }
             const auto base = GetInt64Or(d,"skillBase");
             const auto& groups = d.at("skills");
-            if (!groups.is_array() || groups.size()!=3 || base<1 || base>2000000000)
-                throw std::runtime_error("expected skillBase and three skills");
+            if (!groups.is_array() || groups.empty() || groups.size()>64 || base<1 || base>2000000000)
+                throw std::runtime_error("expected skillBase and 1..64 skill groups");
             if (d.contains("ai") && (c.team!="enemy" || d.at("ai")!="random-basic"))
                 throw std::runtime_error("expected enemy ai random-basic");
             c.definition = d;
             c.definition["skills"] = Json::array();
-            for (int i=0; i<7; ++i)
+            int index=0, activeCount=0, ritualCount=0;
+            for (const auto& g:groups)
             {
+                const auto& rates=g.at("rates");
+                const bool big=g.value("ultimate",rates.size()==1);
+                const int ranks=big?1:3;
+                if (!rates.is_array() || rates.size()!=static_cast<std::size_t>(ranks))
+                    throw std::runtime_error("expected three ordinary ranks or one ritual");
+                const int n=big ? ++ritualCount : ++activeCount;
+                for (int rank=1;rank<=ranks;++rank)
+                {
                 CharacterSkill skill;
-                skill.id = base+i;
+                skill.id = base+index++;
                 if (used.contains(static_cast<int>(skill.id))) throw std::runtime_error("duplicate skill id");
-                const auto& g = groups.at(i/3);
                 skill.name = g.at("name").get<std::string>();
-                skill.rank = i%3+1;
-                skill.group = i==6 ? "unique" : i<3 ? "active_1" : "active_2";
+                skill.rank = rank;
+                skill.group = big ? (n==1?"unique":"unique_"+std::to_string(n)) : "active_"+std::to_string(n);
                 const auto type = g.at("type").get<std::string>();
-                const auto& rates = g.at("rates");
                 if (skill.name.empty() || (type!="mental" && type!="reality") || !rates.is_array() ||
-                    rates.size()!=(i==6 ? 1u : 3u) || !rates.at(i%3).is_number_integer())
+                    !rates.at(rank-1).is_number_integer())
                     throw std::runtime_error("invalid skill name/type/rates");
-                const auto rate = rates.at(i%3).get<std::int64_t>();
+                const auto rate = rates.at(rank-1).get<std::int64_t>();
                 if (rate<=0 || rate>100000) throw std::runtime_error("invalid skill multiplier");
                 skill.description = type + " x " + std::to_string(rate/1000.0);
                 skill.raw = {{"id",skill.id},{"rank",skill.rank},{"name",skill.name},{"group",skill.group},
-                    {"isBigSkill",i==6},{"bigSkillPoint",i==6 ? 5 : 0},{"nextSkillId",i<6 && i%3!=2 ? skill.id+1 : 0},
+                    {"isBigSkill",big},{"bigSkillPoint",big ? 5 : 0},{"nextSkillId",rank<ranks ? skill.id+1 : 0},
                     {"effect",{{"targetLimit",1},{"logicTarget","1"},{"damageRate",rate},{"damageType",type}}}};
                 c.definition["skills"].push_back(skill.raw);
                 c.skills.push_back(skill);
+                }
             }
+            if (!activeCount) throw std::runtime_error("missing ordinary skill");
             if (d.contains("artFrom"))
             {
                 const auto& source = catalog.characters.at(d.at("artFrom").get<std::string>());

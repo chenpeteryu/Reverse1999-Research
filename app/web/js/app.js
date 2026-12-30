@@ -1104,13 +1104,15 @@
   }
 
   function battleGroupBanner(group) {
+    if (group?.startsWith("unique_")) return "至终仪式";
+    if (/^active_([3-9]|\d{2,})$/.test(group)) return "神秘术 " + group.slice(7);
     return ({ active_1: "神秘术 I", active_2: "神秘术 II", unique: "至终仪式" })[group] || "技能";
   }
 
   function cardVisualHtml(card) {
     const banner = battleGroupBanner(card.group);
     let stars = "";
-    if (card.group === "unique") {
+    if (card.group === "unique" || card.group?.startsWith("unique_")) {
       stars = `<span class="hc-star lit">✦</span><span class="hc-star lit">✦</span><span class="hc-star lit">✦</span>`;
     } else {
       const rank = Math.max(1, Math.min(3, card.rank || 1));

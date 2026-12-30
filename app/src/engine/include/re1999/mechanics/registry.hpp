@@ -5,6 +5,7 @@
 #include "eye.hpp"
 #include "field.hpp"
 #include "purification.hpp"
+#include "resources.hpp"
 
 namespace re1999::battle::local::mechanics
 {
@@ -21,6 +22,11 @@ inline void RefreshSources(World& w,Events& events,const Roster& roster)
         if (!Active(u) || u.team!="ally") continue;
         sources.teamMax+=static_cast<double>(u.maxHp);
         Modules::Providers(d,sources,roster.at(u.characterId));
+        if (d.contains("teamProviders") && d.at("teamProviders").contains(u.entityId))
+        {
+            const auto mode=d.at("teamProviders").at(u.entityId).get<std::string>();
+            if (Enabled(d,mode.c_str())) modes.insert(mode);
+        }
     }
     if (!unlocked.empty()) modes.insert(unlocked);
     const bool conflict=modes.size()>1;
