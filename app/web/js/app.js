@@ -3469,6 +3469,8 @@
     return skill.effectAssets.filter((item) => item && typeof item.assetId === "string");
   }
 
+  // Bake calibration: clip.scale = ortho * (2.5 / .87), visible span = 2 * ortho.
+  const vfxWidthPerActor = 2 / ((2.5 / .87) * 1.2591644196221103);
   function playSkillEffect(skill, actorKey, trigger = "cast", targetKey = null, epoch = performance.now(), recipients = null) {
     if (!dom.battleEffectLayer) return false;
     let played = false;
@@ -3526,6 +3528,11 @@
           if (!img.isConnected) return;
           const anchor = place && spineStage?.actors.find(a => a.key === key);
           const shot = anchor?.shotPlacement || place;
+          // Scene effects retain their viewport-relative framing. Actor effects
+          // use the same projected height as Spine, including camera motion.
+          if (shot && asset.type==="vfx") {
+            img.style.width = (shot.height * vfxWidthPerActor * 100)+"vh";
+          }
           img.style.opacity = anchor?.shotClipped ? "0" : "1";
           const age = now-start;
           if (shot) {
@@ -4061,6 +4068,12 @@
       }
     }
     if (!message || message.protocol !== 1) return;
+    if (message.type === "stats_closed" && message.matchId === state.local.matchId) {
+      state.local.statsOpen = false;
+      refreshLocalChrome();
+      reportState();
+      return;
+    }
     if (message.type === "catalog") {
       const overlay=document.getElementById("startup-progress");
       overlay.hidden=false;

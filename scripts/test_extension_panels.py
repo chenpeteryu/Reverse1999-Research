@@ -23,8 +23,38 @@ try:
  wait("document.querySelector('[data-observer]')!==null")
  js("document.getElementById('btn-battle-stats').click()")
  wait("__re1999Test.getState().localStatsOpen")
- time.sleep(1)
- assert js("__re1999Test.getState().localStatsOpen")
+ import ctypes as ct
+ from PIL import ImageGrab
+ u=ct.windll.user32
+ u.SetProcessDPIAware()
+ def stats_window():
+  hwnd=0
+  while True:
+   hwnd=u.FindWindowExW(0,hwnd,"Reverse1999LocalStatsWindow",None)
+   if not hwnd:return 0
+   pid=ct.c_ulong()
+   u.GetWindowThreadProcessId(hwnd,ct.byref(pid))
+   if pid.value==proc.pid and u.IsWindowVisible(hwnd):return hwnd
+ def visible():
+  for _ in range(100):
+   hwnd=stats_window()
+   if hwnd:return hwnd
+   time.sleep(.05)
+  raise AssertionError("no visible statistics window")
+ hwnd=visible()
+ stats=CDP(wait_for_target(9466,'/web/stats/index.html',timeout=10)['webSocketDebuggerUrl'])
+ for _ in range(80):
+  if stats.evaluate("document.querySelectorAll('tr.entity-row').length"):break
+  time.sleep(.1)
+ assert stats.evaluate("document.querySelectorAll('tr.entity-row').length")==3
+ time.sleep(.3)
+ ImageGrab.grab(window=hwnd).save('work/r113-stat.png')
+ u.PostMessageW(hwnd,0x10,0,0)
+ wait("!__re1999Test.getState().localStatsOpen")
+ js("document.getElementById('btn-battle-stats').click()")
+ visible()
+ wait("__re1999Test.getState().localStatsOpen")
+ print("stats visible, rows and reopen OK",flush=True)
  js("document.getElementById('btn-battle-stats').click()")
  js("document.getElementById('btn-calculations').click()")
  wait("document.querySelector('#calculation-detail').open")

@@ -41,6 +41,7 @@ constexpr wchar_t kAppHost[] = L"app.re1999.local";
 constexpr wchar_t kAppStartUrl[] = L"https://app.re1999.local/web/index.html";
 constexpr wchar_t kStatsStartUrl[] = L"https://app.re1999.local/web/stats/index.html";
 constexpr wchar_t kControlPipeName[] = L"\\\\.\\pipe\\re1999local-control";
+constexpr UINT kStatsClosed = WM_APP + 0x42;
 constexpr UINT kPostedControlMessage = WM_APP + 0x41;
 
 std::wstring Utf8ToWide(const std::string& text)
@@ -570,6 +571,10 @@ private:
                 Reveal();
                 MessageBoxW(hwnd_,L"界面加载超时，请检查本地资源和 WebView2。",L"启动提示",MB_ICONWARNING);
             }
+            return 0;
+        case kStatsClosed:
+            if (statsWindow_ && !statsWindow_->IsOpen())
+                SendJson({{"protocol",1},{"type","stats_closed"},{"matchId",statsWindow_->MatchId()}});
             return 0;
         case kPostedControlMessage:
         {
@@ -1541,7 +1546,7 @@ private:
             {
                 if (statsWindow_ == nullptr)
                 {
-                    statsWindow_ = std::make_shared<StatsWindow>(instance_, appRoot_, environment_);
+                    statsWindow_ = std::make_shared<StatsWindow>(hwnd_, instance_, appRoot_, environment_);
                 }
                 if (!statsWindow_->EnsureOpen(localMatchId_, BuildStatsSnapshot()))
                 {

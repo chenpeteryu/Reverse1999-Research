@@ -3,8 +3,8 @@
 class StatsWindow : public std::enable_shared_from_this<StatsWindow>
 {
 public:
-    StatsWindow(HINSTANCE instance, std::filesystem::path appRoot, ComPtr<ICoreWebView2Environment> environment)
-        : instance_(instance), appRoot_(std::move(appRoot)), environment_(std::move(environment))
+    StatsWindow(HWND host, HINSTANCE instance, std::filesystem::path appRoot, ComPtr<ICoreWebView2Environment> environment)
+        : host_(host), instance_(instance), appRoot_(std::move(appRoot)), environment_(std::move(environment))
     {
     }
 
@@ -15,6 +15,8 @@ public:
         if (hwnd_ != nullptr && matchId_ == matchId)
         {
             Update(snapshot);
+            ShowWindow(hwnd_,SW_RESTORE);
+            SetForegroundWindow(hwnd_);
             return true;
         }
         Close();
@@ -45,10 +47,14 @@ public:
         {
             return false;
         }
+        ShowWindow(hwnd_, SW_SHOWNORMAL);
+        UpdateWindow(hwnd_);
+        SetForegroundWindow(hwnd_);
+        const auto generation = ++generation_;
         auto self = shared_from_this();
         auto handler = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-            [self](HRESULT result, ICoreWebView2Controller* controller) -> HRESULT {
-                if (self->hwnd_ == nullptr)
+            [self,generation](HRESULT result, ICoreWebView2Controller* controller) -> HRESULT {
+                if (self->hwnd_ == nullptr || generation!=self->generation_)
                 {
                     if (controller != nullptr)
                     {
@@ -139,6 +145,7 @@ private:
             webview_.Reset();
             hwnd_ = nullptr;
             ready_ = false;
+            PostMessageW(host_, kStatsClosed, 0, 0);
             return 0;
         default:
             return DefWindowProcW(hwnd_, message, wParam, lParam);
@@ -281,6 +288,8 @@ private:
         webview_->PostWebMessageAsJson(wire.c_str());
     }
 
+    HWND host_ = nullptr;
+    unsigned generation_ = 0;
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
     std::filesystem::path appRoot_;
