@@ -43,6 +43,7 @@
       if (el) style(el, "transform", el.style.transform);
     function enter(event) {
       const {type,params:p,startMs} = event;
+      if (type === 10) return; // Audio intentionally ignored.
       const extension = adapters.get(type);
       if (extension) return extension({event,caster,target,defenders,stage,position,camera});
       if (type === 9) stage.playOneShot(caster,p[0]);

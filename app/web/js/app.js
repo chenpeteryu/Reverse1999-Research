@@ -538,6 +538,7 @@
     }
 
     drawActor(actor) {
+      if (actor.shotClipped) return;
       const width = this.width;
       const height = this.height;
       const placement = actor.shotPlacement || actor.placement;
@@ -3576,7 +3577,9 @@
         let last = -1;
         const update = now => {
           if (!img.isConnected) return;
-          const shot = place && spineStage?.actors.find(a => a.key === key)?.shotPlacement;
+          const anchor = place && spineStage?.actors.find(a => a.key === key);
+          const shot = anchor?.shotPlacement || place;
+          img.style.opacity = anchor?.shotClipped ? "0" : "1";
           if (shot) {
             img.style.left = (shot.x*100)+"%";
             img.style.top = ((shot.baseline-shot.height/2)*100)+"%";
@@ -3974,6 +3977,10 @@
 
   async function onCatalog(message) {
     state.catalog = message;
+    for (const character of message.characters || []) {
+      if (character.cameraFile) window.BattleProjection.load(character).catch(error =>
+        console.warn("Camera unavailable", character.id, error));
+    }
     state.assets = message.assets || {};
     state.notices = message.notices || [];
     state.local.configured = Boolean(message.localFixture);

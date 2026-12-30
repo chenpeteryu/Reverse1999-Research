@@ -1550,7 +1550,12 @@ Json Engine::BuildCatalogMessage() const
         {
             entry["statsEasy"] = StatsForClient(character.statsEasy);
         }
-        const auto icon="resources/interfaces/characters/character_"+std::to_string(character.numericId)+"/icon.png";
+        const auto packageRoot="resources/interfaces/characters/character_"+std::to_string(character.numericId)+"/";
+        const auto icon=packageRoot+"icon.png";
+        const auto camera=packageRoot+"camera.json";
+        if (character.team=="ally" && std::filesystem::is_regular_file(root_/camera) &&
+            !std::filesystem::is_symlink(root_/camera) && std::filesystem::file_size(root_/camera)<=8388608)
+            entry["cameraFile"]=camera;
         if (character.team=="ally" && std::filesystem::is_regular_file(root_/icon)) entry["packageIcon"]=icon;
         if (character.definition.contains("portrayLevels"))
             entry["portrayLevels"]=character.definition.at("portrayLevels");
