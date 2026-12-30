@@ -280,6 +280,35 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 mechanics::Unit(w,"ally-2").exPoint=5;
                 const Action cast{"ally-2",30530131,"enemy-1",true};
                 const Action normal{"ally-1",30660111,"enemy-1",false};
+                if (engine.Content().characters.contains("character.3135"))
+                {
+                    auto branches=BuildWorldFromContent(engine.Content(),"stage.10805",{"character.3135"});
+                    auto branchRules=CreateStage10805(branches,engine.Content());
+                    Check(branchRules!=nullptr,"branch character loaded");
+                    if (!branchRules) return;
+                    branchRules->Begin(branches.world,log);
+                    for (int rank=1;rank<=3;++rank)
+                    {
+                        const int base=31350110+rank;
+                        for (int choice=1;choice<=3;++choice)
+                        {
+                            auto round=branches.world;
+                            round.battle.hand={{"ally-1",base}};
+                            const int selected=base*10+choice;
+                            re1999::Json command={{"operType",2},{"param1",1},{"variant",selected},
+                                {"toId",choice==2?"ally-1":"enemy-1"}};
+                            bool accepted=false;
+                            try {
+                                const auto result=branchRules->Plan(round,re1999::Json::array({command}));
+                                accepted=result.actions.size()==1 && result.actions.front().skill==selected &&
+                                    result.actions.front().played && result.actions.front().played->skillId==base;
+                            } catch (const std::runtime_error& err) {
+                                Check(std::string(err.what()).find("INVALID_VARIANT")!=std::string::npos,"branch validation reason");
+                            }
+                            Check(accepted==(choice<=2),"only declared alternatives, snapshot retains base");
+                        }
+                    }
+                }
                 {
                     auto reflected=w;
                     Events hits;
@@ -713,6 +742,15 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 Check(info && info->playable,"addon: first playable skill");
                 if (!info) continue;
                 auto op=re1999::Json::array({{{"operType",2},{"param1",1},{"toId",info->targetLimit==2?"ally-1":"enemy-1"}}});
+                if (!info->variants.empty())
+                {
+                    const int variantId=info->variants.front();
+                    const auto* variantInfo=sample.cards.Find(variantId);
+                    Check(variantInfo && variantInfo->playable,"addon: variant skill registered");
+                    if (!variantInfo) continue;
+                    op.at(0)["variant"]=variantId;
+                    op.at(0)["toId"]=variantInfo->targetLimit==2?"ally-1":"enemy-1";
+                }
                 auto submit=match.Advance(*adapter,"profile",1,op);
                 auto action=match.Advance(*adapter,"profile",2);
                 if (!submit.ok || !action.ok) std::cerr << key << " " << submit.error << " " << action.error << "\n";

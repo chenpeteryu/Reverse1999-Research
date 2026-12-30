@@ -1,0 +1,105 @@
+"""Run from repository root with installed test5 stage, roster and a Release build."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, "app/tools")
+from local_ui_regression import CDP, launch_host, wait_for_target
+
+
+def fixture():
+    costs = [0, 0, 0, 3, 6, 6, 6]
+    definition = {
+        "format": "local-v1", "kind": "ally", "name": "Branch Test", "number": 990098,
+        "artFrom": "character.3053", "skillBase": 9800000, "moxieLimit": 7,
+        "stats": {"maxHp": 20000, "attack": 100, "defense": 0, "mdefense": 0},
+        "skills": [
+            {"name": f"Test{i}", "type": "mental", "rates": [1000] * (1 if cost else 3),
+             "bigSkillPoint": cost}
+            for i, cost in enumerate(costs)
+        ]
+    }
+    rules = {
+        "format": "battle-rules-v1", "variants": {"9800010": [9800011, 9800012]},
+        "rules": [{"on": "entry", "op": "gain", "limit": 7} for _ in range(7)] + [
+            {"on": "roundStart", "op": "react", "cast": 9800006},
+            {"on": "cast", "op": "copy", "skill": 9800011, "select": "ordinary",
+             "copies": 3, "enchant": 10010, "temporary": True},
+            {"on": "cast", "skill": 9800011, "op": "nextAP", "amount": 1}
+        ]
+    }
+    return {"definition.json": json.dumps(definition), "mechanics.json": json.dumps(rules)}
+
+
+def verify(js):
+    def wait(condition):
+        for _ in range(550):
+            if js(condition):
+                return
+            time.sleep(.1)
+        raise AssertionError(condition)
+
+    def click(selector):
+        literal = json.dumps(selector)
+        wait(f"!!document.querySelector({literal})")
+        js(f"document.querySelector({literal}).click()")
+
+    wait("!!window.__re1999Test && !!document.querySelector('#stage-picker option[value=\"stage.test5\"]')")
+    js("(()=>{const p=document.querySelector('#stage-picker');p.value='stage.test5';"
+       "p.dispatchEvent(new Event('change',{bubbles:true}));return p.value})()")
+    time.sleep(1)
+    click("#nav-formation")
+    wait("__re1999Test.getState().screen==='formation'")
+    click('[data-roster-id="character.990098"]:not(.deployed)')
+    click("#btn-start-battle")
+    wait("__re1999Test.getState().localPhase==='select'")
+    battle = "__re1999Test.getLocalState().battle"
+    hand = js(battle + ".hand")
+    ids = [c["skillId"] for c in hand]
+    assert 9800009 in ids and 9800010 in ids and not {9800011, 9800012}.intersection(ids)
+    assert js(battle + ".entities.some(e=>e.entityId.startsWith('enemy-') && e.currentHp<10000000000)")
+    ordinary = next(i for i, c in enumerate(hand) if c["uid"] == "ally-1")
+    base = ids.index(9800010)
+    click(f'#battle-hand [data-card-id="local-card-{base}"]:not(:disabled)')
+    wait("document.querySelectorAll('#skill-variant-choice [data-variant]').length===2")
+    click('#skill-variant-choice [data-variant="9800011"]')
+    click(f'#ordinary-card-choice [data-copy-id="local-card-{ordinary}"]')
+    wait("!!document.querySelector('.btl-slot.filled')")
+    click(f'#battle-hand [data-card-id="local-card-{ordinary}"]:not(:disabled)')
+    click("#btn-battle-submit:not(:disabled)")
+    wait(battle + ".round===2 && __re1999Test.getState().localPhase==='select'")
+    assert js(battle + ".entities.find(e=>e.entityId==='ally-2').exPoint===1")
+    assert js(battle + ".operate.actPoint===3")
+    copies = [c for c in js(battle + ".hand") if {"enchantId": 10010} in c["enchants"]]
+    assert len(copies) == 3 and all(c["skillId"] == ids[ordinary] for c in copies)
+    print("Opening, variant, selection, copy, cost and AP passed.")
+
+
+def main():
+    root = Path("app/resources/interfaces/characters").resolve()
+    folder = root / "character_990098"
+    exe = Path("app/build/bin/Release/x64/re1999_win.exe").resolve()
+    files = fixture()
+    proc = None
+    folder.mkdir()  # Never merge with an existing package.
+    try:
+        for name, data in files.items():
+            (folder / name).write_text(data, encoding="utf8")
+        profile = Path(tempfile.mkdtemp(dir=Path("work").resolve()))
+        proc = launch_host(exe, 9490, profile, None)
+        client = CDP(wait_for_target(9490, "/web/index.html", timeout=45)["webSocketDebuggerUrl"])
+        verify(client.evaluate)
+    finally:
+        if proc and proc.poll() is None:
+            proc.terminate()
+        for name, data in files.items():
+            path = folder / name
+            if path.is_file() and path.read_text(encoding="utf8") == data:
+                path.unlink()
+        folder.rmdir()
+
+
+if __name__ == "__main__":
+    main()

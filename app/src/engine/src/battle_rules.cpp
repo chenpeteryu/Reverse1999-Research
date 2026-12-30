@@ -522,6 +522,7 @@ CardRuleTable CardRuleTableFromCharacterJson(const Json& characterDefinition)
         info.skillLevel = skill.value("rank", 0);
         info.isBigSkill = skill.value("isBigSkill", false);
         info.bigSkillPoint = skill.value("bigSkillPoint", 0);
+        info.variants=skill.value("variants",std::vector<int>{});
         const std::string group = skill.value("group", "");
         info.playable = group.starts_with("active_") || group == "unique" || group.starts_with("unique_") || group=="alternate";
         if (const auto effectIt = skill.find("effect"); effectIt != skill.end() && effectIt->is_object())

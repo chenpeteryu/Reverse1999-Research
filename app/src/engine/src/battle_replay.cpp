@@ -9604,6 +9604,17 @@ CardOperValidation ValidateCardOpers(const BattleRuntime& state, const CardRuleT
         }
         const std::size_t cardIndex = static_cast<std::size_t>(param1 - 1);
         CardState playedCard = hand[cardIndex];
+        const auto* originalRule=cardRules.Find(playedCard.skillId);
+        if (value.contains("variant"))
+        {
+            std::int64_t variant=0;
+            if (overrideSkillId!=0 || !TryInt64(value.at("variant"),variant) || !originalRule ||
+                std::find(originalRule->variants.begin(),originalRule->variants.end(),variant)==originalRule->variants.end())
+                return fail("INVALID_VARIANT",path,"variant does not belong to this card and rank");
+            overrideSkillId=variant;
+        }
+        else if (originalRule && !originalRule->variants.empty() && overrideSkillId==0)
+            return fail("VARIANT_REQUIRED",path,"choose a skill variant");
         if (overrideSkillId != 0)
         {
             playedCard.skillId = static_cast<int>(overrideSkillId);
@@ -9664,6 +9675,7 @@ CardOperValidation ValidateCardOpers(const BattleRuntime& state, const CardRuleT
                 return fail("INVALID_COPY_CARD",path,"ordinary card changed or not eligible");
             op.selected=selected;
         }
+        op.played=hand[cardIndex];
         op.inspiration=playedCard.energy;
         validation.playCost += op.costActPoint;
         validation.effectiveCost += op.costActPoint;

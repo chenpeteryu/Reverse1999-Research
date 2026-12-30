@@ -67,6 +67,7 @@ struct SkillRuleInfo
     int targetLimit = 0;     // FightEnum.TargetLimit: 0 None / 1 EnemySide / 2 MySide
     std::string logicTarget; // lua_skill.logicTarget string
     bool hasBehavior60032 = false; // logicTarget=="1" skillGroup1/2 filter (not modelled)
+    std::vector<int> variants;
 };
 
 // Map skillId -> rule info built from a character definition's skills[].

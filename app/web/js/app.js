@@ -1358,6 +1358,7 @@
         index,
         skillId: card.skillId,
         selfTarget: skill?.selfTarget,
+        variants: skill?.variants || [],
         selectOrdinary: Boolean(skill?.selectOrdinary),
         freeCopy: (card.enchants || []).some(item => item.enchantId === 10010),
         allyTarget: skill?.allyTarget,
@@ -1397,7 +1398,7 @@
     const opers = [];
     const fallbackTarget = localDefaultTargetId();
     for (const action of local.actions || []) {
-      const card = byId.get(action.cardId);
+      const card = chosenBranch(byId.get(action.cardId),action.variant);
       if (!card) continue;
       if (action.kind === "move") {
         const from = hand.indexOf(card.id);
@@ -1415,6 +1416,7 @@
         if (from < 0) continue;
         const target = card.allyTarget ? (local.allyTarget || card.uid) : (card.selfTarget || Number(card.skillId) === 30660131) ? card.uid : action.targetEntityId || fallbackTarget;
         const oper = { operType: 2, param1: from + 1 };
+        if (action.variant) oper.variant = action.variant;
         if (action.copyCard) {
           const source = byId.get(action.copyCard);
           oper.copyIndex = hand.indexOf(source.id) + 1;
@@ -1480,7 +1482,7 @@
           <span class="move-face"><span aria-hidden="true">⇄</span><strong>移动</strong><small>${op.param1} → ${op.param2}</small></span></button>`;
         continue;
       }
-      const card = cardId ? byId.get(cardId) : null;
+      const card = cardId ? chosenBranch(byId.get(cardId),op?.variant) : null;
       if (card) {
         html += `<button class="btl-slot filled local" type="button" data-slot-index="${index}" data-card-id="${esc(card.id)}"
           title="${esc(card.name)} · 点击撤销本轮全部选择"
@@ -2307,7 +2309,46 @@
     reportState();
   }
 
-  function chooseOrdinaryCard(card) {
+  function chosenBranch(card,variant) {
+    if (!card || !variant) return card;
+    const skill = findSkillAnywhere(variant)?.skill;
+    if (!skill || !card.variants?.includes(variant)) throw new Error("当前卡牌没有这个技能分支");
+    return {...card, skillId:variant, name:skill.name, description:skill.description,
+      glyph:Array.from(skill.name)[0], selfTarget:skill.selfTarget, allyTarget:skill.allyTarget,
+      selectOrdinary:skill.selectOrdinary};
+  }
+
+  function chooseVariant(card) {
+    const dialog = document.createElement("dialog");
+    dialog.id = "skill-variant-choice";
+    dialog.style.cssText = "color:#f8f1db;background:#192326;border:1px solid #b49c70;padding:22px;width:min(490px,75vw);border-radius:8px";
+    const title = document.createElement("h3");
+    title.textContent = card.name + " · 选择释放方式";
+    dialog.append(title);
+    for (const id of card.variants) {
+      const choice = chosenBranch(card,id);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.variant = id;
+      button.style.cssText = "display:grid;gap:6px;width:100%;margin:10px 0;padding:14px;color:#f4e9cf;background:#304144;border:1px solid #728484;text-align:left;cursor:pointer";
+      const label = document.createElement("strong");
+      label.textContent = choice.name + " · " + choice.rank + "阶";
+      const detail = document.createElement("span");
+      detail.textContent = choice.description;
+      button.append(label,detail);
+      button.onclick = () => { dialog.close(); selectLocalCard(card.id,null,id); };
+      dialog.append(button);
+    }
+    const close = document.createElement("button");
+    close.textContent = "取消";
+    close.onclick = () => dialog.close();
+    dialog.append(close);
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  function chooseOrdinaryCard(card,variant) {
     const modal = document.createElement("dialog");
     modal.id = "ordinary-card-choice";
     modal.style.cssText = "color:#f8f1db;background:#192326;border:1px solid #b49c70;padding:22px;max-width:70vw;border-radius:8px";
@@ -2324,7 +2365,7 @@
       button.textContent = (state.local.handOrder.indexOf(choice.id)+1) + " · " + choice.name + " · " + choice.rank + "阶";
       button.onclick = () => {
         modal.close();
-        selectLocalCard(card.id,choice.id);
+        selectLocalCard(card.id,choice.id,variant);
       };
       modal.append(button);
     }
@@ -2337,10 +2378,10 @@
     modal.showModal();
   }
 
-  function selectLocalCard(cardId,copyCard=null) {
+  function selectLocalCard(cardId,copyCard=null,variant=null) {
     const local = state.local;
     if (localCardBlocked()) throw new Error("当前阶段或请求在途，不能编辑选牌");
-    const card = localCardById(cardId);
+    const card = chosenBranch(localCardById(cardId),variant);
     if (!card) throw new Error(`card not in hand: ${cardId}`);
     if ((local.handOrder || []).indexOf(card.id) < 0) throw new Error(`card already selected: ${cardId}`);
     const slotIndex = local.slots.indexOf(null);
@@ -2349,8 +2390,9 @@
     let target = local.targetEntityId && targets.some((entity) => entity.entityId === local.targetEntityId)
       ? local.targetEntityId : (targets[0]?.entityId || null);
     local.targetEntityId = target;
-    if (card.selectOrdinary && !copyCard) return chooseOrdinaryCard(card);
-    local.actions.push({ kind: "play", cardId: card.id, targetEntityId: target, copyCard });
+    if (card.variants?.length && !variant) return chooseVariant(card);
+    if (card.selectOrdinary && !copyCard) return chooseOrdinaryCard(card,variant);
+    local.actions.push({ kind: "play", cardId: card.id, targetEntityId: target, copyCard, variant });
     rebuildLocalFromActions();
     renderLocalSlots();
     renderLocalHand();

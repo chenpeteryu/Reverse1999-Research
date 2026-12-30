@@ -502,6 +502,51 @@ struct InterfaceFiles
 };
 
 // Resolve stage references after all actors have loaded.
+// Only sibling branches of the same rank and cost may replace a dealt card.
+void BindVariants(CharacterDef& character,const Json& definition)
+{
+    std::map<int,std::vector<int>> options;
+    for (const auto& row:definition.at("skills"))
+    {
+        if (GetStringOr(row,"group")!="alternate") continue;
+        const auto origin=GetStringOr(row,"origin");
+        if (!origin.starts_with("core_group:")) continue;
+        const auto boundary=origin.find(":branch:");
+        if (boundary==std::string::npos) continue;
+        const auto group="active_"+origin.substr(11,boundary-11);
+        for (const auto& card:character.skills)
+            if (card.group==group && card.rank==GetInt64Or(row,"rank"))
+                options[static_cast<int>(card.id)].push_back(static_cast<int>(GetInt64Or(row,"id")));
+    }
+    for (auto& card:character.skills)
+    {
+        const auto key=std::to_string(card.id);
+        if (definition.contains("variants") && definition.at("variants").contains(key))
+            options[static_cast<int>(card.id)]=definition.at("variants").at(key).get<std::vector<int>>();
+    }
+    for (const auto& [id,list]:options)
+    {
+        auto find=[&](int wanted)->CharacterSkill& {
+            for (auto& card:character.skills) if (card.id==wanted) return card;
+            throw std::runtime_error("unknown skill variant");
+        };
+        auto& parent=find(id);
+        std::set<int> seen;
+        for (int branch:list)
+        {
+            const auto& child=find(branch);
+            if (id==branch || options.contains(branch) || !seen.insert(branch).second ||
+                parent.rank!=child.rank || parent.raw.at("isBigSkill")!=child.raw.at("isBigSkill") ||
+                parent.raw.at("bigSkillPoint")!=child.raw.at("bigSkillPoint"))
+                throw std::runtime_error("invalid skill variant");
+        }
+        parent.raw["variants"]=list;
+        if (!list.empty()) parent.description="【选择分支】"+parent.name;
+        for (auto& skill:character.definition.at("skills"))
+            if (skill.at("id")==id) skill["variants"]=list;
+    }
+}
+
 void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& paths, ContentCatalog& catalog, ResourceRegistry& registry, Diagnostics& diagnostics,
                 const std::function<void(const std::filesystem::path&)>& report)
 {
@@ -532,6 +577,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                 if (!config || config->at("format")!="battle-rules-v1" || !config->at("rules").is_array())
                     throw std::runtime_error("invalid mechanics.json");
                 (*doc)["battleRules"]=config->at("rules");
+                if (config->contains("variants")) (*doc)["variants"]=config->at("variants");
             }
             const auto& d = *doc;
             if (d.at("format") == "re1999-character")
@@ -606,6 +652,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                     c.skills.push_back(skill);
                     c.definition["skills"].push_back(skill.raw);
                 }
+                BindVariants(c,d);
                 eligible=eligible && !groups.empty() && hasDamage;
                 if (eligible)
                 {
@@ -686,6 +733,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                     c.skills.push_back(skill);
                 }
             }
+            BindVariants(c,d);
             if (!activeCount) throw std::runtime_error("missing ordinary skill");
             if (d.contains("artFrom"))
             {
@@ -1616,7 +1664,7 @@ Json Engine::BuildCatalogMessage() const
                 return rule.value("skill",std::int64_t{})==skill.id && rule.value("select","")=="ordinary";
             });
             skills.push_back({
-                {"selectOrdinary",selection},
+                {"selectOrdinary",selection},{"variants",skill.raw.value("variants",Json::array())},
                 {"id", skill.id},
                 {"name", skill.name},
                 {"group", skill.group},

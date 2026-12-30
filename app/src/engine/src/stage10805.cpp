@@ -351,14 +351,21 @@ public:
             {
                 profile.ordinary={222000311,222000321}; profile.rituals={enemyRitual};
             }
+            std::set<int> branchSkills;
+            for (const auto& skill:c.skills)
+                for (int branch:skill.raw.value("variants",std::vector<int>{})) branchSkills.insert(branch);
             if (profile.ordinary.empty())
                 for (const auto& skill:c.skills)
                 {
+                    if (branchSkills.contains(static_cast<int>(skill.id))) continue;
                     if (skill.raw.value("isBigSkill",false)) profile.rituals.push_back(static_cast<int>(skill.id));
                     else if (skill.rank==1 && skill.group.starts_with("active_"))
                         profile.ordinary.push_back(static_cast<int>(skill.id));
                 }
             if (profile.ordinary.empty()) throw std::runtime_error("EMPTY_SKILL_POOL");
+            for (int id:branchSkills)
+                if (const auto* rule=Cards().Find(id); rule && rule->isBigSkill && rule->bigSkillPoint>0)
+                    profile.costs[id]=rule->bigSkillPoint;
             for (int id:profile.rituals)
             {
                 const auto* info=Cards().Find(id);

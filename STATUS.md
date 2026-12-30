@@ -1,3 +1,8 @@
+## 技能分支选择与复合选牌回归
+
+- app/src/engine/src/engine.cpp 绑定同角色同阶备选技能、校验费用并向界面提供列表。battle_rules.cpp 与 app/src/engine/include/re1999/battle_rules.hpp 保存可选编号，battle_replay.cpp 校验原牌、锁定分支并保留复制快照，stage10805.cpp 排除随机抽分支。app/web/js/app.js 新增分支选择、目标和行动槽展示。
+- app/src/tests/main.cpp 覆盖灰调蓝三阶六个有效选择和非法选择。scripts/test_branch_copy_ui.py 从临时角色包验证开局行动、双仪式、分支、选牌、费用和跨回合附魔副本。Release 全量与窗口回归通过。docs/extensions/MAINLINE_SCOPE.md 记录配置边界，已刷新本地规则 ZIP。
+
 ## R114 / R116 普通牌选择、分维与逐段伤害
 
 - app/src/engine/include/re1999/ 的 battle_rules.hpp、battle_session.hpp 和 app/src/engine/src/ 的 battle_replay.cpp、battle_session.cpp 保存并验证所选手牌、分段扣血与击杀归属。engine.cpp、app/web/js/app.js 传递选择要求、选择普通牌并展示分维费用。
