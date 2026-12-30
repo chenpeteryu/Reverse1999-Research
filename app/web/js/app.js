@@ -1660,18 +1660,27 @@
       element.classList.toggle("dead", Boolean(entity.dead));
       const track = element.querySelector(".hp-track");
       if (track) track.setAttribute("aria-label", `HP ${hp} / ${maxHp}`);
-      const pips = element.querySelectorAll(".pips i");
-      pips.forEach((pip, index) => pip.classList.toggle("lit", index < exPoint));
       const m=localState.mechanics || {};
-      const labels={5022:"咒语强化Ⅰ",600101:"愈合",5112:"重伤",2220004:"剧毒伤口",31270001:"护盾"};
+      const limit=m.moxieLimits?.[entity.entityId] || 5;
+      const meter=element.querySelector(".pips");
+      if (meter) {
+        if (limit>10) meter.textContent=exPoint+"/"+limit;
+        else {
+          if (meter.children.length!==limit)
+            meter.replaceChildren(...Array.from({length:limit},()=>document.createElement("i")));
+          Array.from(meter.children).forEach((pip,i)=>pip.classList.toggle("lit",i<exPoint));
+        }
+      }
+      const labels={5022:"咒语强化Ⅰ",600101:"愈合",5112:"重伤",2220004:"剧毒伤口"};
       const groups=new Map();
       for (const t of m.timed || []) {
-        if (t.target!==entity.entityId || t.value===0 || (t.left===0 && t.count!==0)) continue;
-        const key=(t.name||labels[t.id]||t.id)+"·"+(t.left===0 && t.count===0?"∞":t.left);
+        if (t.target!==entity.entityId || t.value===0) continue;
+        const key=(t.name||(t.shield?"护盾":labels[t.id])||t.id)+"·"+(t.left===0?"∞":t.left)+(t.count>0?"×"+t.count+"次":"");
         groups.set(key,(groups.get(key)||0)+1);
       }
       const badges=Array.from(groups,([key,n])=>n>1 ? key+"×"+n : key);
       const power=entity.powerInfos?.find(p=>p.powerId===1);
+      if (m.bank?.[entity.entityId]) badges.push("储存激情×"+m.bank[entity.entityId]);
       if (m.insight?.[entity.entityId]) badges.push("数维感知×"+m.insight[entity.entityId]);
       if (entity.characterId==="character.37" && m.enlighten) badges.push("启迪×"+m.enlighten);
       for(const [name,n] of [["坚固",m.sturdy?.[entity.entityId]],["燃烧",m.burn?.[entity.entityId]?.layers],["光晕",m.halo?.[entity.entityId]?.layers]]) if(n) badges.push(name+"×"+n);
@@ -1680,7 +1689,7 @@
       row.textContent=badges.join(" ");
       element.classList.toggle("heal-selectable",entity.team==="ally" && !entity.dead);
       const label = localEntityLabel(entity);
-      element.title = `${label}（${entity.entityId}）：HP ${hp} / ${maxHp} · 激情点 ${exPoint}/5${shield > 0 ? `，护盾 ${shield}` : ""}${guard !== 0 ? `，Guard ${guard}` : ""}${entity.dead ? "（已阵亡）" : ""}（local_result 状态）`;
+      element.title = `${label}（${entity.entityId}）：HP ${hp} / ${maxHp} · 激情点 ${exPoint}/${limit}${shield > 0 ? `，护盾 ${shield}` : ""}${guard !== 0 ? `，Guard ${guard}` : ""}${entity.dead ? "（已阵亡）" : ""}（local_result 状态）`;
       element.title += renderEureka(element,power);
     }
     updateLocalForecasts(localState);

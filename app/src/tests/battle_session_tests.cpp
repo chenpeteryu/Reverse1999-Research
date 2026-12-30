@@ -241,6 +241,28 @@ void TestBattleSession(void (*check)(bool, const std::string&), bool exportTrace
           fight.State().reason == "enemy-empty",
           "second locked action despite AP change, target replacement, end before enemy");
 
+    struct Opening final : Script
+    {
+        bool stun=false;
+        void Begin(World& w,Events& log) const override
+        {
+            Script::Begin(w,log);
+            if (stun) w.mechanics["stunned"]="A";
+            w.reactions.push_back({"A",1,"",false,{{"autoTarget",true}}});
+        }
+    } opening;
+    for (bool interrupted:{false,true})
+    {
+        opening.stun=interrupted;
+        Session initial(Fixture(),41);
+        check(initial.Advance(opening,0).ok && initial.State().opening && initial.State().enemies.empty(),
+              "opening waits before forecast");
+        const auto result=initial.Advance(opening,1);
+        check(result.ok && initial.State().phase==Phase::Select && initial.State().enemies.size()==1 &&
+              initial.State().allies.empty() && !initial.State().opening &&
+              (interrupted ? result.events.front().value("type","")=="cancelled" :
+               result.events.back().value("target","")=="E"),"opening respects control and target selection");
+    }
     struct Multi final : Script
     {
         bool Resolve(World& w,const Action&,std::size_t segment,Events& events) const override
@@ -426,7 +448,7 @@ void TestBattleSession(void (*check)(bool, const std::string&), bool exportTrace
     rulesWorld.battle.hand = {{"A", 1}};
     const auto planned = baseRules.Plan(rulesWorld, Json::array({Json{{"operType", 2}, {"param1", 1}}}));
     check(planned.actions.size() == 1 && planned.actions.at(0).actor == "A" &&
-              planned.actions.at(0).skill == 1 && planned.remaining == 2,
+              planned.actions.at(0).skill == 1 && planned.actions.front().played.has_value() && planned.remaining == 2,
           "local rules base plans through client card rules");
 
     const auto targets = baseRules.Targets(rulesWorld, Action{"A", 1, "E", false});

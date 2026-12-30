@@ -233,6 +233,8 @@ class StageRules final : public LocalRulesBase
         Json stats;
         int limit=5;
         std::vector<int> ordinary, rituals;
+        std::map<int,int> costs;
+        int Cost(int id) const { return costs.contains(id)?costs.at(id):limit; }
         bool Ritual(int id) const { return std::find(rituals.begin(),rituals.end(),id)!=rituals.end(); }
         bool basicOnly=false;
     };
@@ -323,6 +325,7 @@ public:
                 profile.limit = c.definition.at("skillGroups").at("uniqueSkillPoint").get<int>();
             if (c.battleLogicStatus == "local-v1")
             {
+                profile.limit=c.definition.value("moxieLimit",5);
                 profile.basicOnly = c.team=="enemy" && c.definition.value("ai","")=="random-basic";
 
             }
@@ -356,6 +359,11 @@ public:
                         profile.ordinary.push_back(static_cast<int>(skill.id));
                 }
             if (profile.ordinary.empty()) throw std::runtime_error("EMPTY_SKILL_POOL");
+            for (int id:profile.rituals)
+            {
+                const auto* info=Cards().Find(id);
+                if (info && info->bigSkillPoint>0) profile.costs[id]=info->bigSkillPoint;
+            }
             units_.emplace(c.id,profile);
             const auto& mechanics=built.world.mechanics;
             Json rates=Json::object();
@@ -388,6 +396,7 @@ public:
         for (const auto& u:b.entities)
         {
             const auto& stats=units_.at(u.characterId).stats;
+            data["moxieLimits"][u.entityId]=units_.at(u.characterId).limit;
             if (stats.contains("modifiers")) data["attributes"][u.entityId]=stats.at("modifiers");
         }
         for (auto& u:b.entities)
@@ -462,14 +471,12 @@ public:
                 card.skillId = skill;
                 pool.push_back(card);
             }
-            if (u.exPoint >= profile.limit)
-            {
-                for (int id:profile.rituals) { card.skillId=id; ultimates.push_back(card); }
-            }
+            for (int id:profile.rituals)
+                if (u.exPoint>=profile.Cost(id)) { card.skillId=id; ultimates.push_back(card); }
         }
         std::erase_if(b.hand, [&](const auto& c) {
             auto& u = Unit(w, c.uid);
-            return !Active(u) || (units_.at(u.characterId).Ritual(c.skillId) && u.exPoint < units_.at(u.characterId).limit);
+            return !Active(u) || (units_.at(u.characterId).Ritual(c.skillId) && u.exPoint < units_.at(u.characterId).Cost(c.skillId));
         });
         const auto cap = static_cast<std::size_t>(b.round == 1 ? front * 2 : HandLimit(front, reserve));
         for (const auto& card : ultimates)
@@ -484,7 +491,7 @@ public:
             const auto* rule=Cards().Find(copy.skillId);
             const auto& owner=Unit(w,copy.uid);
             if (!Active(owner) || !rule || !rule->playable ||
-                (rule->isBigSkill && owner.exPoint<rule->bigSkillPoint)) continue;
+                (rule->isBigSkill && owner.exPoint<units_.at(owner.characterId).Cost(copy.skillId))) continue;
             b.hand.push_back(copy);
             events.push_back({{"type","cardCreated"},{"actor",copy.uid},{"skill",copy.skillId}});
         }
@@ -523,8 +530,15 @@ public:
         auto draft = PlanCards(w, ops, Cards(), &owners);
         for (const auto& id : owners) Gain(w,Unit(w, id));
         draft.canSubmit = draft.remaining == 0 || w.battle.hand.empty();
+        std::map<std::string,int> reserved;
         for (auto& a : draft.actions)
         {
+            if (a.ultimate)
+            {
+                const auto& owner=Unit(w,a.actor);
+                reserved[a.actor]+=units_.at(owner.characterId).Cost(static_cast<int>(a.skill));
+                if (reserved[a.actor]>owner.exPoint) throw std::runtime_error("INSUFFICIENT_MOXIE");
+            }
             if (SelectAlly(a.skill) && !a.target.empty()) continue;
             if (a.skill == ritual || self_.contains(static_cast<int>(a.skill))) a.target = a.actor;
             else if (a.target.empty()) throw std::runtime_error("MISSING_TARGET");
@@ -547,11 +561,13 @@ public:
                 choices.push_back({u.entityId,profile.ordinary.front(),"",false});
                 continue;
             }
-            const bool big = used == 0 && !profile.rituals.empty() && u.exPoint >= profile.limit;
+            std::vector<int> available;
+            if (used==0)
+                for (int id:profile.rituals) if (u.exPoint>=profile.Cost(id)) available.push_back(id);
             for (const auto& victim : w.battle.entities)
             {
                 if (!Active(victim) || victim.team != "ally") continue;
-                if (big) for (int id:profile.rituals) choices.push_back({u.entityId,id,victim.entityId,true});
+                if (!available.empty()) for (int id:available) choices.push_back({u.entityId,id,victim.entityId,true});
                 else for (int id : profile.ordinary)
                     choices.push_back({u.entityId, id, victim.entityId, false});
             }
@@ -762,7 +778,7 @@ public:
         Modules::Cast({w,events},actor,a);
         if (a.ultimate)
         {
-            const int cost = units_.at(actor.characterId).limit;
+            const int cost = units_.at(actor.characterId).Cost(static_cast<int>(a.skill));
             if (actor.exPoint < cost)
             {
                 events.push_back({{"type","cancelled"},{"actor",a.actor},{"skill",a.skill}});

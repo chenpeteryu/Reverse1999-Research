@@ -393,6 +393,7 @@ Operation MakePlayCardOperation(int cardIndex, const std::string& toId, const Ca
     op.operType = enum_value::kCardOpPlayCard;
     op.param1 = cardIndex;
     op.toId = toId;
+    op.played=card;
     op.costActPoint = PlayActCost(card, table, context);
     op.skillId = card.skillId;
     op.belongToEntityId = card.uid;

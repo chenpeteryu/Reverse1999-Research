@@ -25,6 +25,35 @@ public:
         }
     }
 
+    static bool Matches(const Json& conditions,const World& w,const EntityRuntime& owner,const Action& action)
+    {
+        if (!conditions.is_object()) throw std::runtime_error("INVALID_RULE_CONDITION");
+        for (const auto& [name,value]:conditions.items())
+        {
+            if (name=="ultimate") { if (value!=action.ultimate) return false; }
+            else if (name=="extra") { if (value!=action.payload.value("extraAction",false)) return false; }
+            else if (name=="round") { if (value!=w.battle.round) return false; }
+            else if (name=="minMoxie") { if (value>owner.exPoint) return false; }
+            else if (name=="feature") { if (!Buffs::Has(w,owner,value.get<std::string>())) return false; }
+            else if (name=="slot")
+            {
+                if (!w.mechanics.contains("actionArea") || w.mechanics.at("actionArea").at("cursor")!=value)
+                    return false;
+            }
+            else if (name=="previousSkill" || name=="nextSkill")
+            {
+                if (!w.mechanics.contains("actionArea")) return false;
+                const auto& area=w.mechanics.at("actionArea");
+                const int index=area.at("cursor").get<int>()+(name=="previousSkill"?-1:1);
+                const auto& queue=area.at("actions");
+                if (index<0 || static_cast<std::size_t>(index)>=queue.size() || queue.at(index).at("skill")!=value)
+                    return false;
+            }
+            else throw std::runtime_error("UNKNOWN_RULE_CONDITION");
+        }
+        return true;
+    }
+
     bool Run(const std::string& signal,Context ctx,EntityRuntime& owner,const Action& action,
              double power=0,double chance=0,double outgoing=0,
              const std::function<double(const std::string&)>& received={},const std::string& spentKey="") const
@@ -39,8 +68,33 @@ public:
         {
             if (row.at("on")!=signal || (row.contains("skill") && row.at("skill")!=action.skill) ||
                 (signal=="spent" && row.value("resource","")!=spentKey)) continue;
+            if (row.contains("when") && !Matches(row.at("when"),w,owner,action)) continue;
             const auto op=row.at("op").get<std::string>();
+            std::optional<CardState> copied;
+            if (op=="copy")
+            {
+                if (row.contains("offset"))
+                {
+                    if (!data.contains("actionArea")) continue;
+                    auto index=data.at("actionArea").at("cursor").get<std::int64_t>()+row.at("offset").get<int>();
+                    if (index<0 || static_cast<std::size_t>(index)>=w.actionCards.size()) continue;
+                    copied=w.actionCards.at(static_cast<std::size_t>(index));
+                    if (!copied) continue;
+                }
+                else
+                {
+                    const auto index=row.at("index").get<std::size_t>();
+                    if (index>=w.battle.hand.size()) continue;
+                    copied=w.battle.hand.at(index);
+                }
+            }
             const auto key=row.value("resource","");
+            if (row.value("requireSpend",false))
+            {
+                if (signal=="cast" && action.payload.value("extraAction",false)) continue;
+                if (!data.contains("charges") || !data.at("charges").contains(id) ||
+                    data.at("charges").at(id).value(row.at("spend").get<std::string>(),0)<=0) continue;
+            }
             if (row.contains("perRound"))
             {
                 auto& counter=data["triggerCounts"][id][key];
@@ -72,15 +126,16 @@ public:
             else if (op=="restore") Moxie::Restore(ctx,owner,row.at("limit").get<int>());
             else if (op=="refill") data["charges"][id][key]=row.at("amount");
             else if (op=="react")
-                w.reactions.push_back({id,row.at("cast").get<int>(),"",false,{{"extraAction",true},{"source",key}}});
+                w.reactions.push_back({id,row.at("cast").get<int>(),"",false,{{"extraAction",true},{"autoTarget",true},{"source",key}}});
             else if (op=="copy" || op=="create")
             {
                 CardState card;
-                if (op=="copy")
+                if (copied)
                 {
-                    const auto index=row.at("index").get<std::size_t>();
-                    if (index>=w.battle.hand.size()) continue;
-                    card=w.battle.hand.at(index);
+                    card=*copied;
+                    if (!row.value("keepEnchants",true)) card.enchants.clear();
+                    if (!row.value("keepEnergy",true)) card.energy=0;
+                    if (!row.value("keepExtras",true)) card.extraInfos.clear();
                 }
                 else { card.uid=id; card.skillId=row.at("card").get<int>(); }
                 card.tempCard=row.value("temporary",card.tempCard);

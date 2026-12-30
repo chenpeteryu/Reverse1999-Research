@@ -13,6 +13,7 @@ struct Action
     std::string target; // empty for untargeted actions
     bool ultimate = false;
     Json payload = Json::object();
+    std::optional<CardState> played;
 };
 
 struct Draft
@@ -31,6 +32,7 @@ struct World
     Json mechanics = Json::object(); // mutable extension data must live here, not in callbacks
     std::mt19937 random;
     std::vector<CardState> nextHand;
+    std::vector<std::optional<CardState>> actionCards;
     std::vector<Action> reactions;
 };
 
@@ -50,6 +52,7 @@ struct Frame
     std::string reason;
     unsigned insertedThisRound = 0;
     bool pendingFollowUps = false;
+    bool opening = false;
 };
 
 using Events = std::vector<Json>;

@@ -1,3 +1,9 @@
+## 可变仪式费用、选牌前行动和按条件复制
+
+- app/src/engine/src/engine.cpp 校验 local-v1 仪式费用和上限，stage10805.cpp 统一发牌、选牌预留、扣费和敌方候选。app/web/js/app.js 按实际容量绘制激情，按实例字段显示护盾、储存和次数。
+- app/src/engine/include/re1999/ 的 battle_rules.hpp、battle_session.hpp 及 app/src/engine/src/ 同名 cpp 保留打出时的卡牌快照并处理选牌前行动。mechanics/recipes.hpp 增加条件、邻接复制与保留选项。docs/extensions/MAINLINE_SCOPE.md 补接口，更新本地规则 ZIP。
+- app/src/tests/main.cpp、battle_session_tests.cpp 增加多仪式、双重预支、相邻复制、开局行动与受控取消验证。Release 全量通过。独立窗口临时角色三组普通牌、两仪式、上限 7，自动行动命中 100，费用 6 的仪式使用后次回合剩 1。临时包已清理。
+
 ## R114 四角色美术与可读取规则
 
 - app/resources/interfaces/characters 下 character_3127、character_3134、character_3139、character_3158 安装 4565 个美术文件并逐项 CRC 核验，分别添加 mechanics.json。四个规则包另存 work/R114-Local-Rules.zip。资源、规则包和解包数据不提交。

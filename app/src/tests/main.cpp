@@ -280,6 +280,30 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 mechanics::Unit(w,"ally-2").exPoint=5;
                 const Action cast{"ally-2",30530131,"enemy-1",true};
                 const Action normal{"ally-1",30660111,"enemy-1",false};
+                auto snapshot=w;
+                const auto& caster=snapshot.battle.entities.front();
+                snapshot.mechanics["actionArea"]={{"cursor",1},{"actions",re1999::Json::array({
+                    {{"skill",101}},{{"skill",202}},{{"skill",303}}})}};
+                re1999::battle::CardState original;
+                original.uid=caster.entityId;
+                original.skillId=101;
+                original.energy=3;
+                original.enchants={8,9};
+                original.extraInfos={4};
+                snapshot.actionCards={original,std::nullopt,std::nullopt};
+                mechanics::Recipes recipe;
+                recipe.Bind(caster.characterId,re1999::Json::array({
+                    {{"on","beforeAction"},{"op","copy"},{"offset",-1},{"temporary",true},{"keepEnergy",false},
+                     {"when",{{"slot",1},{"previousSkill",101},{"nextSkill",303},{"extra",false}}}},
+                    {{"on","beforeAction"},{"op","copy"},{"offset",1}}
+                }),{});
+                auto& source=snapshot.battle.entities.front();
+                recipe.Run("beforeAction",{snapshot,log},source,{"ally-1",202});
+                recipe.Run("beforeAction",{snapshot,log},source,{"ally-1",202,"",false,{{"extraAction",true}}});
+                Check(snapshot.nextHand.size()==1 && snapshot.nextHand.front().energy==0 &&
+                      snapshot.nextHand.front().enchants==original.enchants && snapshot.nextHand.front().tempCard &&
+                      snapshot.actionCards.front()->energy==3 && w.nextHand.empty(),
+                      "conditional adjacent copy preserves specified fields and skips non-card actions");
                 auto copied=w;
                 copied.battle.round=2;
                 copied.battle.hand.clear();
@@ -653,6 +677,53 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 engine.Content().characters.contains("character.3125"))
             {
                 auto catalog=engine.Content();
+                {
+                    auto model=catalog.characters.at("character.3030");
+                    model.id="character.99100";
+                    model.numericId=99100;
+                    model.battleLogicStatus="local-v1";
+                    model.skills.clear();
+                    model.definition={{"skillBase",9910000},{"moxieLimit",7},{"skills",re1999::Json::array()}};
+                    for (int n=0;n<5;++n)
+                    {
+                        re1999::CharacterSkill ability;
+                        ability.id=9910000+n;
+                        ability.rank=1;
+                        ability.group=n<3?"active_"+std::to_string(n+1):n==3?"unique":"unique_2";
+                        ability.raw={{"id",ability.id},{"rank",1},{"group",ability.group},{"isBigSkill",n>=3},
+                            {"bigSkillPoint",n==3?3:n==4?6:0},{"effect",{{"targetLimit",1},{"logicTarget","1"},
+                            {"damageRate",1000},{"damageType","reality"}}}};
+                        model.skills.push_back(ability);
+                        model.definition["skills"].push_back(ability.raw);
+                    }
+                    catalog.characters.emplace(model.id,model);
+                    auto test=BuildWorldFromContent(catalog,"stage.10805",{model.id});
+                    auto poolRules=CreateStage10805(test,catalog);
+                    Check(test.ok && poolRules,"variable skill pool factory");
+                    if (!poolRules) return;
+                    Events events;
+                    auto& state=test.world;
+                    auto& owner=state.battle.entities.front();
+                    owner.exPoint=3;
+                    poolRules->Begin(state,events);
+                    Check(state.battle.hand.front().skillId==9910003 && state.mechanics.at("moxieLimits").at("ally-1")==7,
+                          "only affordable ritual dealt below cap");
+                    state.battle.hand.clear();
+                    owner.exPoint=7;
+                    poolRules->Begin(state,events);
+                    Check(state.battle.hand.size()==2 && state.battle.hand.back().skillId==9910004,
+                          "two affordable rituals");
+                    auto draft=state;
+                    draft.battle.actPoint=2;
+                    const re1999::Json play={{"operType",2},{"param1",1},{"toId","enemy-1"}};
+                    bool rejected=false;
+                    try { poolRules->Plan(draft,re1999::Json::array({play,play})); }
+                    catch (const std::runtime_error& err) { rejected=std::string(err.what())=="INSUFFICIENT_MOXIE"; }
+                    Check(rejected,"cannot double spend across different rituals");
+                    poolRules->Resolve(state,{"ally-1",9910004,"enemy-1",true},0,events);
+                    Check(owner.exPoint==1,"ritual spends its own cost");
+                    catalog.characters.erase(model.id);
+                }
                 for (auto id:{"character.3030","character.3024"})
                 {
                     auto& stats=catalog.characters.at(id).stats;

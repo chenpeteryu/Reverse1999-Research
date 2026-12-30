@@ -650,35 +650,40 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                 throw std::runtime_error("expected enemy ai random-basic");
             c.definition = d;
             c.definition["skills"] = Json::array();
+            const auto limit=GetInt64Or(d,"moxieLimit",5);
+            if (limit<1 || limit>1000) throw std::runtime_error("invalid moxieLimit");
             int index=0, activeCount=0, ritualCount=0;
             for (const auto& g:groups)
             {
                 const auto& rates=g.at("rates");
                 const bool big=g.value("ultimate",rates.size()==1);
+                const auto point=GetInt64Or(g,"bigSkillPoint",big?limit:0);
+                if ((big && (point<1 || point>limit)) || (!big && point!=0))
+                    throw std::runtime_error("invalid ritual cost");
                 const int ranks=big?1:3;
                 if (!rates.is_array() || rates.size()!=static_cast<std::size_t>(ranks))
                     throw std::runtime_error("expected three ordinary ranks or one ritual");
                 const int n=big ? ++ritualCount : ++activeCount;
                 for (int rank=1;rank<=ranks;++rank)
                 {
-                CharacterSkill skill;
-                skill.id = base+index++;
-                if (used.contains(static_cast<int>(skill.id))) throw std::runtime_error("duplicate skill id");
-                skill.name = g.at("name").get<std::string>();
-                skill.rank = rank;
-                skill.group = big ? (n==1?"unique":"unique_"+std::to_string(n)) : "active_"+std::to_string(n);
-                const auto type = g.at("type").get<std::string>();
-                if (skill.name.empty() || (type!="mental" && type!="reality") || !rates.is_array() ||
-                    !rates.at(rank-1).is_number_integer())
-                    throw std::runtime_error("invalid skill name/type/rates");
-                const auto rate = rates.at(rank-1).get<std::int64_t>();
-                if (rate<=0 || rate>100000) throw std::runtime_error("invalid skill multiplier");
-                skill.description = type + " x " + std::to_string(rate/1000.0);
-                skill.raw = {{"id",skill.id},{"rank",skill.rank},{"name",skill.name},{"group",skill.group},
-                    {"isBigSkill",big},{"bigSkillPoint",big ? 5 : 0},{"nextSkillId",rank<ranks ? skill.id+1 : 0},
-                    {"effect",{{"targetLimit",1},{"logicTarget","1"},{"damageRate",rate},{"damageType",type}}}};
-                c.definition["skills"].push_back(skill.raw);
-                c.skills.push_back(skill);
+                    CharacterSkill skill;
+                    skill.id = base+index++;
+                    if (used.contains(static_cast<int>(skill.id))) throw std::runtime_error("duplicate skill id");
+                    skill.name = g.at("name").get<std::string>();
+                    skill.rank = rank;
+                    skill.group = big ? (n==1?"unique":"unique_"+std::to_string(n)) : "active_"+std::to_string(n);
+                    const auto type = g.at("type").get<std::string>();
+                    if (skill.name.empty() || (type!="mental" && type!="reality") || !rates.is_array() ||
+                        !rates.at(rank-1).is_number_integer())
+                        throw std::runtime_error("invalid skill name/type/rates");
+                    const auto rate = rates.at(rank-1).get<std::int64_t>();
+                    if (rate<=0 || rate>100000) throw std::runtime_error("invalid skill multiplier");
+                    skill.description = type + " x " + std::to_string(rate/1000.0);
+                    skill.raw = {{"id",skill.id},{"rank",skill.rank},{"name",skill.name},{"group",skill.group},
+                        {"isBigSkill",big},{"bigSkillPoint",point},{"nextSkillId",rank<ranks ? skill.id+1 : 0},
+                        {"effect",{{"targetLimit",1},{"logicTarget","1"},{"damageRate",rate},{"damageType",type}}}};
+                    c.definition["skills"].push_back(skill.raw);
+                    c.skills.push_back(skill);
                 }
             }
             if (!activeCount) throw std::runtime_error("missing ordinary skill");
