@@ -245,6 +245,7 @@ class StageRules final : public LocalRulesBase
     {
         Json stats;
         int first, second, ultimate, limit;
+        bool basicOnly=false;
     };
     std::map<std::string, Profile> units_;
     std::map<int, bool> mental_;
@@ -332,6 +333,7 @@ public:
             if (c.battleLogicStatus == "local-v1")
             {
                 const int base = c.definition.at("skillBase").get<int>();
+                profile.basicOnly = c.team=="enemy" && c.definition.value("ai","")=="random-basic";
                 profile.first = base; profile.second = base+3; profile.ultimate = base+6;
             }
             else if (c.battleLogicStatus=="partial")
@@ -526,6 +528,11 @@ public:
                 [&](const auto& action) { return action.actor == u.entityId; });
             if (used >= 1 + Extra(u)) continue;
             const auto& profile=units_.at(u.characterId);
+            if (profile.basicOnly)
+            {
+                choices.push_back({u.entityId,profile.first,"",false});
+                continue;
+            }
             const bool big = used == 0 && u.exPoint >= profile.limit;
             for (const auto& victim : w.battle.entities)
             {
@@ -589,7 +596,7 @@ public:
             const double chance = out.Get("crit")-in.Get("critResist")+(atk.value("crit", 0.0) - def.value("recri", 0.0)) / 1000
                 + atk.value("technic", 0.0) / 3000 + (hero ? (Level(actor.characterId)>=1?.40:.20) : 0)
                 + TeamCrit(w,actor);
-            const bool crit = roll < std::clamp(chance, 0.0, 1.0);
+            const bool crit = !units_.at(actor.characterId).basicOnly && roll < std::clamp(chance, 0.0, 1.0);
             const double critFactor = crit ? (atk.value("critDmg", 1000.0) - def.value("critDef", 0.0)) / 1000
                 + atk.value("technic", 0.0) / 2000 + (hero ? 0.15 : 0)+out.Get("critDamage")-in.Get("critDefense")
                 +std::max(0.0,chance-1)*out.Get("overflowToCritDamage") : 1;
@@ -705,6 +712,18 @@ public:
     bool Resolve(World& w, const Action& a, std::size_t, Events& events) const override
     {
         auto& actor = Unit(w, a.actor);
+        if (units_.at(actor.characterId).basicOnly)
+        {
+            const auto legal=Targets(w,a);
+            if (legal.empty()) {
+                events.push_back({{"type","cancelled"},{"actor",a.actor},{"skill",a.skill}});
+                return true;
+            }
+            auto basic=a;
+            basic.target=legal[Pick(w,legal.size())];
+            Attack(w,basic,events,1.0);
+            return true;
+        }
         auto& data = w.mechanics;
         mechanics::RefreshSources(w,events,passive_);
         Modules::Cast({w,events},actor,a);

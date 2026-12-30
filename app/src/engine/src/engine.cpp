@@ -626,13 +626,15 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
             for (auto field : {"maxHp","attack","defense","mdefense"})
             {
                 auto n = GetInt64Or(c.stats, field, -1);
-                if (n < 0 || n > 100000000 || (n == 0 && std::string(field)=="maxHp"))
+                if (n < 0 || n > (std::string(field)=="maxHp" ? 10000000000LL : 100000000LL) || (n == 0 && std::string(field)=="maxHp"))
                     throw std::runtime_error(std::string("invalid stats.") + field);
             }
             const auto base = GetInt64Or(d,"skillBase");
             const auto& groups = d.at("skills");
             if (!groups.is_array() || groups.size()!=3 || base<1 || base>2000000000)
                 throw std::runtime_error("expected skillBase and three skills");
+            if (d.contains("ai") && (c.team!="enemy" || d.at("ai")!="random-basic"))
+                throw std::runtime_error("expected enemy ai random-basic");
             c.definition = d;
             c.definition["skills"] = Json::array();
             for (int i=0; i<7; ++i)

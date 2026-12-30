@@ -1,3 +1,9 @@
+## 四人测试场 · 三目标
+
+- docs/STAGE_INTERFACE.md 记录接口和安装示例。仅本机 app/resources/interfaces 下新增 stages/stage_test4/definition.json 与 enemies/enemy_900003/definition.json，复用河盗外观。
+- app/src/engine/src/engine.cpp 放宽本地生命上限至百亿并校验 AI，app/src/engine/src/stage10805.cpp 增加随机单体普攻和禁暴击，app/web/js/app.js 补齐第四站位。
+- app/src/tests/main.cpp 在安装示例时验证百亿血量、三次行动与 64 个种子的目标覆盖。Release 测试通过，独立窗口确认四名队员、三名敌人及生命显示。
+
 ## 统计窗口与特效比例修复
 
 app/src/win_host/statistics_window.hpp 显示统计窗口并隔离旧异步回调，main.cpp 通知主页面关闭状态。app/web/js/app.js 同步按钮，角色挂载特效按投影高度和烘焙参考比例缩放，全场特效保留原规则。参考 work/37-vfx-preview/motion/build_four_char_manifest.py 的 1.2591644196221103 和 2.5/0.87，非客户端绝对比例。scripts/test_extension_panels.py 验证实际可见、三行数据和关闭重开，scripts/test_effect_scale.py 对比 37 命中特效在三个视口的比例。Release 引擎测试通过。

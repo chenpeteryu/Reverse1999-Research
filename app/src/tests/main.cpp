@@ -179,6 +179,41 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
         return;
     }
 
+    if (engine.Content().stages.contains("stage.test4"))
+    {
+        using namespace re1999::battle::local;
+        auto built=BuildWorldFromContent(engine.Content(),"stage.test4",
+            {"character.37","character.3079","character.3083","character.3053"});
+        auto rules=CreateStage10805(built,engine.Content());
+        Check(built.ok && rules && built.world.allyCapacity==4,"four-player stage loads");
+        if (!rules) return;
+        auto& world=built.world;
+        Events log;
+        rules->Begin(world,log);
+        auto choices=rules->EnemyChoices(world,{});
+        Check(choices.size()==3 && world.battle.entities.size()==7,"three enemy actions");
+        std::set<std::string> targets;
+        for (auto& unit:world.battle.entities)
+            if (unit.team=="enemy") Check(unit.currentHp==10000000000LL && unit.maxHp==unit.currentHp,"64-bit enemy HP");
+        for (int i=0;i<64 && !choices.empty();++i)
+        {
+            auto sample=world;
+            sample.random.seed(i);
+            Events events;
+            const auto& attack=choices.at(i%choices.size());
+            rules->Resolve(sample,attack,0,events);
+            int count=0;
+            for (const auto& event:events) if (event.at("type")=="damage")
+            {
+                ++count;
+                targets.insert(event.at("recipient").get<std::string>());
+                Check(!event.at("critical").get<bool>() && event.at("rawAmount").get<double>()<=100.0,
+                      "test enemy normal hit");
+            }
+            Check(count==1 && !attack.ultimate && attack.skill==90300000,"one basic attack");
+        }
+        Check(targets.size()==4,"random targets include all four slots");
+    }
     const auto real = re1999::battle::local::BuildWorldFromContent(
         engine.Content(), "stage.10805", {"character.37"});
     Check(real.ok, "local world: 10805 builds from formal content");
