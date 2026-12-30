@@ -60,6 +60,7 @@ struct DamageResult
     const EntityRuntime& target;
     double amount, absorbed, hpLoss;
     bool critical, shared;
+    std::string category, kind;
 };
 
 struct Module

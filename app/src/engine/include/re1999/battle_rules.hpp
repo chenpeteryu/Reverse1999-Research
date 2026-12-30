@@ -172,6 +172,7 @@ struct Operation
     int skillId = 0;
     std::string belongToEntityId;
     int inspiration = 0;
+    std::optional<CardState> selected;
     std::optional<CardState> played; // Local snapshot, never read from wire.
 };
 

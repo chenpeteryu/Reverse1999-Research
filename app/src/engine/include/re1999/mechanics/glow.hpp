@@ -24,7 +24,7 @@ struct Glow : Module
         const auto count=std::count_if(w.battle.entities.begin(),w.battle.entities.end(),
             [](const auto& u){return Active(u)&&u.team=="enemy";});
         if (halo && old>=20 && count>1) return;
-        if (!old) status={{"source",action.actor},{"attack",panel}};
+        if (!old) status={{"source",action.actor},{"attack",panel},{"skill",action.skill}};
         status["layers"]=std::min(30,old+layers);
         if (d.value("mode","")=="glow" && count>0)
             d["glow"]=d.value("glow",0.0)+5.0*layers/static_cast<double>(count);

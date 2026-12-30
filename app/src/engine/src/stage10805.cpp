@@ -463,6 +463,7 @@ public:
             if (!Active(u)) continue;
             ++front;
             b.actPoint += 1 + Extra(u);
+            if (data.contains("nextAP")) b.actPoint+=data.at("nextAP").value(u.entityId,0);
             CardState card;
             card.uid = u.entityId;
             const auto& profile=units_.at(u.characterId);
@@ -474,6 +475,7 @@ public:
             for (int id:profile.rituals)
                 if (u.exPoint>=profile.Cost(id)) { card.skillId=id; ultimates.push_back(card); }
         }
+        data.erase("nextAP");
         std::erase_if(b.hand, [&](const auto& c) {
             auto& u = Unit(w, c.uid);
             return !Active(u) || (units_.at(u.characterId).Ritual(c.skillId) && u.exPoint < units_.at(u.characterId).Cost(c.skillId));
@@ -533,6 +535,9 @@ public:
         std::map<std::string,int> reserved;
         for (auto& a : draft.actions)
         {
+            const auto& caster=Unit(w,a.actor);
+            if (recipes_.NeedsCard(caster.characterId,a.skill)!=a.selected.has_value())
+                throw std::runtime_error("CARD_SELECTION_REQUIRED");
             if (a.ultimate)
             {
                 const auto& owner=Unit(w,a.actor);
@@ -591,6 +596,32 @@ public:
             if (Active(unit) && unit.team != actor->team && !mechanics::Buffs::Has(w,unit, "CantSelect") &&
                 !mechanics::Buffs::Has(w,unit, "CantSelectEx")) result.push_back(unit.entityId);
         return result;
+    }
+
+    void Deal(World& w,Events& events,const Action& strike,const Hit& hit,const std::string& category,
+              const std::string& kind,bool critical,bool shared,bool advantage) const
+    {
+        auto& actor=Unit(w,strike.actor);
+        auto& target=Unit(w,strike.target);
+        const double hp=Hp(w,target);
+        const double amount=hit.Calculate();
+        const double absorbed=mechanics::Shields::Absorb(w,target,amount);
+        const double lost=std::min(hp,amount-absorbed);
+        const double excess=amount-absorbed-lost;
+        if (target.team=="ally") Modules::Loss(w,lost,true);
+        w.mechanics["hp"][strike.target]=hp-lost;
+        target.currentHp=static_cast<std::int64_t>(std::floor(hp-lost));
+        target.dead=hp<=lost;
+        Amount{Amount::Kind::Damage,strike.actor,strike.target,category,static_cast<std::int64_t>(amount),
+               static_cast<std::int64_t>(absorbed),static_cast<std::int64_t>(excess)}.Emit(events);
+        events.back().update(Json{{"skill",strike.skill},{"kind",kind},{"periodic",kind=="periodic"},
+            {"critical",critical},{"advantage",advantage},{"calculation",hit.Trace()},
+            {"rawAmount",amount},{"rawLoss",lost},{"rawExcess",excess},{"rawAbsorbed",absorbed}});
+        const mechanics::DamageResult result{strike,actor,target,amount,absorbed,lost,critical,shared,category,kind};
+        Modules::AfterDamage({w,events},result);
+        if (lost>0) mechanics::Buffs::Trigger({w,events},target.entityId,"damaged");
+        recipes_.Run("afterDamage",{w,events},actor,strike,0,0,0,{},"",&result);
+        recipes_.Run("receivedDamage",{w,events},target,strike,0,0,0,{},"",&result);
     }
 
     void Attack(World& w, const Action& a, Events& events, double roll, const Json* shared=nullptr, const Attributes* team=nullptr) const
@@ -669,32 +700,15 @@ public:
             }
             hit.critical = std::max(0.0,critFactor);
 
-            auto& balances = data["hp"];
-            double hp = balances.contains(id) ? balances.at(id).get<double>() : static_cast<double>(victim.currentHp);
             Modules::OnHit(w,a,victim,panel);
             auto strike=a;
             strike.target=id;
             recipes_.Run("hit",{w,events},actor,strike,panel);
-            const auto deal = [&](const Hit& resolved, const std::string& category, const std::string& source, bool isCrit) {
-                const double amount=resolved.Calculate();
-                const double absorbed=mechanics::Shields::Absorb(w,victim,amount);
-                const double lost=std::min(hp,amount-absorbed);
-                const double excess=amount-absorbed-lost;
-                if (victim.team=="ally") Modules::Loss(w,lost,true);
-                hp-=lost;
-                Amount{Amount::Kind::Damage, source, id, category, static_cast<std::int64_t>(std::floor(amount)),
-                       static_cast<std::int64_t>(std::floor(absorbed)),static_cast<std::int64_t>(std::floor(excess))}.Emit(events);
-                events.back()["critical"]=isCrit;
-                events.back()["advantage"]=!resolved.genesis && advantage;
-                events.back()["calculation"]=resolved.Trace();
-                events.back()["rawAmount"] = amount;
-                events.back()["rawExcess"] = excess;
-                events.back()["rawLoss"] = lost;
-                events.back()["rawAbsorbed"] = absorbed;
-                events.back()["skill"] = skill;
-                return mechanics::DamageResult{a,actor,victim,amount,absorbed,lost,isCrit,shared!=nullptr};
-            };
-            const auto primary=deal(hit, mental ? "mental" : "reality", a.actor,crit);
+            std::vector<std::pair<int,double>> counters;
+            for (const auto& mark:data.at("timed"))
+                if (mark.at("target")==id && mark.value("rebound",0.0)>0)
+                    counters.emplace_back(mark.at("id").get<int>(),mark.at("rebound").get<double>());
+            Deal(w,events,strike,hit,mental?"mental":"reality","primary",crit,shared!=nullptr,advantage);
             if (hero)
             {
                 // Same target even if the main hit already consumed all HP.
@@ -702,7 +716,7 @@ public:
                 hit.rate = skill == follow ? rates_.at(follow)/3 : skill % 10 == 3 ? 1.00 : skill % 10 == 2 ? 0.60 : 0.40;
                 hit.genesisBonus = (amplify ? 1.0 : 0)+out.Get("genesis")-in.Get("genesisReduction");
                 hit.finalFactor=1;
-                deal(hit, "genesis", a.actor,crit);
+                Deal(w,events,strike,hit,"genesis","additional",crit,shared!=nullptr,false);
             }
             if (sturdy) AddSturdy(w,id,-1);
             if (actor.team == "enemy")
@@ -715,18 +729,20 @@ public:
                     if (mark.at("id") == 2220004 && mark.at("target") == id)
                     {
                         const auto source=mark.at("source").get<std::string>();
-                        deal(Periodic(w,source,id,in.Stat(def,"attack"),.20*(1+.10*static_cast<double>(wounds))),
-                             "genesis",source,false);
+                        Deal(w,events,{source,2220004,id},Periodic(w,source,id,in.Stat(def,"attack"),
+                            .20*(1+.10*static_cast<double>(wounds))),"genesis","periodic",false,false,false);
                     }
                 if (actor.characterId=="enemy.180201") data.at("timed").push_back({{"id", a.ultimate ? 5112 : 2220004}, {"target", id},
                                              {"source", a.actor}, {"left", 2}, {"category","ailment"}, {"negative",true}});
             }
-            balances[id] = hp;
-            victim.currentHp = static_cast<std::int64_t>(std::floor(hp));
-            victim.dead = hp <= 0;
-            Modules::AfterDamage({w,events},primary);
+            mechanics::Buffs::Trigger({w,events},id,"attacked");
+            for (const auto& [buffId,rate]:counters)
+            {
+                auto reflected=Periodic(w,id,a.actor,in.Stat(def,"attack"),rate);
+                reflected.periodicFactor=1;
+                Deal(w,events,{id,buffId,a.actor},reflected,"genesis","reflection",false,false,false);
+            }
             if (crit) mechanics::Buffs::Trigger({w,events},actor.entityId,"critical");
-            if (primary.hpLoss>0) mechanics::Buffs::Trigger({w,events},id,"damaged");
             if (buffs_.contains(skill))
                 for (const auto& row:buffs_.at(skill))
                     if (row.at("targetCode")=="0" || row.at("targetCode")=="999")
@@ -786,7 +802,8 @@ public:
             }
             actor.exPoint -= cost;
         }
-        else if (!a.payload.value("extraAction",false)) Gain(w,actor);
+        else if (!a.payload.value("extraAction",false) &&
+                 (!a.played || !HasEnchant(*a.played,enum_value::kEnchantLorenz))) Gain(w,actor);
         mechanics::Buffs::Trigger({w,events},a.actor,"cast");
         if (a.skill == ritual)
         {
@@ -862,10 +879,10 @@ public:
         recipes_.Run("beforeAction",{w,events},Unit(w,action.actor),action);
     }
 
-    void Killed(World& w,const std::string& source,const std::string&,Events& events) const override
+    void Killed(World& w,const std::string& source,const std::string& target,std::int64_t skill,Events& events) const override
     {
         mechanics::Buffs::Trigger({w,events},source,"kill");
-        recipes_.Run("kill",{w,events},Unit(w,source),{source,0});
+        recipes_.Run("kill",{w,events},Unit(w,source),{source,skill,target});
     }
 
     void End(World& w, Events& events) const override
@@ -886,27 +903,8 @@ public:
                 const auto base=std::string(key)=="halo"?dot.at("attack").get<double>():
                     Effects(w,u.entityId).Stat(units_.at(u.characterId).stats,"attack");
                 const auto tick=Periodic(w,dot.at("source").get<std::string>(),u.entityId,base,.04*layers);
-                const double amount=tick.Calculate();
-                const double hp=Hp(w,u);
-                const auto absorbed=mechanics::Shields::Absorb(w,u,amount);
-                const auto lost=std::min(hp,amount-absorbed);
-                d["hp"][u.entityId]=hp-lost;
-                u.currentHp=static_cast<std::int64_t>(std::floor(hp-lost));
-                u.dead=hp<=lost;
-                Amount{Amount::Kind::Damage,dot.at("source").get<std::string>(),u.entityId,"genesis",
-                    static_cast<std::int64_t>(amount),static_cast<std::int64_t>(absorbed),
-                    static_cast<std::int64_t>(amount-absorbed-lost)}.Emit(events);
-                events.back()["periodic"]=true;
-                events.back()["rawLoss"]=lost;
-                events.back()["rawAbsorbed"]=absorbed;
-                events.back()["rawExcess"]=amount-absorbed-lost;
-                events.back()["calculation"]=tick.Trace();
-                events.back()["rawAmount"]=amount;
-                if (u.dead && lost>0) {
-                    const auto source=dot.at("source").get<std::string>();
-                    events.push_back({{"type","kill"},{"recipient",u.entityId},{"source",source},{"periodic",true}});
-                    Killed(w,source,u.entityId,events);
-                }
+                const auto source=dot.at("source").get<std::string>();
+                Deal(w,events,{source,dot.value("skill",0),u.entityId},tick,"genesis","periodic",false,false,false);
                 dot["layers"]=layers/2;
             }
         }

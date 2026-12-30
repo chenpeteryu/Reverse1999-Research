@@ -1609,9 +1609,14 @@ Json Engine::BuildCatalogMessage() const
     for (const auto& [id, character] : content_.characters)
     {
         Json skills = Json::array();
+        const auto rules=character.definition.value("battleRules",Json::array());
         for (const auto& skill : character.skills)
         {
+            const bool selection=std::any_of(rules.begin(),rules.end(),[&](const auto& rule){
+                return rule.value("skill",std::int64_t{})==skill.id && rule.value("select","")=="ordinary";
+            });
             skills.push_back({
+                {"selectOrdinary",selection},
                 {"id", skill.id},
                 {"name", skill.name},
                 {"group", skill.group},

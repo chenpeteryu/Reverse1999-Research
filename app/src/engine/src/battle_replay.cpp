@@ -9652,6 +9652,18 @@ CardOperValidation ValidateCardOpers(const BattleRuntime& state, const CardRuleT
         {
             op.cardParam1 = *cardParam1;
         }
+        if (value.contains("copyIndex"))
+        {
+            std::int64_t pick=0;
+            if (!TryInt64(value.at("copyIndex"),pick) || pick<1 || pick>static_cast<std::int64_t>(hand.size()) || pick==param1)
+                return fail("INVALID_COPY_INDEX",path,"choose a different card in the current hand");
+            const auto& selected=hand.at(static_cast<std::size_t>(pick-1));
+            const auto* info=cardRules.Find(selected.skillId);
+            if (!info || !info->playable || info->isBigSkill || info->skillLevel<=0 ||
+                value.value("copySkill",0)!=selected.skillId || value.value("copyOwner","")!=selected.uid)
+                return fail("INVALID_COPY_CARD",path,"ordinary card changed or not eligible");
+            op.selected=selected;
+        }
         op.inspiration=playedCard.energy;
         validation.playCost += op.costActPoint;
         validation.effectiveCost += op.costActPoint;

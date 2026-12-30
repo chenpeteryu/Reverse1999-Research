@@ -1,3 +1,9 @@
+## R114 / R116 普通牌选择、分维与逐段伤害
+
+- app/src/engine/include/re1999/ 的 battle_rules.hpp、battle_session.hpp 和 app/src/engine/src/ 的 battle_replay.cpp、battle_session.cpp 保存并验证所选手牌、分段扣血与击杀归属。engine.cpp、app/web/js/app.js 传递选择要求、选择普通牌并展示分维费用。
+- mechanics/recipes.hpp 支持生成多张附魔牌、次回合行动点和伤害条件。buffs.hpp 增加反弹，glow.hpp 保留施加技能，interface.hpp 和 purification.hpp 区分伤害种类。stage10805.cpp 统一结算并限制分维激情收益。角色 3139 的 mechanics.json 与 work/R114-Local-Rules.zip 仅保留本地。
+- app/src/tests/main.cpp 验证 3139 接口、复制牌费用和反弹归属。Release 完整回归与独立窗口通过，临时包二阶牌复制三份、附魔 10010、次回合 3 AP。docs/extensions/MAINLINE_SCOPE.md 和 docs/R114_RUNTIME_PROGRESS.md 更正原表缺件记录及接口边界。
+
 ## 可变仪式费用、选牌前行动和按条件复制
 
 - app/src/engine/src/engine.cpp 校验 local-v1 仪式费用和上限，stage10805.cpp 统一发牌、选牌预留、扣费和敌方候选。app/web/js/app.js 按实际容量绘制激情，按实例字段显示护盾、储存和次数。

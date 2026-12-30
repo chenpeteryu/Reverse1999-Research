@@ -12,7 +12,7 @@ struct Purification : Module
     }
     static void AfterDamage(Context ctx,const DamageResult& hit)
     {
-        if (hit.shared || !hit.critical || hit.action.skill!=30530131) return;
+        if (hit.kind!="primary" || hit.shared || !hit.critical || hit.action.skill!=30530131) return;
         for (const auto& unit:ctx.world.battle.entities)
             if (Active(unit) && unit.team==hit.actor.team)
                 Buffs::Dispel(ctx,unit.entityId,{"weakening","ailment","control"},hit.actor.entityId);

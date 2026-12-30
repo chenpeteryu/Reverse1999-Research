@@ -1110,7 +1110,7 @@
   }
 
   function cardVisualHtml(card) {
-    const banner = battleGroupBanner(card.group);
+    const banner = card.freeCopy ? "分维 · 0 AP" : battleGroupBanner(card.group);
     let stars = "";
     if (card.group === "unique" || card.group?.startsWith("unique_")) {
       stars = `<span class="hc-star lit">✦</span><span class="hc-star lit">✦</span><span class="hc-star lit">✦</span>`;
@@ -1358,6 +1358,8 @@
         index,
         skillId: card.skillId,
         selfTarget: skill?.selfTarget,
+        selectOrdinary: Boolean(skill?.selectOrdinary),
+        freeCopy: (card.enchants || []).some(item => item.enchantId === 10010),
         allyTarget: skill?.allyTarget,
         uid: card.uid || `hand-${index}`,
         cardType: card.cardType,
@@ -1413,6 +1415,12 @@
         if (from < 0) continue;
         const target = card.allyTarget ? (local.allyTarget || card.uid) : (card.selfTarget || Number(card.skillId) === 30660131) ? card.uid : action.targetEntityId || fallbackTarget;
         const oper = { operType: 2, param1: from + 1 };
+        if (action.copyCard) {
+          const source = byId.get(action.copyCard);
+          oper.copyIndex = hand.indexOf(source.id) + 1;
+          oper.copyOwner = source.uid;
+          oper.copySkill = source.skillId;
+        }
         if (target) oper.toId = target;
         opers.push(oper);
         slots.push(card.id);
@@ -2299,7 +2307,37 @@
     reportState();
   }
 
-  function selectLocalCard(cardId) {
+  function chooseOrdinaryCard(card) {
+    const modal = document.createElement("dialog");
+    modal.id = "ordinary-card-choice";
+    modal.style.cssText = "color:#f8f1db;background:#192326;border:1px solid #b49c70;padding:22px;max-width:70vw;border-radius:8px";
+    const choices = state.local.handOrder.map(localCardById).filter(item =>
+      item && item.id !== card.id && item.rank > 0 && !item.group?.startsWith("unique"));
+    const title = document.createElement("h3");
+    title.textContent = choices.length ? "选择要复制的普通咒语" : "手牌中没有可复制的普通咒语";
+    modal.append(title);
+    for (const choice of choices) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.copyId = choice.id;
+      button.style.cssText = "display:block;width:100%;margin:7px 0;padding:10px 16px;color:#f4e9cf;background:#304144;border:1px solid #728484;text-align:left;cursor:pointer";
+      button.textContent = (state.local.handOrder.indexOf(choice.id)+1) + " · " + choice.name + " · " + choice.rank + "阶";
+      button.onclick = () => {
+        modal.close();
+        selectLocalCard(card.id,choice.id);
+      };
+      modal.append(button);
+    }
+    const cancel = document.createElement("button");
+    cancel.textContent = "取消";
+    cancel.onclick = () => modal.close();
+    modal.append(cancel);
+    modal.onclose = () => modal.remove();
+    document.body.append(modal);
+    modal.showModal();
+  }
+
+  function selectLocalCard(cardId,copyCard=null) {
     const local = state.local;
     if (localCardBlocked()) throw new Error("当前阶段或请求在途，不能编辑选牌");
     const card = localCardById(cardId);
@@ -2311,7 +2349,8 @@
     let target = local.targetEntityId && targets.some((entity) => entity.entityId === local.targetEntityId)
       ? local.targetEntityId : (targets[0]?.entityId || null);
     local.targetEntityId = target;
-    local.actions.push({ kind: "play", cardId: card.id, targetEntityId: target });
+    if (card.selectOrdinary && !copyCard) return chooseOrdinaryCard(card);
+    local.actions.push({ kind: "play", cardId: card.id, targetEntityId: target, copyCard });
     rebuildLocalFromActions();
     renderLocalSlots();
     renderLocalHand();

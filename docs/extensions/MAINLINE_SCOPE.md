@@ -62,3 +62,28 @@
 ```json
 {"on":"beforeAction","op":"copy","offset":-1,"when":{"extra":false,"ultimate":false},"keepEnergy":false,"temporary":true}
 ```
+
+## 选择复制目标、预备牌和附魔
+
+R114 的 P-01 已有新证据。本机 work/card-markers/source/configs__card_enchant_config.lua 包含 10001 至 10017 的表项，10010 为分维。视觉映射见本地 R116_CARD_ART_MARKERS_HANDOFF.md。费用、不合牌和不加激情依据本机 FightCardDataHelper.lua 的 NotCostPointEnchantsList、NotCombineEnchantsList 和 NotAddExPointEnchantsList。表项存在不能证明每种附魔的战斗效果。
+
+下例中的技能编号由角色包指定。选牌时打开普通咒语列表，取消不入队。引擎验证当前手牌位置、拥有者、技能和普通牌资格，保存快照。按行动结算时的规则生成副本，下一次补牌时发放。copies 为 1 至 64，每局待发队列上限 128。enchant 改写副本附魔，未指定时遵循 keepEnchants。
+
+```json
+[
+  {"on":"cast","op":"copy","skill":701,"select":"ordinary","copies":3,"temporary":true,"enchant":10010},
+  {"on":"cast","op":"nextAP","skill":701,"amount":1}
+]
+```
+
+当前 3139 包用这两个操作接入仪式。nextAP 在下回合发牌时计入在场角色行动点，遵循已锁定行动不重排的本地约定。原版预备牌上的灵光、额外标记保留和多重附魔替换顺序尚未逐项实测。界面用文字提示分维，未替代专用视觉资源。
+
+## 每段伤害与整牌击杀
+
+- afterDamage 对来源、receivedDamage 对受击者触发。when 可筛选 damageKind（primary、additional、periodic、reflection）、damageType（reality、mental、genesis）、critical、hpLost、absorbed。后两项判断是否实际扣血及是否吸收，允许完全被盾抵消的命中。critical 作为事件名仍是整次攻击暴击触发。
+- actionDamage 逐段给出 skill、source、recipient、kind、index、segment 和 rawAmount、rawAbsorbed、rawLoss、rawExcess。击杀事件取最终扣血段的来源和技能，damageIndex 对应本次结算的账本。回合起止和即兴行动另建账本。
+- 反弹按效果持有者攻击计算本源伤害，归属受击者。当前只实现表中 303#0 的持有者攻击倍率语义。下例为一次性反弹，不反复触发反弹，未把其他属性倍率或施加者面板折算成同一效果。
+
+```json
+{"id":901,"group":901,"turns":2,"count":1,"category":"counter","trigger":"attacked","rebound":1.0,"negative":false,"modifiers":{}}
+```

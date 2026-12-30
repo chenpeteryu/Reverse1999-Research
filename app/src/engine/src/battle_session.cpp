@@ -154,6 +154,45 @@ void ScheduleFollowUps(Frame& frame, const Rules& rules, bool ally, const Action
     frame.insertedThisRound+=static_cast<unsigned>(extra.size());
 }
 
+void ResetLedger(World& world)
+{
+    world.mechanics["actionDamage"]=Json::array();
+    world.mechanics["lastSource"]=Json::object();
+}
+
+void RecordDamage(Frame& frame,const Events& events,std::size_t start,std::int64_t skill)
+{
+    auto& data=frame.world.mechanics;
+    for (std::size_t n=start;n<events.size();++n)
+    {
+        const auto& event=events[n];
+        if (event.value("type","")!="damage" || !event.contains("recipient") || !event.contains("source")) continue;
+        auto& ledger=data["actionDamage"];
+        ledger.push_back(event);
+        ledger.back().erase("calculation");
+        ledger.back()["segment"]=frame.segment;
+        ledger.back()["index"]=ledger.size()-1;
+        ledger.back()["skill"]=event.value("skill",skill);
+        if (event.value("rawLoss",event.value("gross",0.0)-event.value("absorbed",0.0)-event.value("excess",0.0))>0)
+            data["lastSource"][event.at("recipient").get<std::string>()]=ledger.size()-1;
+    }
+}
+
+void ReportKills(World& world,const Rules& rules,Events& events)
+{
+    const auto& sources=world.mechanics.at("lastSource");
+    for (const auto& lost:world.battle.entities)
+    {
+        if (!lost.dead || !lost.inList || lost.listType!="normal" || !sources.contains(lost.entityId)) continue;
+        const auto& hit=world.mechanics.at("actionDamage").at(sources.at(lost.entityId).get<std::size_t>());
+        const auto source=hit.at("source").get<std::string>();
+        const auto skill=hit.at("skill").get<std::int64_t>();
+        events.push_back({{"type","kill"},{"source",source},{"recipient",lost.entityId},{"skill",skill},
+            {"periodic",hit.value("periodic",false)},{"kind",hit.value("kind","primary")},{"damageIndex",hit.at("index")}});
+        rules.Killed(world,source,lost.entityId,skill,events);
+    }
+}
+
 void Execute(Frame& frame, const Rules& rules, Events& events)
 {
     auto& world = frame.world;
@@ -181,8 +220,7 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
                 area["actions"].push_back({{"actor",item.actor},{"skill",item.skill},{"target",item.target},
                     {"ultimate",item.ultimate},{"extra",item.payload.value("extraAction",false)}});
             }
-            world.mechanics["actionDamage"]=Json::array();
-            world.mechanics["lastSource"]=Json::object();
+            ResetLedger(world);
         }
         bool resolved = false;
         if (!Present(world,action.actor,"") || rules.Controlled(world, action))
@@ -208,17 +246,7 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
                 rules.BeforeAction(world,action,events);
             }
             const bool done = rules.Resolve(world, action, frame.segment, events);
-            for (const auto& event:events)
-            {
-                if (event.value("type","")!="damage" || !event.contains("recipient") || !event.contains("source")) continue;
-                auto& ledger=world.mechanics["actionDamage"];
-                ledger.push_back(event);
-                ledger.back().erase("calculation");
-                ledger.back()["segment"]=frame.segment;
-                ledger.back()["index"]=ledger.size()-1;
-                if (event.value("rawLoss",event.value("gross",0.0)-event.value("absorbed",0.0)-event.value("excess",0.0))>0)
-                    world.mechanics["lastSource"][event.at("recipient").get<std::string>()]=event.at("source");
-            }
+            RecordDamage(frame,events,0,action.skill);
             resolved = done;
             if (!done)
             {
@@ -226,14 +254,7 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
                 return;
             }
         }
-        for (const auto& lost:world.battle.entities)
-        {
-            if (!lost.dead || !lost.inList || lost.listType!="normal") continue;
-            const auto source=world.mechanics.at("lastSource").value(lost.entityId,"");
-            if (source.empty()) continue;
-            events.push_back({{"type","kill"},{"source",source},{"recipient",lost.entityId},{"skill",action.skill}});
-            rules.Killed(world,source,lost.entityId,events);
-        }
+        ReportKills(world,rules,events);
         ++frame.cursor;
         frame.segment = 0;
         if (Settle(frame, events))
@@ -258,7 +279,14 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
     }
     if (ally)
     {
+        const auto first=events.size();
         rules.AfterAllies(world,events);
+        if (std::any_of(events.begin()+first,events.end(),[](const auto& event){return event.value("type","")=="damage";}))
+        {
+            ResetLedger(world);
+            RecordDamage(frame,events,first,0);
+            ReportKills(world,rules,events);
+        }
         Settle(frame,events);
     }
     frame.phase = ally ? Phase::Enemies : Phase::End;
@@ -278,7 +306,10 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
             return;
         }
         frame.insertedThisRound=0;
+        ResetLedger(world);
         rules.Begin(world, events);
+        RecordDamage(frame,events,0,0);
+        ReportKills(world,rules,events);
         Settle(frame, events);
         if (CheckElimination(frame, events)) return;
         Require(world.reactions.size()<=64,"ACTION_CHAIN_LIMIT");
@@ -313,7 +344,10 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
         Execute(frame, rules, events);
         break;
     case Phase::End:
+        ResetLedger(world);
         rules.End(world, events);
+        RecordDamage(frame,events,0,0);
+        ReportKills(world,rules,events);
         Settle(frame, events);
         if (CheckElimination(frame, events)) return;
         Require(world.battle.round < INT_MAX, "ROUND_OVERFLOW");
@@ -360,6 +394,7 @@ Draft PlanCards(World& world, const Json& operations, const CardRuleTable& cards
             result.actions.push_back(
                 {op.belongToEntityId, op.skillId, op.toId.value_or(""), info != nullptr && info->isBigSkill,
                  operations.at(i)});
+            result.actions.back().selected=op.selected;
             result.actions.back().played=op.played;
             result.actions.back().payload.erase("extraAction");
             result.actions.back().payload.erase("autoTarget");

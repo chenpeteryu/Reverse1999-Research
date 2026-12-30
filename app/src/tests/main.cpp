@@ -280,6 +280,52 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 mechanics::Unit(w,"ally-2").exPoint=5;
                 const Action cast{"ally-2",30530131,"enemy-1",true};
                 const Action normal{"ally-1",30660111,"enemy-1",false};
+                {
+                    auto reflected=w;
+                    Events hits;
+                    auto& defender=mechanics::Unit(reflected,"enemy-1");
+                    const re1999::Json counter={{"id",901},{"group",901},{"turns",2},{"count",1},{"negative",false},
+                        {"trigger","attacked"},{"category","counter"},{"rebound",1.0},{"modifiers",re1999::Json::object()}};
+                    Check(mechanics::BuffTable::Valid(counter),"rebound definition");
+                    mechanics::Buffs::Apply({reflected,hits},{"enemy-2",901},defender,counter);
+                    rules->Resolve(reflected,normal,0,hits);
+                    int reflectedHits=0,additional=0;
+                    for (const auto& hit:hits)
+                    {
+                        if (hit.value("kind","")=="reflection" && hit.at("source")=="enemy-1" &&
+                            hit.at("recipient")=="ally-1" && hit.at("skill")==901) ++reflectedHits;
+                        if (hit.value("kind","")=="additional" && hit.at("category")=="genesis") ++additional;
+                    }
+                    Check(reflectedHits==1 && additional==1,"one reflection per attack with extra genesis, credited to holder");
+                }
+                if (engine.Content().characters.contains("character.3139") &&
+                    !engine.Content().characters.at("character.3139").definition.value("battleRules",re1999::Json::array()).empty())
+                {
+                    auto package=BuildWorldFromContent(engine.Content(),"stage.10805",{"character.3139","character.37"});
+                    auto printer=CreateStage10805(package,engine.Content());
+                    if (!printer) { Check(false,"copy rule load"); return; }
+                    auto& pw=package.world;
+                    printer->Begin(pw,log);
+                    pw.battle.entities.front().exPoint=5;
+                    pw.battle.hand={{"ally-1",31390131},{"ally-2",30660111}};
+                    const re1999::Json op={{"operType",2},{"param1",1},{"toId","ally-1"},{"copyIndex",2},
+                        {"copySkill",30660111},{"copyOwner","ally-2"}};
+                    const auto chosen=printer->Plan(pw,re1999::Json::array({op}));
+                    Check(chosen.actions.at(0).selected.has_value(),"ordinary selection locked");
+                    printer->Resolve(pw,chosen.actions.front(),0,log);
+                    Check(pw.nextHand.size()==3,"three prepared cards");
+                    pw.battle.hand.clear();
+                    pw.battle.round=2;
+                    printer->Begin(pw,log);
+                    Check(pw.battle.actPoint==3 && pw.nextHand.empty(),"next round AP and delivery");
+                    Check(std::count_if(pw.battle.hand.begin(),pw.battle.hand.end(),[](const auto& c){
+                        return c.tempCard && c.uid=="ally-2" && HasEnchant(c,10010);
+                    })==3,"enchanted copies cannot merge");
+                    const auto playCopy=printer->Plan(pw,re1999::Json::array({{{"operType",2},{"param1",1},{"toId","enemy-1"}}}));
+                    const auto before=pw.battle.entities.at(1).exPoint;
+                    printer->Resolve(pw,playCopy.actions.front(),0,log);
+                    Check(playCopy.remaining==3 && pw.battle.entities.at(1).exPoint==before,"copy no AP or moxie");
+                }
                 auto snapshot=w;
                 const auto& caster=snapshot.battle.entities.front();
                 snapshot.mechanics["actionArea"]={{"cursor",1},{"actions",re1999::Json::array({

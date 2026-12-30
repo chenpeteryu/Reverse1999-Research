@@ -30,7 +30,9 @@ struct BuffTable
     static bool Valid(const Json& row)
     {
         if (!row.is_object() || !row.contains("modifiers") || !row.at("modifiers").is_object() ||
-            (row.at("modifiers").empty() && !row.contains("featureTypes"))) return false;
+            (row.at("modifiers").empty() && !row.contains("featureTypes") && !row.contains("rebound"))) return false;
+        if (row.contains("rebound") && (!row.at("rebound").is_number() || row.at("rebound")<=0 ||
+            row.value("category","")!="counter" || row.value("trigger","")!="attacked")) return false;
         if (row.contains("dispellable") && !row.at("dispellable").is_boolean()) return false;
         if (row.contains("typeId") && !row.at("typeId").is_number_integer()) return false;
         if (row.contains("category"))
@@ -67,7 +69,7 @@ struct BuffTable
         {
             const auto& t=row.at("trigger");
             if (!t.is_string() || (t!="controlBlocked" && t!="cast" && t!="critical" &&
-                t!="damaged" && t!="roundStart" && t!="kill")) return false;
+                t!="attacked" && t!="damaged" && t!="roundStart" && t!="kill")) return false;
             if (t=="controlBlocked" && (!row.contains("featureTypes") ||
                 std::find(row.at("featureTypes").begin(),row.at("featureTypes").end(),"ControlImmune")==row.at("featureTypes").end())) return false;
         }
@@ -272,7 +274,7 @@ struct Buffs
             {"instance",instance},{"name",row.value("name","")},{"stacking",mode},
             {"target",target.entityId},{"left",turns},{"count",row.value("count",0)},{"trigger",row.value("trigger","")},{"positive",!negative},
             {"category",category},{"dispellable",row.value("dispellable",true)},
-            {"featureTypes",row.value("featureTypes",Json::array())},{"typeId",row.value("typeId",Json())},
+            {"featureTypes",row.value("featureTypes",Json::array())},{"typeId",row.value("typeId",Json())},{"rebound",row.value("rebound",0.0)},
             {"negative",negative},{"modifiers",row.at("modifiers")}});
         ctx.events.push_back({{"type","status"},{"mark",marks.back()}});
     }

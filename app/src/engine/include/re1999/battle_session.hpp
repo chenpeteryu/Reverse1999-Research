@@ -13,6 +13,7 @@ struct Action
     std::string target; // empty for untargeted actions
     bool ultimate = false;
     Json payload = Json::object();
+    std::optional<CardState> selected;
     std::optional<CardState> played;
 };
 
@@ -79,7 +80,7 @@ struct Rules
     virtual ~Rules() = default;
     virtual void Begin(World&, Events&) const = 0;
     virtual void BeforeAction(World&,const Action&,Events&) const {}
-    virtual void Killed(World&,const std::string&,const std::string&,Events&) const {}
+    virtual void Killed(World&,const std::string&,const std::string&,std::int64_t,Events&) const {}
     virtual std::vector<Action> EnemyChoices(const World&, const std::vector<Action>& planned) const = 0;
     virtual Draft Plan(World&, const Json& operations) const = 0;
     virtual bool Controlled(const World&, const Action&) const = 0;
