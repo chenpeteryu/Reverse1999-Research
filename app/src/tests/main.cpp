@@ -1,6 +1,7 @@
 #include "re1999/battle_session.hpp"
 #include "re1999/battle_statistics.hpp"
 #include "re1999/stage10805.hpp"
+#include "re1999/mechanics/registry.hpp"
 #include "re1999/local_match.hpp"
 #include "re1999/round_request.hpp"
 #include "re1999/engine.hpp"
@@ -185,6 +186,42 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
         const auto& world = real.world;
         {
             using namespace re1999::battle::local;
+            {
+                struct Probe : mechanics::Module
+                {
+                    static void Round(mechanics::Context ctx) { ctx.world.mechanics["probe"]=true; }
+                };
+                auto sample=world;
+                Events log;
+                mechanics::Pipeline<Probe>::Round({sample,log});
+                Check(sample.mechanics.value("probe",false) && !world.mechanics.contains("probe"),
+                      "modules: custom hook isolated by world");
+                mechanics::Roster roster{{"character.37",{}}};
+                mechanics::RefreshSources(sample,log,roster);
+                mechanics::Modules::Loss(sample,3000,false);
+                Check(!sample.mechanics.contains("bloodEarned"),"modules: locked without source");
+                roster.at("character.37").insert(31250141);
+                mechanics::RefreshSources(sample,log,roster);
+                mechanics::Modules::Loss(sample,1000,true);
+                sample.battle.entities.front().dead=true;
+                mechanics::RefreshSources(sample,log,roster);
+                mechanics::Modules::Loss(sample,2700,false);
+                Check(sample.mechanics.value("bloodEarned",0)==1 && sample.mechanics.value("bloodRemainder",-1.0)==0,
+                      "modules: weighted loss and persistent unlock");
+                auto& unit=sample.battle.entities.front();
+                sample.mechanics["circle"]={{"id",10002},{"team","ally"}};
+                sample.mechanics["used"]=4;
+                sample.mechanics["improvBonus"]=.2;
+                const Action note{"ally-1",2240002,"",false};
+                Hit strike;
+                mechanics::Modules::Modify({sample.mechanics,unit,unit,note,0,true,true},strike);
+                Check(strike.rate==2.6 && strike.bonus==.4,"modules: shared rate and additive field");
+                auto eye=world;
+                roster.at("character.37")={31550140};
+                mechanics::StartTeam(eye,log,roster);
+                mechanics::StartTeam(eye,log,roster);
+                Check(eye.mechanics.value("eye",0)==4,"modules: entry once per match");
+            }
             Hit h;
             h.attack = 100.5; h.defense = 100; h.penetration = .25; h.defenseDown = .5;
             Check(h.Calculate() == 63, "stage: fractional defense");

@@ -1,6 +1,7 @@
 #include "re1999/stage10805.hpp"
 #include "re1999/local_rules.hpp"
 #include "re1999/support.hpp"
+#include "re1999/mechanics/registry.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -54,29 +55,6 @@ double Hit::Calculate() const
     return positive(base)*positive(rate)*factors*positive(critical)*positive(finalFactor)*positive(periodicFactor);
 }
 
-int Eureka(const EntityRuntime& u)
-{
-    auto it=u.powerInfos.find(1);
-    return it==u.powerInfos.end()?0:static_cast<int>(it->second.num);
-}
-
-bool ChangeEureka(World& w,EntityRuntime& u,int delta,Events& events,const char* reason)
-{
-    if (!delta || !u.powerInfos.contains(1) || u.dead || !u.inList || u.listType!="normal") return false;
-    auto& p=u.powerInfos.at(1);
-    const auto before=p.num;
-    if (before+delta<0) return false;
-    p.num=std::min(p.max,before+delta);
-    const auto spent=std::max<std::int64_t>(0,before-p.num);
-    auto& d=w.mechanics;
-    const bool convert=spent>0 && u.team=="ally" && d.value("inspire",false);
-    if (convert) d["pool"]=d.value("pool",0)+spent;
-    events.push_back({{"type","powerChange"},{"powerId",1},{"actor",u.entityId},{"reason",reason},
-        {"before",before},{"after",p.num},{"max",p.max},{"delta",p.num-before},
-        {"overflow",before+delta-p.num},{"inspiration",convert?spent:0}});
-    return p.num!=before;
-}
-
 int HandLimit(int front, bool reserve)
 {
     switch (front)
@@ -96,22 +74,10 @@ constexpr int ritual = 30660131;
 constexpr int enemyRitual = 222000331;
 constexpr int follow = 30660181;
 
-bool Active(const EntityRuntime& u)
-{
-    return u.inList && !u.dead && u.listType == "normal";
-}
-
-EntityRuntime& Unit(World& w, const std::string& id)
-{
-    for (auto& u : w.battle.entities) if (u.entityId == id) return u;
-    throw std::runtime_error("MISSING_UNIT");
-}
-
-std::size_t Pick(World& w, std::size_t count)
-{
-    if (!count) throw std::runtime_error("EMPTY_POOL");
-    return std::uniform_int_distribution<std::size_t>(0, count - 1)(w.random);
-}
+using mechanics::Active;
+using mechanics::Unit;
+using mechanics::Pick;
+using mechanics::Modules;
 
 int Extra(const EntityRuntime& u)
 {
@@ -146,12 +112,7 @@ Attributes Effects(const World& w,const std::string& id)
 
 double TeamCrit(const World& w,const EntityRuntime& actor)
 {
-    const auto& data=w.mechanics;
-    const auto field=data.value("circle",Json::object());
-    const bool active=field.value("team","")==actor.team && field.value("id",0)==10006;
-    const double glow=actor.team=="ally" && data.value("mode","")=="glow" ?
-        std::min(.375,std::floor(data.value("glowBeforeDecay",0.0)*.5)/1000) : 0;
-    return (active ? .40 : 0)+glow;
+    return Modules::Crit(w.mechanics,actor);
 }
 
 Hit Periodic(const World& w,const std::string& source,const std::string& target,double base,double rate)
@@ -186,16 +147,6 @@ void ApplyMark(World& w, Events& events, const Action& a, const EntityRuntime& u
     events.push_back({{"type","status"},{"mark",marks.back()}});
 }
 
-void Blood(World& w, double lost, bool attacked)
-{
-    auto& d=w.mechanics;
-    if (d.value("mode","")!="blood") return;
-    const double total=d.value("bloodRemainder",0.0)+lost*(attacked ? .30 : 1);
-    const int gain=static_cast<int>(total/3000);
-    d["bloodRemainder"]=total-3000.0*gain;
-    d["bloodEarned"]=d.value("bloodEarned",0)+gain;
-}
-
 double Shield(World& w, EntityRuntime& u, double damage)
 {
     double best=0, remaining=0;
@@ -209,27 +160,6 @@ double Shield(World& w, EntityRuntime& u, double damage)
     }
     u.shieldValue=static_cast<std::int64_t>(std::floor(remaining));
     return std::min(best,damage);
-}
-
-void Ignite(World& w, const Action& action, const EntityRuntime& target, double panel)
-{
-    auto& d=w.mechanics;
-    const auto group=action.skill/10;
-    const auto rank=action.skill%10;
-    const bool halo=group==3134011;
-    const int layers=group==3127011 ? (rank==1?3:rank==2?5:8) : group==3127013 ? 4 :
-        group==3139011 ? (rank==3?3:2) : group==3158011 ? (rank==1?8:rank==2?10:12) :
-        halo ? (rank==1?4:rank==2?6:10) : 0;
-    if (!layers || target.team!="enemy") return;
-    auto& status=d[halo?"halo":"burn"][target.entityId];
-    const int old=status.is_null()?0:status.value("layers",0);
-    const auto count=std::count_if(w.battle.entities.begin(),w.battle.entities.end(),
-        [](const auto& u){return Active(u)&&u.team=="enemy";});
-    if (halo && old>=20 && count>1) return;
-    if (!old) status={{"source",action.actor},{"attack",panel}};
-    status["layers"]=std::min(30,old+layers);
-    if (d.value("mode","")=="glow" && count>0)
-        d["glow"]=d.value("glow",0.0)+5.0*layers/static_cast<double>(count);
 }
 
 void Heal(World& w, Events& events, const std::string& source, EntityRuntime& target,
@@ -338,136 +268,21 @@ class StageRules final : public LocalRulesBase
         const auto it=levels_.find(id);
         return it==levels_.end()?0:it->second;
     }
-    int SixCost() const
-    {
-        const int level=Level("character.3079");
-        return level>=5?4:level>=1?5:6;
-    }
 
 
     std::map<std::string,std::set<int>> passive_;
     std::map<int,int> circles_;
 
-    void RefreshSources(World& w, Events& events) const
-    {
-        auto& d=w.mechanics;
-        std::set<std::string> modes;
-        // Activation belongs to this battle. Re-scan for new unlocks and live bonuses only.
-        const auto unlocked=d.value("mode","");
-        bool inspire=d.value("inspire",false), extended=false;
-        double teamMax=0;
-        for (const auto& u:w.battle.entities)
-        {
-            if (!Active(u) || u.team!="ally") continue;
-            teamMax+=static_cast<double>(u.maxHp);
-            const auto& p=passive_.at(u.characterId);
-            if (p.contains(31200142)||p.contains(31250141)||p.contains(31260141)||p.contains(31610140)||p.contains(31670140))
-                modes.insert("blood");
-            if (p.contains(31270141)||p.contains(31340140)||p.contains(31390140)||p.contains(31580141))
-                modes.insert("glow");
-            if (p.contains(31550140)||p.contains(31590140)) modes.insert("eye");
-            if (p.contains(31080141)||p.contains(31130141)||p.contains(31170141)||p.contains(31410141)) inspire=true;
-            extended |= p.contains(31410141);
-        }
-        if (!unlocked.empty()) modes.insert(unlocked);
-        const bool conflict=modes.size()>1;
-        if (conflict && !d.value("resourceConflict",false))
-            events.push_back({{"type","unverified"},{"reason","EXCLUSIVE_TEAM_RESOURCES"}});
-        d["resourceConflict"]=conflict;
-        if (unlocked.empty()) d["mode"]=modes.size()==1 ? *modes.begin() : "";
-        d["inspire"]=inspire;
-        d["noteLimit"]=extended ? 8 : 5;
-        if (d["mode"]=="blood") d["teamMaxHp"]=teamMax;
-        if (!inspire)
-        {
-            for (auto& card:w.battle.hand) card.energy=0;
-            d.erase("pool");
-            d.erase("lastPlayer");
-            d["used"]=0;
-            d["extraNotes"]=0;
-        }
-    }
-
-    void StartTeam(World& w, Events& events) const
-    {
-        RefreshSources(w,events);
-        auto& d=w.mechanics;
-        for (auto& u:w.battle.entities)
-        {
-            if (!Active(u)||u.team!="ally") continue;
-            const auto& p=passive_.at(u.characterId);
-            if (!d["entered"].contains(u.entityId))
-            {
-                d["entered"][u.entityId]=true;
-                if (u.powerInfos.contains(1))
-                {
-                    auto& power=u.powerInfos.at(1);
-                    int bonus=0;
-                    if (p.contains(30790141)||p.contains(30650141)||p.contains(31080141)) bonus=1;
-                    if (p.contains(31050143)||p.contains(31130141)) bonus=2;
-                    if (p.contains(31410142)) bonus=5;
-                    if (bonus)
-                    {
-                        power.max+=bonus;
-                        events.push_back({{"type","powerMaxAdd"},{"actor",u.entityId},{"powerId",1},{"delta",bonus},{"max",power.max}});
-                    }
-                    if (p.contains(30650161)) ChangeEureka(w,u,1,events,"entry");
-                    if (p.contains(30740141)) ChangeEureka(w,u,2,events,"entry");
-                    if (p.contains(31170143)) ChangeEureka(w,u,4,events,"entry");
-                }
-                if (d["mode"]=="eye" && p.contains(31550140)) d["eye"]=std::min(15,d.value("eye",0)+4);
-                if (p.contains(31080141)) d["pool"]=d.value("pool",0)+3;
-            }
-            if (p.contains(31130141)||p.contains(31080141)) ChangeEureka(w,u,4,events,"roundStart");
-            if (p.contains(30650161)) ChangeEureka(w,u,1,events,"roundStart");
-            if (p.contains(31410141) && u.powerInfos.contains(1))
-                ChangeEureka(w,u,static_cast<int>(u.powerInfos.at(1).max)-Eureka(u),events,"roundStart");
-        }
-        d["used"]=0;
-        d["extraNotes"]=0;
-        d["improvBonus"]=0.0;
-        if (d["mode"]=="glow")
-        {
-            d["glowBeforeDecay"]=d.value("glow",0.0);
-            d["glow"]=std::floor(d.value("glow",0.0)*.5);
-        }
-        if (d.contains("circle"))
-        {
-            const int left=d.at("circle").at("left").get<int>()-1;
-            if (left>0) d["circle"]["left"]=left;
-            else { events.push_back({{"type","fieldExpired"},{"field",d.at("circle")}}); d.erase("circle"); }
-        }
-    }
-
-    void Distribute(World& w) const
-    {
-        auto& d=w.mechanics;
-        std::vector<CardState*> choices;
-        for (auto& card:w.battle.hand)
-        {
-            card.energy=0;
-            if (card.skillId!=units_.at(Unit(w,card.uid).characterId).ultimate) choices.push_back(&card);
-        }
-        if (!d.value("inspire",false)) return;
-        int points=d.value("pool",0);
-        while (points>0 && !choices.empty())
-        {
-            auto& card=*choices[Pick(w,choices.size())];
-            ++card.energy;
-            --points;
-            if (card.energy>=d.value("noteLimit",5)) std::erase(choices,&card);
-        }
-        d["pool"]=points;
-    }
-
     void AfterAllies(World& w, Events& events) const override
     {
-        auto& d=w.mechanics;
-        RefreshSources(w,events);
-        if (!d.value("inspire",false)) return;
-        const int points=d.value("used",0);
-        if (!points) return;
-        const int count=1+(points>=20 ? 5 : points>=12 ? 3 : points>=6 ? 2 : points>=3 ? 1 : 0)+d.value("extraNotes",0);
+        mechanics::RefreshSources(w,events,passive_);
+        Modules::AfterAllies({w,events},[&](Action action,int points,int count) {
+            TeamAttack(w,events,action,points,count);
+        });
+    }
+
+    void TeamAttack(World& w,Events& events,const Action& action,int points,int count) const
+    {
         double members=0;
         Json panel=Json::object();
         Attributes average;
@@ -492,7 +307,7 @@ class StageRules final : public LocalRulesBase
         const double roll=std::generate_canonical<double,53>(w.random);
         for (int i=0;i<count;++i)
         {
-            Action note{d.at("lastPlayer").get<std::string>(),2240002,"",false};
+            auto note=action;
             auto legal=Targets(w,note);
             if (legal.empty()) break;
             note.target=legal[Pick(w,legal.size())];
@@ -582,7 +397,7 @@ public:
             const auto& stats=units_.at(u.characterId).stats;
             if (stats.contains("modifiers")) data["attributes"][u.entityId]=stats.at("modifiers");
         }
-        StartTeam(w,events);
+        mechanics::StartTeam(w,events,passive_);
         // Snapshot order is insertion order. Check the turn limit in Session before ticking.
         if (!data.contains("timed")) data["timed"] = Json::array();
         auto& timed = data.at("timed");
@@ -679,8 +494,10 @@ public:
         std::vector<std::string> owners;
         CombineAdjacentCards(b.hand, Cards(), &owners);
         for (const auto& id : owners) Gain(Unit(w, id));
-        RefreshSources(w,events);
-        Distribute(w);
+        mechanics::RefreshSources(w,events,passive_);
+        Modules::Deal(w,[&](const CardState& card) {
+            return card.skillId==units_.at(Unit(w,card.uid).characterId).ultimate;
+        });
     }
 
     Draft Plan(World& w, const Json& ops) const override
@@ -752,10 +569,7 @@ public:
         const bool hero = !shared && actor.characterId == "character.37";
         const auto out=team ? *team : Effects(w,a.actor);
         const auto& atk = shared ? *shared : units_.at(actor.characterId).stats;
-        const auto field=data.value("circle",Json::object());
-        const int friendly=field.value("team","")==actor.team ? field.value("id",0) : 0;
         const auto lost=1-Hp(w,actor)/static_cast<double>(actor.maxHp);
-        const double bloodBonus=friendly==10004 ? std::min(8.0,std::floor(lost*10))*.05 : 0.0;
         const bool mental = mental_.at(static_cast<int>(a.skill));
         auto targets = Targets(w, a);
         const bool dual = (a.skill >= 30660121 && a.skill <= 30660123) || dual_.contains(static_cast<int>(a.skill));
@@ -792,20 +606,17 @@ public:
             Hit hit;
             hit.attack = panel;
             hit.defense = in.Stat(def,mental ? "mdefense" : "defense");
-            hit.rate = shared ? 2.0+.15*data.value("used",0) : rates_.at(skill);
+            hit.rate = shared ? 0.0 : rates_.at(skill);
             hit.defenseDown=std::min(1.0,in.Get(mental?"mentalDown":"realityDown")+(mental ? 0 : Modifier(w,id,30209000)));
             hit.penetration=std::min(1.0,out.Get("penetration")+Modifier(w,a.actor,30239006));
             hit.power=out.Power(a.ultimate,skill==follow || shared!=nullptr);
             if (advantage) hit.restraint=std::max(0.0,1.30+out.Get("restraint")+in.Get("restraintTaken"));
             hit.finalFactor=out.independent*in.independent*std::max(0.0,1+out.Get("finalDamage")-in.Get("finalReduction"));
             hit.bonus = (atk.value("addDmg", 0.0) - def.value("dropDmg", 0.0)) / 1000
-                + (friendly==10002 ? (mental ? .2 : .4) : 0)+bloodBonus
-                - (field.value("team","")==victim.team && field.value("id",0)==10004 ? .2 : 0)
                 + Modifier(w,a.actor,30239000) - Modifier(w,id,30239000)
                 + Modifier(w,id,30209000) - (sturdy ? 0.25 : 0)
                 +out.Get("damage")-in.Get("reduction")+in.Get("taken")+out.Get(mental?"mental":"reality");
-            if (shared) hit.bonus+=data.value("improvBonus",0.0);
-            if (skill==31410131) hit.power+=.15*Eureka(actor);
+            Modules::Modify({data,actor,victim,a,lost,mental,shared!=nullptr},hit);
             if (skill==30830131 && targets.size()<3)
                 hit.rate+=(3-targets.size())*(Level(actor.characterId)>=1?1.5:1.0);
             if (!shared && actor.characterId=="character.3079")
@@ -822,7 +633,7 @@ public:
                 if (passive_.at(actor.characterId).contains(30790142)) hit.bonus+=.08;
                 if (!kinds.empty() && passive_.at(actor.characterId).contains(30790141))
                     hit.bonus+=level>=2?.24:.16;
-                if (skill==30790131 && Eureka(actor)>=SixCost())
+                if (skill==30790131 && Eureka(actor)>=mechanics::Power::SixCost(level))
                     hit.rate+=(level>=4?1.25:level>=1?1.0:.75)*
                         static_cast<double>(std::min<std::size_t>(level>=5?6:4,kinds.size()));
             }
@@ -830,13 +641,13 @@ public:
 
             auto& balances = data["hp"];
             double hp = balances.contains(id) ? balances.at(id).get<double>() : static_cast<double>(victim.currentHp);
-            Ignite(w,a,victim,panel);
+            Modules::OnHit(w,a,victim,panel);
             const auto deal = [&](const Hit& resolved, const std::string& category, const std::string& source, bool isCrit) {
                 const double amount=resolved.Calculate();
                 const double absorbed=Shield(w,victim,amount);
                 const double lost=std::min(hp,amount-absorbed);
                 const double excess=amount-absorbed-lost;
-                if (victim.team=="ally") Blood(w,lost,true);
+                if (victim.team=="ally") Modules::Loss(w,lost,true);
                 hp-=lost;
                 Amount{Amount::Kind::Damage, source, id, category, static_cast<std::int64_t>(std::floor(amount)),
                        static_cast<std::int64_t>(std::floor(absorbed)),static_cast<std::int64_t>(std::floor(excess))}.Emit(events);
@@ -897,15 +708,9 @@ public:
     bool Resolve(World& w, const Action& a, std::size_t, Events& events) const override
     {
         auto& actor = Unit(w, a.actor);
-        const bool hero = actor.characterId == "character.37";
         auto& data = w.mechanics;
-        RefreshSources(w,events);
-        const int noted=actor.team=="ally" && data.value("inspire",false) ? a.payload.value("inspiration",0) : 0;
-        if (noted>0)
-        {
-            data["used"]=data.value("used",0)+noted;
-            data["lastPlayer"]=a.actor;
-        }
+        mechanics::RefreshSources(w,events,passive_);
+        Modules::Cast({w,events},actor,a);
         if (a.ultimate)
         {
             const int cost = units_.at(actor.characterId).limit;
@@ -940,7 +745,7 @@ public:
                     if (!Active(u)||u.team!=actor.team||(skill!=30880131 && u.entityId!=a.actor)) continue;
                     const double hp=Hp(w,u);
                     const double loss=hp*(skill==30880131?.2:.1);
-                    Blood(w,loss,false);
+                    Modules::Loss(w,loss,false);
                     data["hp"][u.entityId]=hp-loss;
                     u.currentHp=static_cast<std::int64_t>(std::floor(hp-loss));
                     events.push_back({{"type","hpLoss"},{"target",u.entityId},{"amount",loss}});
@@ -969,12 +774,7 @@ public:
             else if (circle || skill/10==3127012 || support.target!=Support::None || skill/10==3113012)
                 events.push_back({{"type","cast"},{"actor",a.actor},{"skill",a.skill}});
             else events.push_back({{"type","unverified"},{"actor",a.actor},{"skill",a.skill},{"reason","EFFECT_NOT_IMPLEMENTED"}});
-            if (circle)
-            {
-                if (data.contains("circle")) events.push_back({{"type","fieldReplaced"},{"field",data.at("circle")}});
-                data["circle"]={{"id",circle},{"source",a.actor},{"team",actor.team},{"left",3}};
-                events.push_back({{"type","field"},{"field",data.at("circle")}});
-            }
+            if (circle) mechanics::Field::Place({w,events},a,actor,circle);
             const int group=skill/10;
             if (group==3079011 && Eureka(actor)<=4) ChangeEureka(w,actor,skill%10,events,"law");
             if (group==3079012)
@@ -985,57 +785,18 @@ public:
             }
             else if (support.target!=Support::None)
                 ApplySupport(w,events,a,units_.at(actor.characterId).stats,support,roll);
-            if (skill==30790131) ChangeEureka(w,actor,-SixCost(),events,"ritual");
-            if (skill==30650131 || group==3084012) ChangeEureka(w,actor,2,events,"skill");
-            if (skill==30840131) ChangeEureka(w,actor,3,events,"ritual");
-            if (skill==30740131)
-            {
-                for (auto& u:w.battle.entities)
-                    if (Active(u) && u.team==actor.team && u.entityId!=a.actor) ChangeEureka(w,u,1,events,"allyRitual");
-                ChangeEureka(w,actor,4,events,"ritual");
-            }
-            const bool plusHit=group==3113011 || group==3108011 || group==3117011 || group==3141011;
-            const bool plusDamage=group==3108012 || group==3141012;
-            if ((plusHit || plusDamage || group==3113012) && ChangeEureka(w,actor,-2,events,"skill"))
-            {
-                if (plusHit) data["extraNotes"]=data.value("extraNotes",0)+1;
-                if (plusDamage) data["improvBonus"]=data.value("improvBonus",0.0)+.20;
-                if (passive_.at(actor.characterId).contains(31130143) && Pick(w,4)==0)
-                    ChangeEureka(w,actor,1,events,"refund");
-            }
         }
-        if (hero && a.skill!=follow) ChangeEureka(w,actor,a.skill==ritual?(Level(actor.characterId)>=5?5:Level(actor.characterId)>=3?4:3):1,events,"cast");
-        if (a.payload.value("extraAction",false))
-            for (auto& u:w.battle.entities)
-                if (u.team==actor.team && u.entityId!=a.actor && u.characterId=="character.37")
-                    ChangeEureka(w,u,1,events,"allyExtra");
+        Modules::Finish({w,events},actor,a,passive_.at(actor.characterId),Level(actor.characterId));
         CheckFollow(w,events);
-        RefreshSources(w,events);
+        mechanics::RefreshSources(w,events,passive_);
         std::erase_if(w.battle.hand, [&](const auto& card) { return Unit(w, card.uid).dead; });
         return true;
     }
 
     void End(World& w, Events& events) const override
     {
-        for (auto& card:w.battle.hand) card.energy=0;
+        Modules::End({w,events},passive_);
         auto& d=w.mechanics;
-        bool qualifying=false;
-        for (const auto& u:w.battle.entities)
-        {
-            if (!Active(u)||u.team!="ally") continue;
-            std::set<int> kinds;
-            for (const auto& mark:d.at("timed"))
-                if (mark.at("target")==u.entityId && (mark.value("positive",false) ||
-                    mark.at("id")==30239000 || mark.at("id")==30239006 || mark.at("id")==5022 || mark.at("id")==600101))
-                    kinds.insert(mark.at("id").get<int>());
-            if (d.contains("sturdy") && d.at("sturdy").value(u.entityId,0)>0) kinds.insert(302);
-            if (d.contains("insight") && d.at("insight").value(u.entityId,0)>0) kinds.insert(306601311);
-            if (kinds.size()>=4) qualifying=true;
-        }
-        if (qualifying)
-            for (auto& u:w.battle.entities)
-                if (u.team=="ally" && passive_.at(u.characterId).contains(30790141))
-                    ChangeEureka(w,u,Level(u.characterId)>=2?2:1,events,"fourBuffs");
         for (const auto key:{"burn","halo"})
         {
             if (!d.contains(key)) continue;

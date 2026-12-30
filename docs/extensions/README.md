@@ -1,5 +1,7 @@
 # r89 附加功能实现索引
 
+> **r102**　[战斗机制扩展指南与示例](../R102_MECHANICS.md)。新机制在 mechanics 下编写头文件并注册，角色包通过被动编号启用。
+
 > **r92**　app/web/index.html、app/web/js/app.js 统一编队入口。“进入战斗”调用 local_start，旧预览仅保留调试调用。app/tools/local_ui_regression.py 检查单一按钮，docs/ADDONS_R91.md 同步操作说明。独立 Release 窗口验证进入 select 且有手牌。
 
 > **r91 · 2026-12-29**　[扩展目录、模板和验收记录](../ADDONS_R91.md)。启动扫描 app/data/addons。当前 145 名角色中 37 保留专用规则，128 名支持部分直伤，16 名仅展示。已验证 37 和槲寄生混编进入训练场第二回合。下方单人限制为 r90 历史记录。
