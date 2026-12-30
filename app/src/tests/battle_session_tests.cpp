@@ -236,9 +236,29 @@ void TestBattleSession(void (*check)(bool, const std::string&), bool exportTrace
     check(next(fight).ok && fight.Advance(script, 1, Json::array({4,4})).ok, "two planned hits");
     check(next(fight).ok && fight.State().world.battle.entities.back().position == 1 &&
           !fight.State().world.battle.entities.back().isSub, "replace before elimination");
-    check(next(fight).events.at(0).at("type") == "retarget" && fight.State().reason == "enemy-empty",
+    check(next(fight).events.at(0).at("type") == "retarget" && fight.State().reason.empty() &&
+          !fight.State().world.battle.isFinish && next(fight).events.at(0).at("type") == "finished" &&
+          fight.State().reason == "enemy-empty",
           "second locked action despite AP change, target replacement, end before enemy");
 
+    struct Multi final : Script
+    {
+        bool Resolve(World& w,const Action&,std::size_t segment,Events& events) const override
+        {
+            for (auto& unit:w.battle.entities) if (unit.team=="enemy") unit.dead=true;
+            events.push_back({{"type",segment==0?"hit":"last-hit"}});
+            return segment==1;
+        }
+        std::vector<Action> FollowUps(const World&,const Action&,bool) const override
+        { throw std::runtime_error("follow-up after wipe"); }
+    } multi;
+    Session chain(Fixture(),77);
+    check(chain.Advance(multi,0).ok && chain.Advance(multi,1,Json::array({1,2})).ok &&
+          chain.Advance(multi,2).events.at(0).at("type")=="hit" &&
+          chain.Advance(multi,3).events.at(0).at("type")=="last-hit" &&
+          !chain.State().world.battle.isFinish && chain.State().cursor==1 &&
+          chain.Advance(multi,4).events.at(0).at("type")=="finished" &&
+          chain.State().cursor==1,"finish only before the next card, never between hits");
     Session bad(Fixture(), 77);
     check(next(bad).ok && bad.Advance(script, 1, Json::array({5})).ok, "unsupported fixture");
     const auto rng = bad.State().world.random;
@@ -248,7 +268,7 @@ void TestBattleSession(void (*check)(bool, const std::string&), bool exportTrace
 
     Session both(Fixture(), 77);
     check(next(both).ok && both.Advance(script, 1, Json::array({6})).ok && next(both).ok &&
-          both.State().reason == "both-empty", "simultaneous elimination");
+          both.State().reason.empty() && next(both).ok && both.State().reason == "both-empty", "simultaneous elimination");
     auto roster = Fixture();
     roster.battle.entities.front().position = 2;
     roster.battle.entities.back().team = "ally";

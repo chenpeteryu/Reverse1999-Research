@@ -47,6 +47,7 @@ struct Frame
     std::uint64_t revision = 0;
     std::string reason;
     unsigned insertedThisRound = 0;
+    bool pendingFollowUps = false;
 };
 
 using Events = std::vector<Json>;

@@ -56,7 +56,7 @@ void Finish(Frame& frame, Events& events, const char* reason)
 }
 
 // Called only after the action and its reactions have settled.
-void Settle(Frame& frame, Events& events)
+bool Settle(Frame& frame, Events& events)
 {
     auto& units = frame.world.battle.entities;
     std::vector<EntityRuntime*> vacancies;
@@ -65,6 +65,7 @@ void Settle(Frame& frame, Events& events)
     std::stable_sort(vacancies.begin(), vacancies.end(), [](const auto* a, const auto* b) {
         return a->position < b->position;
     });
+    bool unfilled = false;
     for (auto* slot : vacancies)
     {
         auto& lost = *slot;
@@ -72,13 +73,19 @@ void Settle(Frame& frame, Events& events)
             return unit.team == lost.team && unit.inList && !unit.dead && unit.listType == "sub";
         });
         lost.inList = false;
-        if (next == units.end()) continue;
+        if (next == units.end()) { unfilled = true; continue; }
         next->position = lost.position;
         next->isSub = false;
         next->listType = "normal";
         events.push_back({{"type", "replacement"}, {"out", lost.entityId}, {"in", next->entityId},
                           {"position", next->position}});
     }
+    return unfilled;
+}
+
+bool CheckElimination(Frame& frame, Events& events)
+{
+    const auto& units = frame.world.battle.entities;
     bool allies = false;
     bool enemies = false;
     for (const auto& unit : units)
@@ -89,6 +96,7 @@ void Settle(Frame& frame, Events& events)
     }
     if (!allies || !enemies)
         Finish(frame, events, !allies && !enemies ? "both-empty" : allies ? "enemy-empty" : "ally-empty");
+    return frame.phase == Phase::Finished;
 }
 
 std::size_t Pick(World& world, std::size_t count)
@@ -141,6 +149,14 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
     auto& world = frame.world;
     const bool ally = frame.phase == Phase::Allies;
     auto& queue = ally ? frame.allies : frame.enemies;
+    // Never finish between segments. Close the previous card before any
+    // follow-up, cancellation, target selection or side transition.
+    if (frame.segment == 0 && CheckElimination(frame, events)) return;
+    if (frame.pendingFollowUps)
+    {
+        frame.pendingFollowUps = false;
+        ScheduleFollowUps(frame,rules,ally,queue.at(frame.cursor-1));
+    }
     if (frame.cursor < queue.size())
     {
         auto& action = queue[frame.cursor];
@@ -172,8 +188,11 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
         }
         ++frame.cursor;
         frame.segment = 0;
-        Settle(frame, events);
-        if (frame.phase == Phase::Finished) return;
+        if (Settle(frame, events))
+        {
+            frame.pendingFollowUps = resolved;
+            return;
+        }
         if (resolved) ScheduleFollowUps(frame,rules,ally,action);
         if (frame.cursor < queue.size()) return;
     }
@@ -182,7 +201,6 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
     {
         rules.AfterAllies(world,events);
         Settle(frame,events);
-        if (frame.phase==Phase::Finished) return;
     }
     frame.phase = ally ? Phase::Enemies : Phase::End;
 }
@@ -203,7 +221,7 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
         frame.insertedThisRound=0;
         rules.Begin(world, events);
         Settle(frame, events);
-        if (frame.phase == Phase::Finished) return;
+        if (CheckElimination(frame, events)) return;
         PlanEnemies(frame, rules);
         frame.phase = Phase::Select;
         break;
@@ -222,7 +240,7 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
     case Phase::End:
         rules.End(world, events);
         Settle(frame, events);
-        if (frame.phase == Phase::Finished) return;
+        if (CheckElimination(frame, events)) return;
         Require(world.battle.round < INT_MAX, "ROUND_OVERFLOW");
         ++world.battle.round;
         frame.allies.clear();
