@@ -1135,7 +1135,7 @@ private:
             HandleStatsClose(message);
             return;
         }
-        if (type == "battle_preview_request")
+        if (type == "replay_setup_request")
         {
             const std::string stageId = message.value("stageId", "");
             std::vector<std::string> party;
@@ -1149,11 +1149,11 @@ private:
                     }
                 }
             }
-            const re1999::Json preview = engine_.BuildBattlePreviewMessage(stageId, party);
-            if (preview.value("type", std::string()) == "battle_preview")
+            const re1999::Json preview = engine_.BuildReplaySetupMessage(stageId, party);
+            if (preview.value("type", std::string()) == "replay_setup")
             {
                 std::lock_guard<std::mutex> lock(battleMutex_);
-                battlePreviewJson_ = preview;
+                replaySetupJson_ = preview;
                 battleRuntime_ = re1999::battle::BattleRuntimeFromPreview(preview);
                 hasBattleRuntime_ = true;
                 pending_.Reset();
@@ -1178,7 +1178,7 @@ private:
                 SendError("ROUND_REQUEST_NO_PREVIEW", "no active battle preview");
                 return;
             }
-            const auto error = pending_.Submit(message, battlePreviewJson_, battleRuntime_, cardRules_);
+            const auto error = pending_.Submit(message, replaySetupJson_, battleRuntime_, cardRules_);
             if (error) SendError(error->code, error->message);
             else ++battleRevision_;
             return;
@@ -1846,9 +1846,9 @@ private:
             std::lock_guard<std::mutex> lock(battleMutex_);
             if (!hasBattleRuntime_)
             {
-                return re1999::Json{{"ok", false}, {"error", "no active battle preview; run ui start-battle first"}};
+                return re1999::Json{{"ok", false}, {"error", "no replay session; run ui init-replay first"}};
             }
-            preview = battlePreviewJson_;
+            preview = replaySetupJson_;
             revision = battleRevision_;
         }
         re1999::battle::BattleRuntime finalRuntime;
@@ -1915,7 +1915,7 @@ private:
             std::lock_guard<std::mutex> lock(battleMutex_);
             if (!hasBattleRuntime_)
             {
-                return re1999::Json{{"ok", false}, {"error", "no active battle preview; run ui start-battle first"}};
+                return re1999::Json{{"ok", false}, {"error", "no replay session; run ui init-replay first"}};
             }
             re1999::battle::BattleRuntime work = battleRuntime_;
             result = re1999::battle::ApplyRoundPacket(work, *packetIt, cardRules_);
@@ -2015,7 +2015,7 @@ private:
     re1999::Engine engine_;
     re1999::battle::CardRuleTable cardRules_;
     std::mutex battleMutex_;
-    re1999::Json battlePreviewJson_ = re1999::Json::object();
+    re1999::Json replaySetupJson_ = re1999::Json::object();
     re1999::battle::BattleRuntime battleRuntime_;
     bool hasBattleRuntime_ = false;
     std::uint64_t battleRevision_ = 0;

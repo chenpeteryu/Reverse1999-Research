@@ -59,9 +59,9 @@ def timelines(wanted):
 
 
 def character(d):
-    if d['interfaceId']=='character.37':
-        return APP/'data/characters/character_37.json'
-    return APP/'data/addons'/(d['interfaceId']+'.json')
+    ident=d['interfaceId']
+    number=3066 if ident=='character.37' else int(ident.split('.')[1])
+    return APP/f'resources/interfaces/characters/character_{number}/definition.json'
 
 
 def packages():

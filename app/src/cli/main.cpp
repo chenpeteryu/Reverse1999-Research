@@ -32,7 +32,7 @@ void PrintUsage(std::ostream& out)
 {
     out << "Usage:\n"
         << "  re1999_cli catalog [--app-root PATH] [--out FILE]\n"
-        << "  re1999_cli preview --stage STAGE_ID [--party id,id] [--app-root PATH] [--out FILE]\n"
+        << "  re1999_cli replay-setup --stage STAGE_ID [--party id,id] [--app-root PATH] [--out FILE]\n"
         << "  re1999_cli cards [--character ID] [--app-root PATH] [--out FILE]\n"
         << "      （客户端卡片前端规则摘要：nextSkillId/isBigSkill/默认费用/可合牌/可移动）\n"
         << "  re1999_cli replay --replay FILE [--with-events] [--app-root PATH] [--out FILE]\n"
@@ -40,7 +40,7 @@ void PrintUsage(std::ostream& out)
         << "  re1999_cli effects\n"
         << "      （列出回放器支持的效果类型、是否为空处理器 no-op，以及 handler/noop 计数）\n"
         << "  re1999_cli validate [--app-root PATH]\n"
-        << "  re1999_cli ui state | ping | stage | formation | start-battle\n"
+        << "  re1999_cli ui state | ping | stage | formation | start-battle | init-replay\n"
         << "  re1999_cli ui deploy <characterId> [slot] | undeploy <slot> | move <from> <to>\n"
         << "  re1999_cli ui card <cardId> | uncard <slot> | submit\n"
         << "  re1999_cli ui move-card <cardId> <-1|1>\n"
@@ -414,13 +414,23 @@ int RunUiCommand(int argc, char** argv)
     }
     if (action == "start-battle")
     {
-        if (!PostUiControl("start_battle"))
+        if (!PostUiControl("start_battle")) return 4;
+        const auto state=WaitForUiState([](const re1999::Json& value) {
+            return value.value("screen","")=="battle" && value.value("localPhase","")=="select";
+        });
+        if (!state.has_value()) return 3;
+        PrintUiState(*state);
+        return 0;
+    }
+    if (action == "init-replay")
+    {
+        if (!PostUiControl("init_replay"))
         {
             return 4;
         }
         auto state = WaitForUiState([](const re1999::Json& value) {
             return value.value("screen", "") == "battle" &&
-                   value.value("battlePhase", "") == "awaiting-battle-logic" &&
+                   value.value("battlePhase", "") == "replay-ready" &&
                    value.contains("spine") && value.at("spine").is_object() &&
                    value.at("spine").value("actors", re1999::Json::array()).size() >= 2;
         });
@@ -943,15 +953,15 @@ int main(int argc, char** argv)
         std::cout << result.dump(2) << "\n";
         return 0;
     }
-    if (options->command != "catalog" && options->command != "preview" && options->command != "validate" &&
+    if (options->command != "catalog" && options->command != "replay-setup" && options->command != "validate" &&
         options->command != "cards" && options->command != "replay" && options->command != "effects")
     {
         PrintUsage(std::cerr);
         return 2;
     }
-    if (options->command == "preview" && !options->stage.has_value())
+    if (options->command == "replay-setup" && !options->stage.has_value())
     {
-        std::cerr << "preview requires --stage\n";
+        std::cerr << "replay-setup requires --stage\n";
         return 2;
     }
 
@@ -977,9 +987,9 @@ int main(int argc, char** argv)
     {
         result = engine.BuildCatalogMessage();
     }
-    else if (options->command == "preview")
+    else if (options->command == "replay-setup")
     {
-        result = engine.BuildBattlePreviewMessage(*options->stage, SplitParty(options->party));
+        result = engine.BuildReplaySetupMessage(*options->stage, SplitParty(options->party));
         if (result.value("type", "") == "host_error")
         {
             std::cerr << result.dump(2) << "\n";
@@ -1088,7 +1098,7 @@ int main(int argc, char** argv)
             }
             return list;
         };
-        re1999::Json preview = engine.BuildBattlePreviewMessage(stageId, party);
+        re1999::Json preview = engine.BuildReplaySetupMessage(stageId, party);
         if (preview.value("type", std::string()) == "host_error")
         {
             re1999::Json output = {

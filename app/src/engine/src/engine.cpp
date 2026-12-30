@@ -357,8 +357,70 @@ bool BindVisuals(CharacterDef& c, const Json& art, const ResourceRegistry& regis
     return true;
 }
 
-// Data-only extensions. Resolve stage references after all actors have loaded.
-void LoadAddons(const std::filesystem::path& dir, ContentCatalog& catalog, ResourceRegistry& registry, Diagnostics& diagnostics)
+// One definition per package. Do not scan arbitrary metadata under files/.
+struct InterfaceFiles
+{
+    using Paths=std::vector<std::filesystem::path>;
+    Paths actors, stages, extensions;
+
+    InterfaceFiles(const std::filesystem::path& app, Diagnostics& diagnostics)
+        : actors(SortedJsonFiles(app/"data/characters")), stages(SortedJsonFiles(app/"data/stages")),
+          extensions(SortedJsonFiles(app/"data/addons"))
+    {
+        const auto root=app/"resources/interfaces";
+        for (const std::string category:{"characters","enemies","stages"})
+        {
+            std::error_code error;
+            const auto dir=root/category;
+            if (!std::filesystem::is_directory(dir,error)) continue;
+            Paths packages;
+            for (const auto& item:std::filesystem::directory_iterator(dir,error))
+            {
+                const auto file=item.path()/"definition.json";
+                if (item.is_directory() && !item.is_symlink() && std::filesystem::is_regular_file(file) &&
+                    !std::filesystem::is_symlink(file)) packages.push_back(file);
+            }
+            std::sort(packages.begin(),packages.end());
+            for (const auto& file:packages)
+            {
+                const auto label=file.lexically_relative(app).generic_string();
+                const auto doc=ReadJsonFile(file,diagnostics,label);
+                if (!doc) continue;
+                const auto format=GetStringOr(*doc,"format");
+                const bool simple=format=="local-v1";
+                const auto kind=GetStringOr(*doc,simple?"kind":"team");
+                const auto number=GetInt64Or(*doc,simple?"number":"numericId");
+                auto folder=GetStringOr(*doc,"id");
+                bool valid=category=="stages" && folder.starts_with("stage.") &&
+                    (simple ? kind=="stage" : format==kStageFormat);
+                if (valid) folder.replace(5,1,"_");
+                else
+                {
+                    valid=(simple || format==kCharacterFormat) && number>0 &&
+                        ((category=="characters" && kind=="ally") || (category=="enemies" && kind=="enemy"));
+                    folder=(category=="characters"?"character_":"enemy_")+std::to_string(number);
+                }
+                if (!valid || file.parent_path().filename()!=folder)
+                {
+                    diagnostics.Add("INTERFACE_ID",label,"package category or folder does not match definition");
+                    continue;
+                }
+                if (doc->contains("art") && doc->at("art").contains("resources") &&
+                    GetStringOr(doc->at("art").at("resources"),"root")!="interfaces/"+category+"/"+folder)
+                {
+                    diagnostics.Add("INTERFACE_ROOT",label,"art.resources.root must point to its own package");
+                    continue;
+                }
+                if (simple || (category=="characters" && number!=3066)) extensions.push_back(file);
+                else if (category=="stages") stages.push_back(file);
+                else actors.push_back(file);
+            }
+        }
+    }
+};
+
+// Resolve stage references after all actors have loaded.
+void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& paths, ContentCatalog& catalog, ResourceRegistry& registry, Diagnostics& diagnostics)
 {
     battle::local::mechanics::BuffTable buffs;
     for (const auto* file:{"buffs.json","buffs.custom.json"})
@@ -372,9 +434,9 @@ void LoadAddons(const std::filesystem::path& dir, ContentCatalog& catalog, Resou
     for (const auto& [key, c] : catalog.characters)
         for (const auto& skill : c.skills) used.insert(static_cast<int>(skill.id));
     std::vector<std::pair<std::string, Json>> stages;
-    for (const auto& file : SortedJsonFiles(dir))
+    for (const auto& file : paths)
     {
-        const auto label = "data/addons/" + file.filename().string();
+        const auto label=file.lexically_relative(dir.parent_path().parent_path()).generic_string();
         const auto doc = ReadJsonFile(file, diagnostics, label);
         if (!doc) continue;
         try
@@ -1018,10 +1080,10 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
         return false;
     }
 
-    const auto charactersDirectory = root_ / "data" / "characters";
-    for (const auto& file : SortedJsonFiles(charactersDirectory))
+    const InterfaceFiles files(root_,diagnostics);
+    for (const auto& file : files.actors)
     {
-        const std::string label = "data/characters/" + file.filename().string();
+        const auto label=file.lexically_relative(root_).generic_string();
         const auto document = ReadJsonFile(file, diagnostics, label);
         if (!document.has_value())
         {
@@ -1155,10 +1217,10 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
         content_.characters.emplace(character.id, std::move(character));
     }
 
-    const auto stagesDirectory = root_ / "data" / "stages";
-    for (const auto& file : SortedJsonFiles(stagesDirectory))
+    LoadAddons(root_/"data/addons",files.extensions,content_,resources_,diagnostics);
+    for (const auto& file : files.stages)
     {
-        const std::string label = "data/stages/" + file.filename().string();
+        const auto label=file.lexically_relative(root_).generic_string();
         const auto document = ReadJsonFile(file, diagnostics, label);
         if (!document.has_value())
         {
@@ -1324,7 +1386,6 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
         content_.stages.emplace(stage.id, std::move(stage));
     }
 
-    LoadAddons(root_ / "data" / "addons", content_, resources_, diagnostics);
     const auto portrayFile = root_ / "data/modifiers/portray.json";
     if (std::filesystem::is_regular_file(portrayFile))
     {
@@ -1345,7 +1406,7 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
 
     notices_ = {
         "本地战斗使用研究规则。原版客户端的服务器结算不可用，战备预览只展示意图。",
-        "从 data/addons 读取扩展。仅直伤角色不结算额外机制，特殊资源或缺少可用技能的角色只展示。",
+        "从 resources/interfaces 按角色、敌人和关卡读取独立包。仅直伤角色不结算额外机制，特殊资源或缺少可用技能的角色只展示。",
         "关卡 10805 背景为其他对话提供的近似预览图，不是原版实时截图；BGM/环境音仅保留原始 ID，音频文件尚未导入。",
         "角色以本地配置面板为基础。37 单独处理部分洞悉效果，尚未接入完整养成系统。",
     };
@@ -1468,6 +1529,8 @@ Json Engine::BuildCatalogMessage() const
         {
             entry["statsEasy"] = StatsForClient(character.statsEasy);
         }
+        const auto icon="resources/interfaces/characters/character_"+std::to_string(character.numericId)+"/icon.png";
+        if (character.team=="ally" && std::filesystem::is_regular_file(root_/icon)) entry["packageIcon"]=icon;
         if (character.definition.contains("portrayLevels"))
             entry["portrayLevels"]=character.definition.at("portrayLevels");
         if (character.definition.contains("statProfileSelection"))
@@ -1531,7 +1594,7 @@ Json Engine::BuildCatalogMessage() const
         {"protocol", 1},
         {"type", "catalog"},
         {"appVersion", "0.1.0"},
-        {"battleResolutionStatus", "awaiting-battle-logic"},
+        {"battleResolutionStatus", "local"},
         {"characters", std::move(characters)},
         {"stages", std::move(stages)},
         {"assets", std::move(assets)},
@@ -1539,7 +1602,7 @@ Json Engine::BuildCatalogMessage() const
     };
 }
 
-Json Engine::BuildBattlePreviewMessage(const std::string& stageId,
+Json Engine::BuildReplaySetupMessage(const std::string& stageId,
                                        const std::vector<std::string>& partyIds) const
 {
     const auto stageIt = content_.stages.find(stageId);
@@ -1643,8 +1706,8 @@ Json Engine::BuildBattlePreviewMessage(const std::string& stageId,
 
     return Json{
         {"protocol", 1},
-        {"type", "battle_preview"},
-        {"phase", "awaiting-battle-logic"},
+        {"type", "replay_setup"},
+        {"phase", "replay-ready"},
         {"stage", {{"id", stage.id},
                    {"name", stage.name},
                    {"nameEn", stage.nameEn},

@@ -29,7 +29,7 @@
     // layout). No HP, damage, AI or turn advance is ever derived here.
     battleUi: { all: [], handOrder: [], actions: [], localOpers: [], moveOps: [], slots: [], slotsMax: 3, submitted: false },
     // Authoritative BattleState (Battle Round Interface v1) from replay.
-    // null = preview-only mode (card selection demo); non-null = replayed state.
+    // null = no replay packet; non-null = replayed state.
     battleState: null,
     // Host-computed client card front-end rules for BattleState.hand (Round 7).
     cardRules: null,
@@ -819,6 +819,7 @@
   function addonAvatar(c, small = false) {
     const src = (!small && imageUrlForAsset(c?.rosterAssetId)) || imageUrlForAsset(c?.portraitAssetId);
     if (src) return `<img src="${esc(src)}" alt="">`;
+    if (c?.packageIcon) return `<img src="/${esc(c.packageIcon)}" alt="" style="width:100%;height:100%;object-fit:contain">`;
     return c?.addonIcon ? `<img src="/data/addons/${encodeURIComponent(c.id)}.png" alt="" style="width:100%;height:100%;object-fit:contain">` : esc(c?.name?.slice(0,2) || "?");
   }
 
@@ -1004,7 +1005,7 @@
     dom.battleWaveMax.textContent = String(msg.waveMax ?? 1);
     dom.battleRoundCurrent.textContent = String(msg.round ?? 1);
     dom.battleRoundMax.textContent = String(stage.maxRound ?? "—");
-    dom.battlePhasePill.textContent = "战备预览 · 未执行回合";
+    dom.battlePhasePill.textContent = "回放初始化";
     dom.battleFieldChip.textContent = "关卡机制 · 待解析";
     dom.battleFieldChip.title = "关卡接口的原始舞台规则字段（winCondition / hiddenRule 等）尚未解析，详见「敌我情报」。";
 
@@ -1018,14 +1019,14 @@
     enemiesForStage.forEach((actor, index) => addActorHud(actor, enemyPlacements[index], false));
     positionHudEntries();
 
-    resetBattleUi(msg);
-
-    dom.battleLog.innerHTML = "";
-    const totalParty = (msg.party || []).length;
-    addBattleLog(`已载入战备预览：我方在场 ${party.length} 人、编队共 ${totalParty} 人（右侧），敌方前沿 ${enemiesForStage.length} 名（左侧，另有 ${Math.max(0, (msg.enemies?.length ?? 0) - enemiesForStage.length)} 个配置槽位未在场上展示）。`);
-    addBattleLog("排版依据 Bilibili 实战录像 BV1q2CozJEH8（新版 UI）与 BV1u24y1P7Yj（旧版对照）：敌左我右、头顶血条、顶部出牌槽、底部扇形手牌。旧版出牌槽为 3 格，与本关 playerMax=3 一致。");
-    addBattleLog("手牌按角色技能接口展开为卡面（普通咒语的 I/II/III 阶）；选牌只入槽、不播角色动作（原版选牌仅有卡牌飞移 UI 效果）；提交后按槽位顺序播放表现层动作演示（不扣血、不造伤害）。");
-    addBattleLog("提交只暂存行动意图；权威战斗逻辑未接入前不产生结算。回放模式下动作由 battle_state.events 的 fromId+actId 驱动（映射取角色资料 presentationAnimation），受击用角色资料 art.animations.hit；特效资源未交接，留空不解析。");
+    const slotsMax=Math.max(1,Number(stage.playerMax)||3);
+    state.battleUi={all:[],baseCards:[],handOrder:[],actions:[],localOpers:[],moveOps:[],
+      slots:Array(slotsMax).fill(null),slotsMax,submitted:false};
+    renderBattleSlots();
+    renderBattleHand();
+    refreshBattleChrome();
+    dom.battleLog.innerHTML="";
+    addBattleLog("回放已初始化，等待首个回合包。");
   }
 
   function addBattleLog(text) {
@@ -1087,26 +1088,6 @@
 
   function battleGroupBanner(group) {
     return ({ active_1: "神秘术 I", active_2: "神秘术 II", unique: "至终仪式" })[group] || "技能";
-  }
-
-  function buildBattleCards(msg) {
-    const party = (msg.party || []).filter((actor) => !actor.reserve);
-    const firstAlly = party[0] || null;
-    const character = firstAlly ? characterById(firstAlly.characterId) : null;
-    const skills = (character?.skills || []).filter((skill) => (
-      // The layout preview has no battle ledger or moxie. Never invent an ultimate.
-      skill.group === "active_1" || skill.group === "active_2"
-    ));
-    return skills.map((skill) => ({
-      id: String(skill.id),
-      name: skill.name || "",
-      group: skill.group,
-      rank: Number(skill.rank) || 0,
-      description: skill.description || "",
-      anim: skill.presentationAnimation || "",
-      actorKey: firstAlly?.entityId || "",
-      glyph: Array.from(String(skill.name || "?"))[0] || "?",
-    }));
   }
 
   function cardVisualHtml(card) {
@@ -1199,22 +1180,25 @@
       return;
     }
     const ui = state.battleUi;
-    const auth = Boolean(state.battleState);
+    if (!state.battleState) {
+      dom.battleSubmit.disabled=true;
+      dom.battleSubmitHint.textContent="等待回放数据";
+      dom.battlePhasePill.textContent="回放初始化";
+      dom.battlePhaseBanner.hidden=true;
+      return;
+    }
     const selectedCount = ui.slots.filter(Boolean).length;
-    const moveCount = auth ? (ui.moveOps || []).length : 0;
-    const universalCount = auth
-      ? (ui.localOpers || []).filter((op) => op.operType === 3).length
-      : 0;
-    const selectedCost = auth ? selectedPlayCost() : 0;
-    const moveCost = auth ? effectiveMoveCost() : 0;
+    const moveCount = (ui.moveOps || []).length;
+    const universalCount = (ui.localOpers || []).filter((op) => op.operType === 3).length;
+    const selectedCost = selectedPlayCost();
+    const moveCost = effectiveMoveCost();
     const totalCost = selectedCost + moveCost;
-    const apHint = auth && state.cardRules
+    const apHint = state.cardRules
       ? `AP ${state.cardRules.actPoint} · 已选费用 ${totalCost}${moveCost ? `（移动 ${moveCost}）` : ""} · `
       : "";
-    const hasPendingIntent = selectedCount > 0 || (auth && (moveCount > 0 || universalCount > 0));
+    const hasPendingIntent = selectedCount > 0 || moveCount > 0 || universalCount > 0;
     dom.battleSubmit.disabled = !hasPendingIntent || ui.submitted;
-    dom.battleSubmitHint.textContent = auth
-      ? (ui.submitted
+    dom.battleSubmitHint.textContent = (ui.submitted
         ? "已提交操作意图（opers）· 等待权威回包"
         : (selectedCount
           ? `${apHint}已选 ${selectedCount}/${ui.slotsMax} 张${moveCount ? ` · MoveCard ${moveCount} 条` : ""}${universalCount ? ` · MoveUniversal ${universalCount} 条` : ""} · 可提交并生成 opers`
@@ -1222,20 +1206,14 @@
             ? `${apHint}已记录 ${moveCount} 条 MoveCard${universalCount ? ` · MoveUniversal ${universalCount} 条` : ""} · 可提交或继续选牌`
             : (universalCount
               ? `${apHint}已记录 ${universalCount} 条 MoveUniversal · 可提交并等待权威回合包`
-              : `${apHint}悬停手牌 ◀▶ 重排 · 选牌入槽 → 提交（目标 ${state.targetEntityId || "由技能目标规则决定"}）`))))
-      : (ui.submitted
-        ? "战备预览 · 不结算"
-        : (selectedCount ? `已选 ${selectedCount}/${ui.slotsMax} 张 · 可提交` : "选牌入槽 → 提交行动"));
+              : `${apHint}悬停手牌 ◀▶ 重排 · 选牌入槽 → 提交（目标 ${state.targetEntityId || "由技能目标规则决定"}）`))));
     if (ui.submitted) {
       // Banner text was set by the submit path; keep it visible until edited.
-      if (auth) dom.battlePhasePill.textContent = `已提交 ${state.lastOpers.length} 条 opers · 等待权威回包`;
-    } else if (auth) {
+      dom.battlePhasePill.textContent = `已提交 ${state.lastOpers.length} 条 opers · 等待权威回包`;
+    } else {
       dom.battlePhaseBanner.hidden = true;
       const bs = state.battleState;
       dom.battlePhasePill.textContent = bs.isFinish ? `战斗结束 · ${resultLabelFor(bs)}` : `权威回放 · 回合 ${bs.round}`;
-    } else {
-      dom.battlePhaseBanner.hidden = true;
-      dom.battlePhasePill.textContent = "战备预览 · 未执行回合";
     }
   }
 
@@ -2734,7 +2712,7 @@
     if (dom.battleLog) dom.battleLog.innerHTML = "";
     setScreenOnly("battle");
     localLog(`已启动本地战斗（${local.fixture ? "测试模式 · 合成夹具" : "正式规则"}）：matchId=${local.matchId}${message.seed !== undefined ? `，seed=${message.seed}` : ""}。`);
-    localLog("页面只接受 local_result；外部 battle_state / battle_preview 不会覆盖本地状态。");
+    localLog("页面只接受 local_result；外部 battle_state / replay_setup 不会覆盖本地状态。");
     localLog("以 state.phase 驱动流程：start 自动 local_step；select 必须手动选牌并等待 draft 预览；提交必须锁定同一 opers。");
     if (local.phase === "select") localInitializeSelection(localState);
     applyLocalState(localState);
@@ -3501,8 +3479,7 @@
   //    character's skill animation.
   //  * Character skill performances are driven by the server round reply's
   //    fightStep (FightWorkPlayShow -> FightStepBuilder.buildStepWorkList).
-  //  Here: preview mode plays a presentation-only sequence AFTER submit; replay
-  //  mode schedules actions from events (fromId + actId -> character data
+  //  Replay schedules actions from events (fromId + actId -> character data
   //  presentationAnimation) and hit reactions from character data art.animations.hit.
   // ---------------------------------------------------------------------------
   function clearAnimationTimers() {
@@ -3586,21 +3563,6 @@
     }, Math.max(0, Math.round(delayMs)));
     state.animationTimers.push(timer);
     return true;
-  }
-
-  function playSubmittedCardSequence(cards) {
-    clearAnimationTimers();
-    if (!spineStage) return;
-    let offset = 80;
-    for (const card of cards) {
-      if (!card || !card.anim || !card.actorKey) continue;
-      const seconds = animationDurationSeconds(card.actorKey, card.anim);
-      scheduleSpineAction(offset, card.actorKey, card.anim, {
-        logText: `提交后表现层动作演示：${card.name} → ${card.anim}（表现层演示，不产生结算；权威结果由 RoundPacket 驱动）`,
-        skill: findSkillAnywhere(card.id)?.skill || null,
-      });
-      offset += Math.max(500, seconds * 1000 * 0.95);
-    }
   }
 
   function playReplayAnimations(events) {
@@ -3704,59 +3666,29 @@
     reportState();
   }
 
-  function resetBattleUi(msg) {
-    const slotsMax = Math.max(1, Math.min(4, Number(msg.stage?.playerMax) || 3));
-    const all = buildBattleCards(msg);
-    state.battleUi = {
-      all,
-      baseCards: all.map((card) => ({ ...card })),
-      handOrder: all.map((card) => card.id),
-      actions: [],
-      localOpers: [],
-      moveOps: [],
-      slots: Array(slotsMax).fill(null),
-      slotsMax,
-      submitted: false,
-    };
-    renderBattleSlots();
-    renderBattleHand();
-    refreshBattleChrome();
-  }
-
   function selectBattleCard(cardId) {
     if (state.local.active) {
       selectLocalCard(cardId);
       return;
     }
     const ui = state.battleUi;
-    if (state.battleState && ui.submitted) throw new Error("opers already submitted; waiting for authoritative round packet");
+    if (!state.battleState || ui.submitted) throw new Error("waiting for replay packet");
     const card = ui.all.find((item) => item.id === cardId);
     if (!card) throw new Error(`card not in hand: ${cardId}`);
     if (ui.slots.includes(cardId)) throw new Error(`card already selected: ${cardId}`);
-    if (state.battleState) {
-      const blockReason = authCardBlockReason(card);
-      if (blockReason) throw new Error(blockReason);
-    }
-    const currentHandIndex = state.battleState ? ui.handOrder.indexOf(cardId) : card.index;
-    const slotIndex = ui.slots.indexOf(null);
-    if (slotIndex < 0) throw new Error("battle slots are full");
-    ui.submitted = false;
-    if (state.battleState) {
-      const target = chooseTargetForCard(card, state.targetEntityId);
-      state.targetEntityId = target;
-      ui.actions.push({ kind: "play", cardId, targetEntityId: target });
-      rebuildAuthUiFromActions();
-    } else {
-      ui.slots[slotIndex] = cardId;
-    }
+    const blockReason=authCardBlockReason(card);
+    if (blockReason) throw new Error(blockReason);
+    const currentHandIndex=ui.handOrder.indexOf(cardId);
+    const slotIndex=ui.slots.indexOf(null);
+    if (slotIndex<0) throw new Error("battle slots are full");
+    const target=chooseTargetForCard(card,state.targetEntityId);
+    state.targetEntityId=target;
+    ui.actions.push({kind:"play",cardId,targetEntityId:target});
+    rebuildAuthUiFromActions();
     renderBattleSlots();
     renderBattleHand();
     refreshBattleChrome();
-    // Per the original client (FightCardPlayEffect vs FightWorkPlayShow), selecting
-    // a card only moves it to the slot; the skill animation plays after submit.
-    addBattleLog(state.battleState
-      ? `选牌：${card.name}（当前手牌 #${currentHandIndex + 1}）→ 出牌槽 ${slotIndex + 1}（记录 PlayCard 动作；提交后生成 opers 意图，不结算）。`
-      : `选牌：${card.name} → 出牌槽 ${slotIndex + 1}（仅入槽，不播放角色动作；角色动作按原版在提交后播放）。`);
+    addBattleLog(`回放选牌 ${card.name} · 手牌 #${currentHandIndex+1} → 槽位 ${slotIndex+1}`);
     state.lastAction = `card:select:${cardId}:slot${slotIndex}`;
     reportState();
   }
@@ -3767,19 +3699,15 @@
       return;
     }
     const ui = state.battleUi;
-    if (state.battleState && ui.submitted) throw new Error("opers already submitted; waiting for authoritative round packet");
+    if (!state.battleState || ui.submitted) throw new Error("waiting for replay packet");
     if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= ui.slots.length) {
       throw new Error(`invalid slot: ${slotIndex}`);
     }
     const cardId = ui.slots[slotIndex];
     if (!cardId) throw new Error(`slot ${slotIndex} is empty`);
     ui.submitted = false;
-    if (state.battleState) {
-      ui.actions = [];
-      rebuildAuthUiFromActions();
-    } else {
-      ui.slots.fill(null);
-    }
+    ui.actions = [];
+    rebuildAuthUiFromActions();
     renderBattleSlots();
     renderBattleHand();
     refreshBattleChrome();
@@ -3793,7 +3721,6 @@
       return submitLocalActions();
     }
     const ui = state.battleUi;
-    const selected = ui.slots.filter(Boolean);
     if (ui.submitted) throw new Error("already submitted");
     if (state.battleState) {
       // Authoritative mode: build RoundRequest.opers (only the wire fields that
@@ -3841,26 +3768,9 @@
       reportState();
       return;
     }
-    if (!selected.length) throw new Error("no cards selected");
-    ui.submitted = true;
-    dom.battlePhaseBanner.hidden = false;
-    dom.battlePhaseTitle.textContent = "战备预览 · 仅演示动作";
-    dom.battlePhaseSub.textContent = "PREVIEW · NO RESOLUTION";
-    dom.battlePhasePill.textContent = `战备预览 · 已选 ${selected.length} 张 · 不结算`;
-    refreshBattleChrome();
-    addBattleLog(`已提交 ${selected.length} 张行动意图（${selected.join(", ")}）：原版流程此处进入角色行动 → 敌方行动（ENEMY TURN）→ 回合+1；本地权威逻辑未接入，不执行 fightStep、不扣血、不推进回合。`);
-    showToast(`当前为战备预览。请返回编队，点击「进入战斗」开始正式对局。`, 3600);
-    // Presentation-only demo: play the queued cards' Spine animations after
-    // submit (no HP/damage/round changes). With authority, actions are driven by
-    // the round reply's fightStep events instead.
-    playSubmittedCardSequence(selected.map((id) => ui.all.find((card) => card.id === id)).filter(Boolean));
-    state.lastAction = `submit:${selected.length}:awaiting-authority`;
-    reportState();
+    throw new Error("replay has no round data");
   }
 
-  // ---------------------------------------------------------------------------
-  // Evidence / data modal
-  // ---------------------------------------------------------------------------
   function noticesHtml() {
     return (state.catalog?.notices || []).map((notice) => `<li>${esc(notice)}</li>`).join("");
   }
@@ -3974,20 +3884,20 @@
     reportState();
   }
 
-  function requestBattlePreview() {
+  function requestReplaySetup() {
     const stage = selectedStage();
     const party = deployedPartyIds();
     if (!stage || !party.length) {
       showToast("请先编入至少一名我方角色。");
       return;
     }
-    showGlobalLoading(true, "正在生成战备预览…");
-    if (!send({ protocol: 1, type: "battle_preview_request", stageId: stage.id, party })) {
+    showGlobalLoading(true, "正在初始化回放…");
+    if (!send({ protocol: 1, type: "replay_setup_request", stageId: stage.id, party })) {
       showGlobalLoading(false);
     }
   }
 
-  async function onBattlePreview(message) {
+  async function onReplaySetup(message) {
     leaveLocalMode({ keepScreen: true, silent: true });
     state.battle = message;
     state.battleState = null;
@@ -4009,7 +3919,7 @@
     setScreenOnly("battle");
     renderBattleScreen(message);
     await applyBattleScene(message);
-    state.lastAction = "battle_preview_ready";
+    state.lastAction = "replay_setup_ready";
     reportState();
   }
 
@@ -4115,12 +4025,12 @@
         }
         state.lastAction = `move:${from}:${to}`;
         renderFormationScreen();
-      } else if (action === "start_battle") {
+      } else if (action === "init_replay") {
         if (!deployedPartyIds().length) throw new Error("party is empty");
         state.lastAction = "battle_requested";
         reportState();
-        requestBattlePreview();
-      } else if (action === "start_local") {
+        requestReplaySetup();
+      } else if (action === "start_battle" || action === "start_local") {
         if (!deployedPartyIds().length) throw new Error("party is empty");
         await startLocalBattle();
       } else if (action === "stats_open") {
@@ -4193,13 +4103,13 @@
       void onCatalog(message);
     } else if (message.type === "local_result") {
       onLocalResult(message);
-    } else if (message.type === "battle_preview") {
+    } else if (message.type === "replay_setup") {
       if (state.local.active || state.local.starting) {
-        state.lastAction = "battle_preview:ignored-local";
-        localLog("本地战斗进行中：忽略旧 battle_preview 回包。");
+        state.lastAction = "replay_setup:ignored-local";
+        localLog("本地战斗进行中：忽略旧 replay_setup 回包。");
         reportState();
       } else {
-        void onBattlePreview(message);
+        void onReplaySetup(message);
       }
     } else if (message.type === "battle_state") {
       if (state.local.active || state.local.starting) {

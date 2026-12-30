@@ -160,7 +160,7 @@ public:
     bool Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics);
 
     [[nodiscard]] Json BuildCatalogMessage() const;
-    [[nodiscard]] Json BuildBattlePreviewMessage(
+    [[nodiscard]] Json BuildReplaySetupMessage(
         const std::string& stageId, const std::vector<std::string>& partyIds) const;
 
     [[nodiscard]] const std::filesystem::path& Root() const noexcept;

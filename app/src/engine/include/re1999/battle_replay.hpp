@@ -326,7 +326,7 @@ struct CardOperValidation
     std::vector<CardState> finalHand; // hand after all local ops and original auto-combine passes
 };
 
-// Initial state from Engine::BuildBattlePreviewMessage JSON:
+// Initial state from Engine::BuildReplaySetupMessage JSON:
 //   entities = party[] + enemies[] where frontlinePreview == true
 //   (currentHp = hp, maxHp = maxHp; hand empty; round 1; actPoint/move=0).
 [[nodiscard]] BattleRuntime BattleRuntimeFromPreview(const Json& previewMessage);

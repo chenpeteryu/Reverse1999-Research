@@ -62,7 +62,7 @@ void TestEngineLoadAndCatalog(const std::filesystem::path& appRoot)
     const auto* c37Asset = engine.Resources().Find("character.37.skin.306601.fight");
     Check(c37Asset != nullptr && c37Asset->origin == "interface" &&
               c37Asset->sourceInterface == "character.37" &&
-              c37Asset->packRelativeDirectory == "interfaces/characters/character_37",
+              c37Asset->packRelativeDirectory == "interfaces/characters/character_3066",
           "character 37 art is loaded from its own interface resources");
     const auto* enemyPortrait = engine.Resources().Find("enemy.180201.portrait");
     Check(enemyPortrait != nullptr && enemyPortrait->origin == "interface" &&
@@ -77,7 +77,7 @@ void TestEngineLoadAndCatalog(const std::filesystem::path& appRoot)
     CheckEqual(catalog.value("protocol", 0), 1, "catalog protocol is 1");
     CheckEqual(catalog.value("type", std::string()), std::string("catalog"), "catalog type");
     CheckEqual(catalog.value("battleResolutionStatus", std::string()),
-               std::string("awaiting-battle-logic"), "battle resolution status is explicit");
+               std::string("local"), "battle resolution status is explicit");
     CheckEqual(catalog.at("characters").size(), engine.Content().characters.size(), "catalog has two characters");
     CheckEqual(catalog.at("stages").size(), engine.Content().stages.size(), "catalog has one stage");
     Check(catalog.at("assets").contains("character.37.skin.306601.fight"),
@@ -86,7 +86,7 @@ void TestEngineLoadAndCatalog(const std::filesystem::path& appRoot)
     Check(assetJson.value("origin", std::string()) == "interface" &&
               assetJson.value("sourceInterface", std::string()) == "character.37" &&
               assetJson.value("skeleton", std::string())
-                      .rfind("interfaces/characters/character_37/files/", 0) == 0,
+                      .rfind("interfaces/characters/character_3066/files/", 0) == 0,
           "catalog asset paths come from the character interface resource root");
     const auto findEntry = [&](const char* key, const char* id) -> re1999::Json {
         for (auto& item:catalog.at(key)) if (item.at("id")==id) return item;
@@ -110,7 +110,7 @@ void TestEngineLoadAndCatalog(const std::filesystem::path& appRoot)
           "catalog exposes character ids");
 }
 
-void TestBattlePreview(const std::filesystem::path& appRoot)
+void TestReplaySetup(const std::filesystem::path& appRoot)
 {
     re1999::Engine engine;
     re1999::Diagnostics diagnostics;
@@ -120,9 +120,9 @@ void TestBattlePreview(const std::filesystem::path& appRoot)
         return;
     }
 
-    const re1999::Json preview = engine.BuildBattlePreviewMessage("stage.10805", {"character.37"});
-    CheckEqual(preview.value("type", std::string()), std::string("battle_preview"), "preview message type");
-    CheckEqual(preview.value("phase", std::string()), std::string("awaiting-battle-logic"),
+    const re1999::Json preview = engine.BuildReplaySetupMessage("stage.10805", {"character.37"});
+    CheckEqual(preview.value("type", std::string()), std::string("replay_setup"), "preview message type");
+    CheckEqual(preview.value("phase", std::string()), std::string("replay-ready"),
                "preview phase is awaiting logic");
     CheckEqual(preview.at("party").size(), std::size_t{1}, "one ally in preview");
     CheckEqual(preview.at("enemies").size(), std::size_t{5}, "all five enemy slots in preview");
@@ -140,29 +140,29 @@ void TestBattlePreview(const std::filesystem::path& appRoot)
     }
     CheckEqual(frontLine, 3, "three enemies marked as frontline preview hint");
 
-    const re1999::Json unknown = engine.BuildBattlePreviewMessage("stage.99999", {"character.37"});
+    const re1999::Json unknown = engine.BuildReplaySetupMessage("stage.99999", {"character.37"});
     CheckEqual(unknown.value("type", std::string()), std::string("host_error"), "unknown stage is rejected");
     CheckEqual(unknown.value("code", std::string()), std::string("STAGE_NOT_FOUND"), "unknown stage code");
 
-    const re1999::Json empty = engine.BuildBattlePreviewMessage("stage.10805", {});
+    const re1999::Json empty = engine.BuildReplaySetupMessage("stage.10805", {});
     CheckEqual(empty.value("code", std::string()), std::string("EMPTY_PARTY"), "empty party is rejected");
 
     const re1999::Json duplicate =
-        engine.BuildBattlePreviewMessage("stage.10805", {"character.37", "character.37"});
+        engine.BuildReplaySetupMessage("stage.10805", {"character.37", "character.37"});
     CheckEqual(duplicate.value("code", std::string()), std::string("DUPLICATE_PARTY_MEMBER"),
                "duplicate party member is rejected");
 
-    const re1999::Json wrongTeam = engine.BuildBattlePreviewMessage("stage.10805", {"enemy.180201"});
+    const re1999::Json wrongTeam = engine.BuildReplaySetupMessage("stage.10805", {"enemy.180201"});
     CheckEqual(wrongTeam.value("code", std::string()), std::string("INVALID_PARTY_MEMBER"),
                "enemy cannot be selected as ally");
 
-    const re1999::Json fourDuplicates = engine.BuildBattlePreviewMessage(
+    const re1999::Json fourDuplicates = engine.BuildReplaySetupMessage(
         "stage.10805",
         {"character.37", "character.37", "character.37", "character.37"});
     CheckEqual(fourDuplicates.value("code", std::string()),
                std::string("DUPLICATE_PARTY_MEMBER"),
                "four-member formation is allowed by roleNum before duplicate validation");
-    const re1999::Json five = engine.BuildBattlePreviewMessage(
+    const re1999::Json five = engine.BuildReplaySetupMessage(
         "stage.10805",
         {"character.37", "character.37", "character.37", "character.37", "character.37"});
     CheckEqual(five.value("code", std::string()), std::string("PARTY_TOO_LARGE"),
@@ -1334,7 +1334,7 @@ void TestBattleReplay(const std::filesystem::path& appRoot)
         ++failures;
         return;
     }
-    const re1999::Json preview = engine.BuildBattlePreviewMessage("stage.10805", {"character.37"});
+    const re1999::Json preview = engine.BuildReplaySetupMessage("stage.10805", {"character.37"});
     CardRuleTable rules;
     for (const auto& [characterId, character] : engine.Content().characters)
     {
@@ -6663,7 +6663,7 @@ int main(int argc, char** argv)
     }
     TestEngineLoadAndCatalog(appRoot);
     TestInterfaceArtRequirements();
-    TestBattlePreview(appRoot);
+    TestReplaySetup(appRoot);
     TestLocalWorld(appRoot);
     TestClientCardRules(appRoot);
     TestBattleReplay(appRoot);

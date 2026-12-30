@@ -140,7 +140,7 @@
           </section>
         </section>
 
-        <section id="screen-battle" class="screen" aria-label="战斗预览">
+        <section id="screen-battle" class="screen" aria-label="战斗">
           <!-- 原版布局参照：左上轮次/回合/敌我情报；敌左我右；顶部中央出牌槽；底部右下手牌。 -->
           <div class="btl-topleft">
             <div class="btl-bar btl-round-bar">
@@ -164,7 +164,7 @@
 
           <div class="btl-slots-wrap">
             <div id="battle-slots" class="btl-slots" role="group" aria-label="出牌槽"></div>
-            <div class="btl-preview-note" id="battle-phase-pill">战备预览 · 未执行回合</div>
+            <div class="btl-preview-note" id="battle-phase-pill">战斗加载中</div>
             <button id="btn-skip-presentation" class="btn ghost small local-skip" type="button" hidden>跳过演出</button>
           </div>
 
@@ -184,12 +184,12 @@
           </div>
 
           <div class="btl-hand-area">
-            <div id="battle-hand" class="btl-hand" role="group" aria-label="手牌（技能卡面预览）"></div>
+            <div id="battle-hand" class="btl-hand" role="group" aria-label="手牌"></div>
           </div>
 
           <div class="btl-submit-wrap">
             <button id="btn-battle-submit" class="btl-submit-btn" type="button" disabled
-                    title="提交已选行动意图：原版由服务器结算，本地战斗逻辑未接入">提交</button>
+                    title="提交本轮行动">提交</button>
             <div class="btl-submit-hint" id="battle-submit-hint">选牌入槽 → 提交行动</div>
           </div>
 

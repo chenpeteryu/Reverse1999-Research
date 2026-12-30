@@ -7,7 +7,7 @@ CDP (click target HUD / read Spine rigs / screenshots).
 
 Flow (all combat data are the bundled SYNTHETIC protocol fixtures, not original
 game results):
-  preview -> select (no character animation) -> submit (presentation sequence)
+  replay setup -> empty hand -> first round packet
   -> reset -> AP=1 packet -> card-rules gating (disabled card / withdraw) -> reset
   -> replay-round 1 -> select authoritative hand -> target enemy-2
   -> invalid stale-index opers guard -> submit (opers, current-hand indexes)
@@ -216,7 +216,7 @@ def main() -> int:
         checks.check(ready, "boot: catalog loaded and initial screen is stage")
         # CDP can observe the page before the host control pipe has received the
         # first app_state message; wait for the CLI-visible state to avoid a
-        # startup race in the first start-battle command.
+        # startup race in the first init-replay command.
         host_ready = False
         for _ in range(40):
             pipe_code, pipe_state, _ = ui("state")
@@ -228,42 +228,13 @@ def main() -> int:
         checks.check(len(st.get("partySlots") or []) == 4,
                      "formation: total party slots follow stage roleNum (4 for 10805)")
 
-        # ---------------- preview mode ----------------
-        code, st, err = ui("start-battle")
-        checks.check(
-            code == 0 and bool(st) and st.get("screen") == "battle" and st.get("battlePhase") == "awaiting-battle-logic"
-            and st.get("battleStateLoaded") is False,
-            "preview: start-battle -> awaiting-battle-logic with no replay state", err[:160],
-        )
+        code, st, err = ui("init-replay")
+        checks.check(code == 0 and bool(st) and st.get("battlePhase")=="replay-ready"
+                     and not st.get("battleStateLoaded") and st.get("battleHand")==[],
+                     "replay setup: empty hand before first packet",err[:160])
         checks.check(bool(st) and len((st.get("spine") or {}).get("actors", [])) == 4,
-                     "preview: 4 Spine actors (ally-1 + enemy-1..3)")
-        time.sleep(0.3)
-        checks.check(bool(st) and "30660111" in st.get("battleHand", []) and
-                     "30660131" not in st.get("battleHand", []), "preview: no unearned ultimate")
-        shot("01-preview.png")
-
-        code, st, err = ui("card", "30660111")
-        checks.check(code == 0 and bool(st) and (st.get("battleSlots") or [None])[0] == "30660111",
-                     "preview: selecting a card fills slot 1")
-        time.sleep(0.3)
-        checks.check(rigs().get("ally-1") == "idle",
-                     "preview: selecting a card does NOT play an animation (ally-1 stays idle)")
-        hp_before = [item["hp"] for item in hud()]
-
-        code, st, err = ui("submit")
-        checks.check(code == 0 and bool(st) and st.get("lastAction") == "submit:1:awaiting-authority"
-                     and st.get("battleSubmitted") is True, "preview: submit -> awaiting-authority")
-        time.sleep(0.4)
-        checks.check(rigs().get("ally-1") == "skill1",
-                     "preview: animation plays AFTER submit (ally-1 skill1)")
-        checks.check([item["hp"] for item in hud()] == hp_before,
-                     "preview: submit changes no HP (presentation only)")
-
-        code_stage, _, _ = ui("stage")
-        code, st, err = ui("start-battle")
-        checks.check(code_stage == 0 and code == 0 and bool(st) and st.get("battleStateLoaded") is False
-                     and st.get("battlePhase") == "awaiting-battle-logic",
-                     "reset: stage -> start-battle returns to a fresh preview")
+                     "replay setup: four actors")
+        shot("01-replay-setup.png")
 
         # ---------------- card front-end rules: AP gating (synthetic AP=1 packet) ----------------
         code, st, err = ui("replay-round", str(p1_ap1))
@@ -310,10 +281,10 @@ def main() -> int:
         checks.check(code == 0 and bool(st) and st.get("battleSlots") == [None, None, None] and enabled_after == 2,
                      "card rules: withdrawing the card restores both playable hand cards")
         code_stage, _, _ = ui("stage")
-        code, st, err = ui("start-battle")
+        code, st, err = ui("init-replay")
         checks.check(code_stage == 0 and code == 0 and bool(st) and st.get("battleStateLoaded") is False
                      and st.get("battleCardRulesLoaded") is False,
-                     "card rules: returning to a fresh preview clears host card rules")
+                     "card rules: returning to a fresh replay session clears host card rules")
 
         # ---------------- authoritative round 1 (synthetic packet) ----------------
         code, st, err = ui("replay-round", str(p1))
@@ -446,13 +417,13 @@ def main() -> int:
                      "result overlay: 关卡选择 button returns to stage and clears replay state")
 
         # ---------------- guards: wrong order + retry ----------------
-        code, st, err = ui("start-battle")
+        code, st, err = ui("init-replay")
         code, st, err = ui("replay-round", str(p2))
         checks.check(code == 3 and "ROUND_OUT_OF_ORDER" in err,
-                     "guard: round-2 packet on a fresh preview is rejected (ROUND_OUT_OF_ORDER)")
+                     "guard: round-2 packet on a fresh replay session is rejected (ROUND_OUT_OF_ORDER)")
         _, st, _ = ui("state")
         checks.check(bool(st) and st.get("battleStateLoaded") is False and st.get("screen") == "battle",
-                     "guard: rejected packet leaves the UI in preview state")
+                     "guard: rejected packet leaves the UI in replay setup")
         code1, st1, _ = ui("replay-round", str(p1))
         code2, st2, err2 = ui("replay-round", str(p2))
         checks.check(code1 == 0 and code2 == 0 and bool(st2) and st2.get("battleStatePhase") == "finished"
@@ -462,9 +433,9 @@ def main() -> int:
 
         # ---------------- MoveCard UI flow (synthetic 3-card hand) ----------------
         code_stage, _, _ = ui("stage")
-        code, st, err = ui("start-battle")
+        code, st, err = ui("init-replay")
         checks.check(code_stage == 0 and code == 0 and bool(st) and st.get("battleStateLoaded") is False,
-                     "move: reset to fresh preview before 3-card packet")
+                     "move: reset to fresh replay session before 3-card packet")
         code, st, err = ui("replay-round", str(p_move))
         checks.check(
             code == 0 and bool(st) and st.get("battleStateHandCount") == 3 and st.get("battleActPoint") == 3
@@ -546,7 +517,7 @@ def main() -> int:
 
         # CLI path for the same MoveCard action, plus a move-only RoundRequest.
         code_stage, _, _ = ui("stage")
-        code, st, err = ui("start-battle")
+        code, st, err = ui("init-replay")
         code, st, err = ui("replay-round", str(p_move))
         code, st, err = ui("move-card", "auth-0", "1")
         checks.check(
@@ -569,7 +540,7 @@ def main() -> int:
 
         # ---------------- interleaved Play -> Move -> Play, then withdraw/replay ----------------
         code_stage, _, _ = ui("stage")
-        code, st, err = ui("start-battle")
+        code, st, err = ui("init-replay")
         code, st, err = ui("replay-round", str(p_move))
         code, st, err = ui("card", "auth-0")
         checks.check(
@@ -627,7 +598,7 @@ def main() -> int:
 
         # ---------------- arbitrary-position drag-and-drop MoveCard ----------------
         code_stage, _, _ = ui("stage")
-        code, st, err = ui("start-battle")
+        code, st, err = ui("init-replay")
         code, st, err = ui("replay-round", str(p_move))
         drag_over = js(
             "(() => {"
@@ -675,7 +646,7 @@ def main() -> int:
 
         # ---------------- position-dependent Blockade rule after local reorder ----------------
         code_stage, _, _ = ui("stage")
-        code, st, err = ui("start-battle")
+        code, st, err = ui("init-replay")
         code, st, err = ui("replay-round", str(p_blockade))
         code, cr, err = ui("card-rules")
         blockade_rules = ((cr or {}).get("cardRules") or {}).get("hand") or []
@@ -698,7 +669,7 @@ def main() -> int:
 
         # ---------------- universal cards: projection + fail-closed UI guard ----------------
         code_stage, _, _ = ui("stage")
-        code, st, err = ui("start-battle")
+        code, st, err = ui("init-replay")
         code, st, err = ui("replay-round", str(p_universal))
         checks.check(
             code == 0 and bool(st) and st.get("battleStateHandCount") == 3,
@@ -800,7 +771,7 @@ def main() -> int:
 
         # ---------------- Round 19: CLI move-universal command ----------------
         code_stage, _, _ = ui("stage")
-        code, st, err = ui("start-battle")
+        code, st, err = ui("init-replay")
         code, st, err = ui("replay-round", str(p_universal))
         code, st, err = ui("move-universal", "auth-1", "auth-0")
         checks.check(
@@ -860,7 +831,7 @@ def main() -> int:
         p_target = tmp / "round1.target.packet.json"
         p_target.write_text(json.dumps(target_data, ensure_ascii=False), encoding="utf-8")
         _, _, _ = ui("stage")
-        _, _, _ = ui("start-battle")
+        _, _, _ = ui("init-replay")
         code, st, err = ui("replay-round", str(p_target))
         code_card, st_card, err_card = ui("card", "auth-0")
         checks.check(
@@ -889,7 +860,7 @@ def main() -> int:
         p_combine = tmp / "round1.combine.packet.json"
         p_combine.write_text(json.dumps(combine_data, ensure_ascii=False), encoding="utf-8")
         _, _, _ = ui("stage")
-        _, _, _ = ui("start-battle")
+        _, _, _ = ui("init-replay")
         code, st, err = ui("replay-round", str(p_combine))
         code_move, st_move, err_move = ui("move-card", "auth-2", "-1")
         title_after_combine = js("document.querySelector('.hand-card[data-card-id=\"auth-0\"]').title")
@@ -911,7 +882,7 @@ def main() -> int:
         p_offset = tmp / "round1.roundoffset.packet.json"
         p_offset.write_text(json.dumps(offset_data, ensure_ascii=False), encoding="utf-8")
         _, _, _ = ui("stage")
-        _, _, _ = ui("start-battle")
+        _, _, _ = ui("init-replay")
         base_max_text = js("document.getElementById('battle-round-max').textContent")
         base_max = int(base_max_text)
         code, st, err = ui("replay-round", str(p_offset))
@@ -941,7 +912,7 @@ def main() -> int:
         p_guard = tmp / "round1.guard.packet.json"
         p_guard.write_text(json.dumps(guard_data, ensure_ascii=False), encoding="utf-8")
         _, _, _ = ui("stage")
-        _, _, _ = ui("start-battle")
+        _, _, _ = ui("init-replay")
         code, st, err = ui("replay-round", str(p_guard))
         guard_text = js(
             "(() => { const h=[...document.querySelectorAll('#actor-hud-layer .actor-hud')]"
