@@ -1,0 +1,206 @@
+#pragma once
+#include "interface.hpp"
+
+namespace re1999::battle::local::mechanics
+{
+// Bind once during content loading. Combat never reads client text or files.
+struct BuffTable
+{
+    Json rows=Json::object();
+
+    BuffTable()
+    {
+        // Keep the two pre-existing support skills usable without an exported catalog.
+        for (int rank=0;rank<3;++rank)
+        {
+            const int turns=rank==2?3:2;
+            const double amount=(15+rank*5)/100.0;
+            auto add=[&](int id,int group,const char* key,double value) {
+                rows[std::to_string(id)]={{"group",group},{"turns",turns},{"negative",value<0},
+                    {"modifiers",{{key,value}}}};
+            };
+            add(30209000+rank,30209000,"defense",-amount);
+            add(30209003+rank,30209003,"reduction",-amount);
+            add(30239000+2*rank,30239000,"damage",amount);
+            add(30239001+2*rank,30239001,"reduction",amount);
+            add(30239006+rank,30239010,"penetration",.10);
+        }
+    }
+
+    static bool Valid(const Json& row)
+    {
+        if (!row.is_object() || !row.contains("modifiers") || !row.at("modifiers").is_object() ||
+            row.at("modifiers").empty()) return false;
+        for (auto key:{"group","turns"})
+            if (!row.contains(key) || !row.at(key).is_number_integer() ||
+                row.at(key)<(std::string(key)=="turns"?0:1) || row.at(key)>2147483647) return false;
+        if (!row.contains("negative") || !row.at("negative").is_boolean() ||
+            (row.contains("independent") && !row.at("independent").is_boolean())) return false;
+        if (row.contains("stacking") && row["stacking"]!="replace" && row["stacking"]!="refresh" &&
+            row["stacking"]!="independent" && row["stacking"]!="extend") return false;
+        if (row.contains("cap") && (!row["cap"].is_number_integer() || row["cap"]<0 || row["cap"]>2147483647)) return false;
+        if (row.contains("count") && row.at("count")!=0) return false;
+        if (row.contains("name") && !row["name"].is_string()) return false;
+        for (const auto& [key,value]:row.at("modifiers").items())
+        {
+            static const std::set<std::string> allowed={"attack","defense","mdefense","crit","critResist",
+                "critDamage","critDefense","damage","reduction","penetration","spellPower","ritualPower",
+                "extraPower","genesis","genesisReduction","restraint","healing","healingReceived",
+                "shield","shieldReceived","finalDamage","finalReduction","power","taken"};
+            if (!allowed.contains(key) || !value.is_number() || !std::isfinite(value.get<double>())) return false;
+        }
+        return true;
+    }
+
+    void Merge(const Json& table)
+    {
+        if (!table.is_object()) return;
+        for (const auto& [key,row]:table.items()) if (Valid(row)) rows[key]=row;
+    }
+
+    Json Bind(const Json& effect,std::int64_t skill,bool hit) const
+    {
+        Json calls=Json::array();
+        const auto group=skill/10;
+        const bool support=group==3005012 || group==3016012 || group==3020012 ||
+                           group==3023012 || group==3039012 || group==3045012;
+        const bool attack=group==3029011 || group==3029012 || group==3047011 || group==3053011;
+        const bool custom=effect.contains("numericBuffs") && effect.at("numericBuffs")==true;
+        if (group==3110013 && hit && rows.contains("31100111"))
+        {
+            auto row=rows.at("31100111");
+            row["id"]=31100111;
+            row["targetCode"]="101";
+            row["applications"]=6;
+            calls.push_back(row);
+            return calls;
+        }
+        if (!custom && !(hit?attack:support)) return calls;
+        for (int i=1;i<=18;++i)
+        {
+            auto field=[&](const char* prefix) {
+                const auto key=prefix+std::to_string(i);
+                return effect.contains(key) && effect.at(key).is_string()?effect.at(key).get<std::string>():std::string{};
+            };
+            const auto action=field("behavior");
+            const auto when=field("condition");
+            const auto target=field("behaviorTarget");
+            if (!action.starts_with("1#") || (when!="208" && when!="210")) continue;
+            if (hit ? (target!="999" && target!="0") :
+                (target!="101" && target!="202" && target!="103" && target!="0")) continue;
+            const auto key=action.substr(2);
+            if (key.empty() || key.size()>10 || (key.size()==10 && key>"2147483647") || key.find_first_not_of("0123456789")!=std::string::npos ||
+                !rows.contains(key)) continue;
+            auto row=rows.at(key);
+            row["id"]=std::stoi(key);
+            row["targetCode"]=target;
+            calls.push_back(std::move(row));
+        }
+        return calls;
+    }
+};
+
+struct Buffs
+{
+    static void Apply(Context ctx,const Action& action,const EntityRuntime& target,const Json& row)
+    {
+        if (!Active(target)) return;
+        auto& marks=ctx.world.mechanics["timed"];
+        if (marks.is_null()) marks=Json::array();
+        const bool negative=row.at("negative").get<bool>();
+        const int group=row.at("group").get<int>();
+        const int turns=row.at("turns").get<int>();
+        const int cap=row.value("cap",0);
+        const auto mode=row.value("stacking",row.value("independent",false)?"independent":"replace");
+        int count=0;
+        for (auto it=marks.begin();it!=marks.end();)
+        {
+            if (it->value("buffGroup",0)!=group || it->at("target")!=target.entityId) { ++it; continue; }
+            if (mode=="replace") { it=marks.erase(it); continue; }
+            if (mode=="extend")
+            {
+                if (turns==0)
+                {
+                    (*it)["left"]=0;
+                    ctx.events.push_back({{"type","durationChanged"},{"mark",*it}});
+                }
+                else Adjust(ctx,it->at("instance").get<std::int64_t>(),turns);
+                return;
+            }
+            if (mode=="refresh" && it->at("left")!=0) (*it)["left"]=turns;
+            ++count;
+            ++it;
+        }
+        if (cap && count>=cap)
+        {
+            ctx.events.push_back({{"type","buffCapped"},{"target",target.entityId},{"group",group},
+                {"refreshed",mode=="refresh"}});
+            return;
+        }
+        const auto instance=ctx.world.mechanics.value("nextBuffInstance",std::int64_t{0})+1;
+        ctx.world.mechanics["nextBuffInstance"]=instance;
+        marks.push_back({{"id",row.at("id")},{"buffGroup",group},{"source",action.actor},
+            {"instance",instance},{"name",row.value("name","")},{"stacking",mode},
+            {"target",target.entityId},{"left",turns},{"count",0},{"positive",!negative},
+            {"negative",negative},{"modifiers",row.at("modifiers")}});
+        ctx.events.push_back({{"type","status"},{"mark",marks.back()}});
+    }
+
+    static bool Adjust(Context ctx,std::int64_t instance,int delta)
+    {
+        if (!delta || instance<=0 || !ctx.world.mechanics.contains("timed")) return false;
+        auto& marks=ctx.world.mechanics.at("timed");
+        for (auto it=marks.begin();it!=marks.end();++it)
+        {
+            if (it->value("instance",std::int64_t{0})!=instance) continue;
+            if (it->at("left")==0) return false;
+            const auto left=it->at("left").get<std::int64_t>()+delta;
+            (*it)["left"]=std::clamp<std::int64_t>(left,0,2147483647);
+            ctx.events.push_back({{"type",left>0?"durationChanged":"expired"},{"mark",*it}});
+            if (left<=0) marks.erase(it);
+            return true;
+        }
+        return false;
+    }
+
+    static void ExtendTeam(Context ctx,const std::string& team,int id,int delta)
+    {
+        std::vector<std::int64_t> instances;
+        for (const auto& mark:ctx.world.mechanics.at("timed"))
+            if (mark.at("id")==id && mark.contains("instance") &&
+                Unit(ctx.world,mark.at("target").get<std::string>()).team==team)
+                instances.push_back(mark.at("instance").get<std::int64_t>());
+        for (auto instance:instances) Adjust(ctx,instance,delta);
+    }
+
+    static void Cast(Context ctx,const Action& a,const EntityRuntime& actor,const Json& calls)
+    {
+        for (const auto& row:calls)
+        {
+            const auto& code=row.at("targetCode");
+            for (const auto& u:ctx.world.battle.entities)
+            {
+                const bool ally=u.team==actor.team;
+                if ((code=="101" && ally) || (code=="202" && !ally) ||
+                    (code=="103" && u.entityId==a.actor) || (code=="0" && ally && u.entityId==a.target))
+                    for (int n=0;n<row.value("applications",1);++n) Apply(ctx,a,u,row);
+            }
+        }
+    }
+
+    // Only a live zero-duration, zero-count record is permanent.
+    // A finite record reaching zero is removed in the same tick.
+    static bool Permanent(const Json& mark)
+    {
+        return mark.value("left",1)==0 && mark.value("count",-1)==0;
+    }
+
+    static void Collect(const Json& data,const std::string& id,Attributes& result)
+    {
+        if (!data.contains("timed")) return;
+        for (const auto& mark:data.at("timed"))
+            if (mark.at("target")==id && mark.contains("modifiers") && (mark.value("left",1)>0 || Permanent(mark)))
+                result.Add(mark.at("modifiers"));
+    }
+};
+}

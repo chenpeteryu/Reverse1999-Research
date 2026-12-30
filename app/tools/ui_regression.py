@@ -238,6 +238,8 @@ def main() -> int:
         checks.check(bool(st) and len((st.get("spine") or {}).get("actors", [])) == 4,
                      "preview: 4 Spine actors (ally-1 + enemy-1..3)")
         time.sleep(0.3)
+        checks.check(bool(st) and "30660111" in st.get("battleHand", []) and
+                     "30660131" not in st.get("battleHand", []), "preview: no unearned ultimate")
         shot("01-preview.png")
 
         code, st, err = ui("card", "30660111")

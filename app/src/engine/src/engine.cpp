@@ -1,5 +1,6 @@
 #include "re1999/engine.hpp"
 #include "re1999/support.hpp"
+#include "re1999/mechanics/buffs.hpp"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -359,6 +360,14 @@ bool BindVisuals(CharacterDef& c, const Json& art, const ResourceRegistry& regis
 // Data-only extensions. Resolve stage references after all actors have loaded.
 void LoadAddons(const std::filesystem::path& dir, ContentCatalog& catalog, ResourceRegistry& registry, Diagnostics& diagnostics)
 {
+    battle::local::mechanics::BuffTable buffs;
+    for (const auto* file:{"buffs.json","buffs.custom.json"})
+    {
+        const auto path=dir.parent_path()/"modifiers"/file;
+        if (std::filesystem::is_regular_file(path))
+            if (const auto table=ReadJsonFile(path,diagnostics,std::string("data/modifiers/")+file))
+                buffs.Merge(*table);
+    }
     std::set<int> used{30660181};
     for (const auto& [key, c] : catalog.characters)
         for (const auto& skill : c.skills) used.insert(static_cast<int>(skill.id));
@@ -410,7 +419,8 @@ void LoadAddons(const std::filesystem::path& dir, ContentCatalog& catalog, Resou
                     const bool hit=GetInt64Or(effect,"targetLimit")==1 && GetInt64Or(effect,"damageRate")>0 &&
                         (target=="1" || target=="201" || target=="202") && mental!=physical;
                     const auto support = battle::local::SupportFor(skill.id);
-                    const bool extra = support.target != battle::local::Support::None;
+                    const auto calls=buffs.Bind(effect,skill.id,hit);
+                    const bool extra = !calls.empty() || support.target != battle::local::Support::None;
                     const auto field=GetStringOr(effect,"behavior1");
                     const int circle=field=="50019#10002" ? 10002 : field=="50019#10004" ? 10004 :
                         field=="50019#22100003" ? 22100003 : field=="50019#10006" ? 10006 : 0;
@@ -425,6 +435,12 @@ void LoadAddons(const std::filesystem::path& dir, ContentCatalog& catalog, Resou
                             {"targetLimit",GetInt64Or(effect,"targetLimit")},{"logicTarget",target},
                             {"damageType",mental ? "mental" : "reality"}}}};
                     if (src.contains("effectAssets")) skill.raw["effectAssets"]=src.at("effectAssets");
+                    if (!calls.empty())
+                    {
+                        skill.raw["numericBuffs"]=calls;
+                        for (const auto& call:calls)
+                            if (!hit && call.at("targetCode")=="0") skill.raw["selectAlly"]=true;
+                    }
                     skill.raw["circle"]=circle;
                     skill.description=(skill.id/10==3127012 ? "【护盾】" : circle ? "【术阵·部分效果】" : extra ? "【部分效果】" : hit ? "【仅直伤】" : "【效果未实现】")+skill.description;
                     c.skills.push_back(skill);
@@ -1422,7 +1438,7 @@ Json Engine::BuildCatalogMessage() const
                 {"skillEffect", skill.skillEffect},
                 {"description", skill.description},
                 {"effectAssets", skill.raw.value("effectAssets",Json::array())},
-                {"allyTarget",battle::local::SupportFor(skill.id).target==battle::local::Support::Selected},
+                {"allyTarget",skill.raw.value("selectAlly",false) || battle::local::SupportFor(skill.id).target==battle::local::Support::Selected},
                 {"selfTarget",skill.raw.contains("effect") && skill.raw.at("effect").is_object() &&
                     GetInt64Or(skill.raw.at("effect"),"targetLimit")==2},
                 {"presentationAnimation", skill.presentationAnimation},

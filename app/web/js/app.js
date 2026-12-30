@@ -1024,7 +1024,7 @@
     const totalParty = (msg.party || []).length;
     addBattleLog(`已载入战备预览：我方在场 ${party.length} 人、编队共 ${totalParty} 人（右侧），敌方前沿 ${enemiesForStage.length} 名（左侧，另有 ${Math.max(0, (msg.enemies?.length ?? 0) - enemiesForStage.length)} 个配置槽位未在场上展示）。`);
     addBattleLog("排版依据 Bilibili 实战录像 BV1q2CozJEH8（新版 UI）与 BV1u24y1P7Yj（旧版对照）：敌左我右、头顶血条、顶部出牌槽、底部扇形手牌。旧版出牌槽为 3 格，与本关 playerMax=3 一致。");
-    addBattleLog("手牌按角色技能接口展开为卡面（品阶 I/II/III 与至终仪式）；选牌只入槽、不播角色动作（原版选牌仅有卡牌飞移 UI 效果）；提交后按槽位顺序播放表现层动作演示（不扣血、不造伤害）。");
+    addBattleLog("手牌按角色技能接口展开为卡面（普通咒语的 I/II/III 阶）；选牌只入槽、不播角色动作（原版选牌仅有卡牌飞移 UI 效果）；提交后按槽位顺序播放表现层动作演示（不扣血、不造伤害）。");
     addBattleLog("提交只暂存行动意图；权威战斗逻辑未接入前不产生结算。回放模式下动作由 battle_state.events 的 fromId+actId 驱动（映射取角色资料 presentationAnimation），受击用角色资料 art.animations.hit；特效资源未交接，留空不解析。");
   }
 
@@ -1094,7 +1094,8 @@
     const firstAlly = party[0] || null;
     const character = firstAlly ? characterById(firstAlly.characterId) : null;
     const skills = (character?.skills || []).filter((skill) => (
-      skill.group === "active_1" || skill.group === "active_2" || skill.group === "unique"
+      // The layout preview has no battle ledger or moxie. Never invent an ultimate.
+      skill.group === "active_1" || skill.group === "active_2"
     ));
     return skills.map((skill) => ({
       id: String(skill.id),
@@ -1223,7 +1224,7 @@
               ? `${apHint}已记录 ${universalCount} 条 MoveUniversal · 可提交并等待权威回合包`
               : `${apHint}悬停手牌 ◀▶ 重排 · 选牌入槽 → 提交（目标 ${state.targetEntityId || "由技能目标规则决定"}）`))))
       : (ui.submitted
-        ? "已提交行动意图 · 等待权威逻辑（未结算）"
+        ? "战备预览 · 不结算"
         : (selectedCount ? `已选 ${selectedCount}/${ui.slotsMax} 张 · 可提交` : "选牌入槽 → 提交行动"));
     if (ui.submitted) {
       // Banner text was set by the submit path; keep it visible until edited.
@@ -1671,8 +1672,14 @@
       const pips = element.querySelectorAll(".pips i");
       pips.forEach((pip, index) => pip.classList.toggle("lit", index < exPoint));
       const m=localState.mechanics || {};
-      const labels={5022:"咒语强化Ⅰ",600101:"愈合",30239000:"增伤减伤",30239006:"穿透",30209000:"降防易伤",5112:"重伤",2220004:"剧毒伤口",31270001:"护盾"};
-      const badges=(m.timed||[]).filter(t=>t.target===entity.entityId && t.value!==0).map(t=>(labels[t.id]||t.id)+"·"+t.left);
+      const labels={5022:"咒语强化Ⅰ",600101:"愈合",5112:"重伤",2220004:"剧毒伤口",31270001:"护盾"};
+      const groups=new Map();
+      for (const t of m.timed || []) {
+        if (t.target!==entity.entityId || t.value===0 || (t.left===0 && t.count!==0)) continue;
+        const key=(t.name||labels[t.id]||t.id)+"·"+(t.left===0 && t.count===0?"∞":t.left);
+        groups.set(key,(groups.get(key)||0)+1);
+      }
+      const badges=Array.from(groups,([key,n])=>n>1 ? key+"×"+n : key);
       const power=entity.powerInfos?.find(p=>p.powerId===1);
       if (m.insight?.[entity.entityId]) badges.push("数维感知×"+m.insight[entity.entityId]);
       if (entity.characterId==="character.37" && m.enlighten) badges.push("启迪×"+m.enlighten);
@@ -3837,12 +3844,12 @@
     if (!selected.length) throw new Error("no cards selected");
     ui.submitted = true;
     dom.battlePhaseBanner.hidden = false;
-    dom.battlePhaseTitle.textContent = "等待权威战斗逻辑";
-    dom.battlePhaseSub.textContent = "AWAITING BATTLE LOGIC · NO RESOLUTION";
-    dom.battlePhasePill.textContent = `已提交 ${selected.length} 张行动意图 · 未结算`;
+    dom.battlePhaseTitle.textContent = "战备预览 · 仅演示动作";
+    dom.battlePhaseSub.textContent = "PREVIEW · NO RESOLUTION";
+    dom.battlePhasePill.textContent = `战备预览 · 已选 ${selected.length} 张 · 不结算`;
     refreshBattleChrome();
     addBattleLog(`已提交 ${selected.length} 张行动意图（${selected.join(", ")}）：原版流程此处进入角色行动 → 敌方行动（ENEMY TURN）→ 回合+1；本地权威逻辑未接入，不执行 fightStep、不扣血、不推进回合。`);
-    showToast(`已提交 ${selected.length} 张行动意图：权威战斗逻辑未接入，不产生结算。`, 3600);
+    showToast(`当前为战备预览。请返回编队，点击「进入战斗」开始正式对局。`, 3600);
     // Presentation-only demo: play the queued cards' Spine animations after
     // submit (no HP/damage/round changes). With authority, actions are driven by
     // the round reply's fightStep events instead.

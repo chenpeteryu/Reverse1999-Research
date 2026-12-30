@@ -2,6 +2,7 @@
 #include "re1999/battle_statistics.hpp"
 #include "re1999/stage10805.hpp"
 #include "re1999/mechanics/registry.hpp"
+#include "re1999/mechanics/buffs.hpp"
 #include "re1999/local_match.hpp"
 #include "re1999/round_request.hpp"
 #include "re1999/engine.hpp"
@@ -222,6 +223,159 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 mechanics::StartTeam(eye,log,roster);
                 Check(eye.mechanics.value("eye",0)==4,"modules: entry once per match");
             }
+            {
+                mechanics::BuffTable table;
+                const re1999::Json row={{"group",900},{"turns",2},{"negative",true},{"independent",true},
+                    {"modifiers",{{"critResist",-.25}}}};
+                table.Merge({{"900",row},{"901",{{"turns",0}}}});
+                const auto calls=table.Bind({{"numericBuffs",true},{"behavior1","1#900"},
+                    {"condition1","210"},{"behaviorTarget1","0"}},1,true);
+                Check(calls.size()==1 && !table.rows.contains("901"),"buff: validate and bind extension");
+                auto scenario=world;
+                Events log;
+                const auto& target=scenario.battle.entities.front();
+                for (int n=0;n<2;++n)
+                    mechanics::Buffs::Apply({scenario,log},{"enemy-1",1,"ally-1",false},target,calls.at(0));
+                Attributes attr;
+                mechanics::Buffs::Collect(scenario.mechanics,"ally-1",attr);
+                Check(attr.Get("critResist")==-.5 && log.size()==2,"buff: two independent stacks");
+                auto& marks=scenario.mechanics.at("timed");
+                mechanics::Buffs::Adjust({scenario,log},1,-1);
+                Check(marks.at(0).at("left")==1 && marks.at(1).at("left")==2,"buff: independent clocks");
+                auto applied=calls.at(0);
+                applied["group"]=901;
+                applied["stacking"]="refresh";
+                applied["cap"]=2;
+                auto grant=[&]() {mechanics::Buffs::Apply({scenario,log},{"enemy-1",1,"ally-1",false},target,applied);};
+                grant();
+                mechanics::Buffs::Adjust({scenario,log},3,-1);
+                grant();
+                Check(marks.at(2).at("left")==2 && marks.at(3).at("left")==2,"buff: stack refreshes all");
+                mechanics::Buffs::Adjust({scenario,log},4,-1);
+                grant();
+                Check(marks.size()==4 && marks.at(3).at("left")==2,"buff: cap and refresh");
+                applied["group"]=902;
+                applied["stacking"]="extend";
+                grant();
+                grant();
+                Check(marks.size()==5 && marks.back().at("left")==4,"buff: additive duration");
+                mechanics::Buffs::Adjust({scenario,log},5,-4);
+                Check(marks.size()==4 && log.back().at("type")=="expired","buff: consume duration");
+                applied["turns"]=0;
+                applied["count"]=1;
+                Check(!mechanics::BuffTable::Valid(applied),"buff: counted effects are not permanent");
+                applied["count"]=0;
+                applied["group"]=903;
+                applied["modifiers"]={{"damage",.1}};
+                Check(mechanics::BuffTable::Valid(applied),"buff: infinite duration allowed");
+                grant();
+                Check(!mechanics::Buffs::Adjust({scenario,log},6,-1),"buff: infinite ignores duration loss");
+                auto ticks=CreateStage10805(real,engine.Content());
+                applied["turns"]=2;
+                applied["group"]=904;
+                grant();
+                grant();
+                ticks->Begin(scenario,log);
+                Check(marks.back().at("left")==3,"buff: extended duration still ticks");
+                for (int n=0;n<3;++n) ticks->Begin(scenario,log);
+                Attributes lasting;
+                mechanics::Buffs::Collect(scenario.mechanics,"ally-1",lasting);
+                Check(marks.size()==1 && mechanics::Buffs::Permanent(marks.front()) && lasting.Get("damage")==.1,
+                      "buff: permanent survives finite expiry");
+            }
+            if (engine.Content().characters.contains("character.3023") &&
+                engine.Content().characters.contains("character.3020"))
+            {
+                auto party=BuildWorldFromContent(engine.Content(),"stage.10805",{"character.3023","character.3020"});
+                auto ruleset=CreateStage10805(party,engine.Content());
+                Check(bool(ruleset),"buff: party");
+                if (!ruleset) return;
+                auto& w=party.world;
+                Events log;
+                ruleset->Begin(w,log);
+                auto attrs=[&](const std::string& id) {
+                    Attributes result;
+                    mechanics::Buffs::Collect(w.mechanics,id,result);
+                    return result;
+                };
+                auto baseline=w;
+                Events plain;
+                ruleset->Resolve(baseline,{"ally-1",30230111,"enemy-1",false},0,plain);
+                re1999::Json baseTrace;
+                for (const auto& event:plain)
+                    if (event.contains("calculation")) baseTrace=event.at("calculation");
+                ruleset->Resolve(w,{"ally-1",30230121,"ally-1",false},0,log);
+                Check(attrs("ally-1").Get("penetration")==.1 && attrs("ally-2").Get("penetration")==0 &&
+                      attrs("ally-2").Get("damage")==.15,"buff: party and caster routing");
+                ruleset->Resolve(w,{"ally-1",30230122,"ally-1",false},0,log);
+                ruleset->Resolve(w,{"ally-2",30200121,"enemy-1",false},0,log);
+                Check(attrs("ally-2").Get("damage")==.20 && attrs("ally-1").Get("reduction")==.20 &&
+                      attrs("enemy-1").Get("defense")==-.15 && attrs("enemy-1").Get("reduction")==-.15,
+                      "buff: group replacement and negative modifiers");
+                ruleset->Resolve(w,{"ally-1",30230111,"enemy-1",false},0,log);
+                bool applied=false;
+                for (const auto& event:log)
+                    if (event.contains("calculation") && event.at("calculation").value("penetration",0.0)==.10 &&
+                        std::abs(event.at("calculation").value("bonus",0.0)-baseTrace.value("bonus",0.0)-.35)<1e-9 &&
+                        std::abs(event.at("calculation").value("defense",0.0)-
+                                 baseTrace.value("defense",0.0)*.85*.90)<1e-8) applied=true;
+                Check(applied,"buff: actual damage trace");
+                ruleset->Begin(w,log);
+                Check(attrs("ally-1").Get("damage")==.20,"buff: active after first tick");
+                ruleset->Begin(w,log);
+                Check(attrs("ally-1").Get("damage")==0 && attrs("enemy-1").Get("defense")==0,
+                      "buff: expired after second tick");
+            }
+            if (engine.Content().characters.contains("character.3053") &&
+                engine.Content().characters.contains("character.3005") &&
+                engine.Content().characters.at("character.3053").skills.front().raw.contains("numericBuffs"))
+            {
+                auto party=BuildWorldFromContent(engine.Content(),"stage.10805",{"character.3053","character.3005"});
+                auto adapter=CreateStage10805(party,engine.Content());
+                Check(bool(adapter),"buff: targeted party");
+                if (!adapter) return;
+                auto& w=party.world;
+                Events log;
+                adapter->Begin(w,log);
+                const Action guard{"ally-2",30050121,"ally-1",false};
+                Check(adapter->Targets(w,guard).size()==2,"buff: select friendly target");
+                adapter->Resolve(w,guard,0,log);
+                Attributes patient,caster;
+                mechanics::Buffs::Collect(w.mechanics,"ally-1",patient);
+                mechanics::Buffs::Collect(w.mechanics,"ally-2",caster);
+                Check(patient.Get("defense")==.25 && patient.Get("mdefense")==.25 &&
+                      patient.Get("reduction")==.25 && caster.Get("defense")==0,"buff: selected ally only");
+                adapter->Resolve(w,{"ally-1",30530111,"enemy-1",false},0,log);
+                Attributes enemy;
+                mechanics::Buffs::Collect(w.mechanics,"enemy-1",enemy);
+                Check(enemy.Get("critResist")==-.25,"buff: post-hit crit resistance");
+                adapter->Begin(w,log);
+                Attributes expired;
+                mechanics::Buffs::Collect(w.mechanics,"enemy-1",expired);
+                Check(expired.Get("critResist")==0,"buff: one turn expiry");
+            }
+            if (engine.Content().characters.contains("character.3110"))
+            {
+                const auto& skills=engine.Content().characters.at("character.3110").skills;
+                if (std::any_of(skills.begin(),skills.end(),[](const auto& skill) {
+                    return skill.id==31100131 && skill.raw.contains("numericBuffs");
+                }))
+                {
+                    auto party=BuildWorldFromContent(engine.Content(),"stage.10805",{"character.3110","character.37"});
+                    auto adapter=CreateStage10805(party,engine.Content());
+                    Check(bool(adapter),"buff: Liang Yue party");
+                    if (!adapter) return;
+                    auto& w=party.world;
+                    Events log;
+                    adapter->Begin(w,log);
+                    w.battle.entities.front().exPoint=5;
+                    adapter->Resolve(w,{"ally-1",31100131,"enemy-1",true},0,log);
+                    const auto& layers=w.mechanics.at("timed");
+                    Check(layers.size()==12 && layers.front().at("left")==2,"buff: six layers per ally");
+                    adapter->Resolve(w,{"ally-1",31100111,"enemy-1",false},0,log);
+                    Check(layers.front().at("left")==3 && layers.back().at("left")==3,"buff: extend entire team");
+                }
+            }
             Hit h;
             h.attack = 100.5; h.defense = 100; h.penetration = .25; h.defenseDown = .5;
             Check(h.Calculate() == 63, "stage: fractional defense");
@@ -271,6 +425,18 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 }
             }
             if (!rules) return;
+            for (const int points:{0,4,5})
+            {
+                auto scenario=world;
+                auto& owner=scenario.battle.entities.front();
+                owner.exPoint=points;
+                Events events;
+                rules->Begin(scenario,events);
+                int ultimates=0;
+                for (const auto& card:scenario.battle.hand)
+                    if (card.skillId==30660131) ++ultimates;
+                Check(ultimates==(points==5?1:0),"37: deal ultimate only at full moxie");
+            }
             {
                 auto scenario=world;
                 Events log;
@@ -404,7 +570,7 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 Check(w.mechanics.value("bloodRemainder",-1.0)==2100,"blood: self cost counts 100 percent");
                 w.mechanics["hp"]["ally-1"]=3000.0;
                 w.battle.entities.at(3).exPoint=5;
-                w.mechanics["timed"].push_back({{"target","ally-1"},{"id",30209000},{"value",10.0},{"left",1}});
+                w.mechanics["timed"].push_back({{"target","ally-1"},{"id",30209000},{"modifiers",{{"taken",10.0}}},{"left",1}});
                 adapter->Resolve(w,{"enemy-1",222000311,"ally-1",false},0,events);
                 Check(w.mechanics.value("bloodEarned",0)==1 && w.mechanics.value("bloodRemainder",-1.0)==0,
                       "blood: 2100 self plus 30 percent of actual 3000, no overkill");

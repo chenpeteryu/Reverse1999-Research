@@ -98,8 +98,8 @@ struct Power : Module
             std::set<int> kinds;
             for (const auto& mark:d.at("timed"))
                 if (mark.at("target")==u.entityId && (mark.value("positive",false) ||
-                    mark.at("id")==30239000 || mark.at("id")==30239006 || mark.at("id")==5022 || mark.at("id")==600101))
-                    kinds.insert(mark.at("id").get<int>());
+                    mark.at("id")==5022 || mark.at("id")==600101))
+                    kinds.insert(mark.value("buffGroup",mark.at("id").get<int>()));
             if (d.contains("sturdy") && d.at("sturdy").value(u.entityId,0)>0) kinds.insert(302);
             if (d.contains("insight") && d.at("insight").value(u.entityId,0)>0) kinds.insert(306601311);
             if (kinds.size()>=4) qualifying=true;

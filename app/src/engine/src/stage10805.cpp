@@ -1,6 +1,7 @@
 #include "re1999/stage10805.hpp"
 #include "re1999/local_rules.hpp"
 #include "re1999/support.hpp"
+#include "re1999/mechanics/buffs.hpp"
 #include "re1999/mechanics/registry.hpp"
 #include <algorithm>
 #include <cmath>
@@ -103,10 +104,7 @@ Attributes Effects(const World& w,const std::string& id)
     const auto& data=w.mechanics;
     if (data.contains("attributes") && data.at("attributes").contains(id))
         result.Add(data.at("attributes").at(id));
-    if (data.contains("timed"))
-        for (const auto& mark:data.at("timed"))
-            if (mark.at("target")==id && mark.contains("modifiers") && mark.value("left",1)>0)
-                result.Add(mark.at("modifiers"));
+    mechanics::Buffs::Collect(data,id,result);
     return result;
 }
 
@@ -219,20 +217,10 @@ void ApplySupport(World& w, Events& events, const Action& a, const Json& stats, 
     for (auto& u:w.battle.entities)
     {
         if (!Active(u)) continue;
-        if (s.target==Support::Opponents)
-        {
-            if (u.team!=actor.team) ApplyMark(w,events,a,u,30209000,s.turns,s.debilitate);
-            continue;
-        }
         if (u.team!=actor.team || (s.target==Support::Lowest && &u!=weakest) ||
             (s.target==Support::Selected && u.entityId!=a.target) ||
             (s.target==Support::Self && u.entityId!=a.actor)) continue;
         if (s.regeneration>0) ApplyMark(w,events,a,u,600101,s.turns,attack*s.regeneration);
-        else if (s.inspiration>0)
-        {
-            ApplyMark(w,events,a,u,30239000,s.turns,s.inspiration);
-            if (u.entityId==a.actor) ApplyMark(w,events,a,u,30239006,s.turns,.10);
-        }
         else
         {
             const double missing=static_cast<double>(u.maxHp)-Hp(w,u);
@@ -272,6 +260,12 @@ class StageRules final : public LocalRulesBase
 
     std::map<std::string,std::set<int>> passive_;
     std::map<int,int> circles_;
+    std::map<int,Json> buffs_;
+    std::set<std::int64_t> selectedBuffs_;
+    bool SelectAlly(std::int64_t skill) const
+    {
+        return selectedBuffs_.contains(skill) || SupportFor(skill).target==Support::Selected;
+    }
 
     void AfterAllies(World& w, Events& events) const override
     {
@@ -349,6 +343,8 @@ public:
                     if (skill.rank==1 && skill.group=="active_2") profile.second=id;
                     if (skill.group=="unique") profile.ultimate=id;
                     const auto& effect=skill.raw.at("effect");
+                    if (skill.raw.value("selectAlly",false)) selectedBuffs_.insert(id);
+                    if (skill.raw.contains("numericBuffs")) buffs_[id]=skill.raw.at("numericBuffs");
                     if (skill.raw.value("circle",0)) circles_[id]=skill.raw.at("circle").get<int>();
                     if (effect.at("targetLimit")==2) self_.insert(id);
                     if (effect.at("logicTarget")=="201") dual_.insert(id);
@@ -433,12 +429,10 @@ public:
                     Heal(w,events,source,patient,mark.at("value").get<double>(),factor,crit,true);
                 }
             }
-            const int left = mark.at("left").get<int>() - 1;
-            if (left > 0)
-            {
-                mark["left"] = left;
-                keep.push_back(mark);
-            }
+            const int left=mark.at("left").get<int>();
+            if (mechanics::Buffs::Permanent(mark)) { keep.push_back(mark); continue; }
+            mark["left"]=std::max(0,left-1);
+            if (left>1) keep.push_back(mark);
             else events.push_back({{"type", "expired"}, {"mark", mark}});
         }
         timed = std::move(keep);
@@ -515,7 +509,7 @@ public:
         draft.canSubmit = draft.remaining == 0 || w.battle.hand.empty();
         for (auto& a : draft.actions)
         {
-            if (SupportFor(a.skill).target==Support::Selected && !a.target.empty()) continue;
+            if (SelectAlly(a.skill) && !a.target.empty()) continue;
             if (a.skill == ritual || self_.contains(static_cast<int>(a.skill))) a.target = a.actor;
             else if (a.target.empty()) throw std::runtime_error("MISSING_TARGET");
         }
@@ -546,7 +540,7 @@ public:
 
     std::vector<std::string> Targets(const World& w, const Action& action) const override
     {
-        if (SupportFor(action.skill).target==Support::Selected)
+        if (SelectAlly(action.skill))
         {
             std::vector<std::string> allies;
             for (const auto& u:w.battle.entities) if (Active(u) && u.team=="ally") allies.push_back(u.entityId);
@@ -607,14 +601,13 @@ public:
             hit.attack = panel;
             hit.defense = in.Stat(def,mental ? "mdefense" : "defense");
             hit.rate = shared ? 0.0 : rates_.at(skill);
-            hit.defenseDown=std::min(1.0,in.Get(mental?"mentalDown":"realityDown")+(mental ? 0 : Modifier(w,id,30209000)));
-            hit.penetration=std::min(1.0,out.Get("penetration")+Modifier(w,a.actor,30239006));
+            hit.defenseDown=std::min(1.0,in.Get(mental?"mentalDown":"realityDown"));
+            hit.penetration=std::min(1.0,out.Get("penetration"));
             hit.power=out.Power(a.ultimate,skill==follow || shared!=nullptr);
             if (advantage) hit.restraint=std::max(0.0,1.30+out.Get("restraint")+in.Get("restraintTaken"));
             hit.finalFactor=out.independent*in.independent*std::max(0.0,1+out.Get("finalDamage")-in.Get("finalReduction"));
             hit.bonus = (atk.value("addDmg", 0.0) - def.value("dropDmg", 0.0)) / 1000
-                + Modifier(w,a.actor,30239000) - Modifier(w,id,30239000)
-                + Modifier(w,id,30209000) - (sturdy ? 0.25 : 0)
+                - (sturdy ? 0.25 : 0)
                 +out.Get("damage")-in.Get("reduction")+in.Get("taken")+out.Get(mental?"mental":"reality");
             Modules::Modify({data,actor,victim,a,lost,mental,shared!=nullptr},hit);
             if (skill==30830131 && targets.size()<3)
@@ -624,8 +617,8 @@ public:
                 std::set<int> kinds;
                 for (const auto& mark:data.at("timed"))
                     if (mark.at("target")==id && (mark.value("negative",false) ||
-                        mark.at("id")==30209000 || mark.at("id")==5112 || mark.at("id")==2220004))
-                        kinds.insert(mark.at("id").get<int>());
+                        mark.at("id")==5112 || mark.at("id")==2220004))
+                        kinds.insert(mark.value("buffGroup",mark.at("id").get<int>()));
                 for (const auto key:{"burn","halo"})
                     if (data.contains(key) && data.at(key).contains(id) && data.at(key).at(id).value("layers",0)>0)
                         kinds.insert(key[0]=='b' ? -1 : -2);
@@ -687,6 +680,10 @@ public:
             balances[id] = hp;
             victim.currentHp = static_cast<std::int64_t>(std::floor(hp));
             victim.dead = hp <= 0;
+            if (buffs_.contains(skill))
+                for (const auto& row:buffs_.at(skill))
+                    if (row.at("targetCode")=="0" || row.at("targetCode")=="999")
+                        mechanics::Buffs::Apply({w,events},a,victim,row);
         }
         if (boost) data["insight"][a.actor]=data.at("insight").at(a.actor).get<int>()-1;
         if (amplify) data["enlighten"] = data.at("enlighten").get<int>() - 1;
@@ -771,9 +768,16 @@ public:
             const bool attack=rates_.at(static_cast<int>(a.skill))>0;
             const double roll=std::generate_canonical<double,53>(w.random);
             if (attack) Attack(w,a,events,roll);
-            else if (circle || skill/10==3127012 || support.target!=Support::None || skill/10==3113012)
+            else if (buffs_.contains(skill) || circle || skill/10==3127012 || support.target!=Support::None || skill/10==3113012)
                 events.push_back({{"type","cast"},{"actor",a.actor},{"skill",a.skill}});
             else events.push_back({{"type","unverified"},{"actor",a.actor},{"skill",a.skill},{"reason","EFFECT_NOT_IMPLEMENTED"}});
+            if (buffs_.contains(skill) && (!attack || skill==31100131))
+            {
+                auto calls=buffs_.at(skill);
+                if (skill==31100131 && Level(actor.characterId)>=3) calls.at(0)["applications"]=12;
+                mechanics::Buffs::Cast({w,events},a,actor,calls);
+            }
+            if (skill/10==3110011) mechanics::Buffs::ExtendTeam({w,events},actor.team,31100111,1);
             if (circle) mechanics::Field::Place({w,events},a,actor,circle);
             const int group=skill/10;
             if (group==3079011 && Eureka(actor)<=4) ChangeEureka(w,actor,skill%10,events,"law");

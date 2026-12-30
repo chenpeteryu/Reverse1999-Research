@@ -9,7 +9,7 @@ struct Support
     enum Target { None, Party, Lowest, Selected, Self, Opponents } target = None;
     double attack = 0, maxHp = 0, missing = 0, lowHpExtra = 0, critBonus = 0;
     double defense = 0, mdefense = 0;
-    double secondHeal = 0, regeneration = 0, inspiration = 0, debilitate = 0;
+    double secondHeal = 0, regeneration = 0;
     int turns = 0;
     bool sturdy = false, noCrit = false, secondSturdy = false;
 };
@@ -42,8 +42,6 @@ inline Support SupportFor(std::int64_t skill)
         s.secondHeal=scale(.10,.15,.25); s.secondSturdy=rank>1; break;
     case 3087012: s.target=T::Selected; s.attack=scale(1,1.5,2.5); s.sturdy=true; break;
     case 3125012: s.missing=.25; s.maxHp=scale(.20,.25,.30); s.noCrit=true; break;
-    case 3023012: s.inspiration=scale(.15,.20,.25); s.turns=rank==3 ? 3 : 2; break;
-    case 3020012: s.target=T::Opponents; s.debilitate=scale(.15,.20,.25); s.turns=rank==3 ? 3 : 2; break;
     default: return {};
     }
     return s;

@@ -1,5 +1,7 @@
 # r89 附加功能实现索引
 
+> **r103**　[数值 BUFF 表与技能调用](../R103_BUFFS.md)。包含覆盖、叠层、独立计时、持续时间调整及自定义配置。
+
 > **r102**　[战斗机制扩展指南与示例](../R102_MECHANICS.md)。新机制在 mechanics 下编写头文件并注册，角色包通过被动编号启用。
 
 > **r92**　app/web/index.html、app/web/js/app.js 统一编队入口。“进入战斗”调用 local_start，旧预览仅保留调试调用。app/tools/local_ui_regression.py 检查单一按钮，docs/ADDONS_R91.md 同步操作说明。独立 Release 窗口验证进入 select 且有手牌。
