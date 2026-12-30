@@ -34,7 +34,15 @@ def tracks(archive):
     return result
 
 
-def install(source, dest, timelines, backup):
+def route_flights(doc, flights):
+    for skill in doc["skills"]:
+        for fx in skill.get("effectAssets", []):
+            ms = flights.get((skill["id"],fx["assetId"]))
+            if ms:
+                fx.update(anchor="target", flightMs=ms)
+
+
+def install(source, dest, timelines, backup, flights):
     read = lambda p: json.loads(p.read_text(encoding="utf-8-sig"))
     path = dest / "definition.json"
     old = read(path)
@@ -44,6 +52,7 @@ def install(source, dest, timelines, backup):
             skill.pop("presentationEvents", None)
         if doc["art"]["resources"]["root"] != (PACKAGES / dest.name).relative_to("resources").as_posix():
             raise ValueError(dest)
+    route_flights(new, flights)
     for skill in new["skills"]:
         if skill.get("timeline") in timelines:
             skill["presentationEvents"] = timelines[skill["timeline"]]
@@ -80,9 +89,12 @@ def install(source, dest, timelines, backup):
 
 if __name__ == "__main__":
     import tempfile
+    from runtime_vfx_420 import bind_flights
+    jobs = json.loads((WORK/"vfx-four-char/active-assets.json").read_text(encoding="utf8"))
+    flights = bind_flights(jobs["assets"])
     timeline = tracks(WORK / "R99-VFX-Four-Char-Handoff-v1.zip")
     backup = Path(tempfile.mkdtemp(prefix="presentation-backup-", dir=WORK))
     print(backup, flush=True)
     for key in (3066, 3079, 3083, 3053):
         relative = PACKAGES / f"character_{key}"
-        install(WORK / "debug-snapshot-vfx-four/app" / relative, ROOT / "app" / relative, timeline, backup)
+        install(WORK / "debug-snapshot-vfx-four/app" / relative, ROOT / "app" / relative, timeline, backup, flights)

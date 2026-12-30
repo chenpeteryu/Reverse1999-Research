@@ -1,3 +1,7 @@
+## r110 攻击特效目标
+
+app/web/js/app.js 优先按实际受击人分配飞行与命中特效，修正缩放轴心，回放按步骤去重并传递受击人。scripts/runtime_vfx_420.py 和 scripts/install_presentation.py 读取本地时间线 type 6、flyType 2，给 37 和曲娘一技能三阶共 12 条绑定补充 flightMs 和 target。本地 character_3066、character_3083 的 definition.json 同步，资源不提交。当前用屏幕角色中心线性插值，未还原世界偏移。37 二技能固定终点保留原场景定位。scripts/test_vfx_targets.py 用独立窗口调试检查 12 张截图，未跑整场及回放。
+
 ## r109 卡牌结算与结束判定
 
 用户规则。battle_session.cpp 将死亡补位与全灭判定拆开，当前牌所有段完成后处理补位，下一次行动边界先检查全灭，再处理追加行动、换边或回合末。battle_session.hpp 保存待处理的追加行动标记。battle_session_tests.cpp 验证多段首击清场、最后一张牌、补位及双方同时退场。Release 测试通过。

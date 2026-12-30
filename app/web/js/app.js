@@ -2009,7 +2009,7 @@
     return window.BattlePresentation.play({
       skill, caster, target, defenders, stage:spineStage, hud:state.hudEntries,
       skin:Math.floor(Number(skill.id)/100), backdrop:dom.backdropImage, layer:dom.battleEffectLayer,
-      cast:epoch => playSkillEffect(skill,caster,"cast",target,epoch)
+      cast:epoch => playSkillEffect(skill,caster,"cast",target,epoch,defenders)
     });
   }
 
@@ -2063,22 +2063,24 @@
         const skill = characterById(actor?.characterId)?.skills?.find(s=>s.id===event.skill);
         currentCast = {actor:event.actor, skill};
         playedActions.add(`${event.actor}:${event.skill}`);
+        const defenders = new Set();
+        for (let i=list.indexOf(event)+1; i<list.length && list[i].type!=="cast"; ++i) {
+          const hit = list[i];
+          const recipient = hit.recipient || hit.target;
+          if (recipient && hit.type==="damage" && (!hit.source || hit.source===event.actor))
+            defenders.add(recipient);
+        }
+        const requested = event.target || action?.target;
+        const target = defenders.size && !defenders.has(requested) ? defenders.values().next().value : requested;
+        if (target && !defenders.size) defenders.add(target);
         if (skill?.presentationEvents?.length && spineStage && window.BattlePresentation) {
-          const defenders = new Set();
-          for (let i=list.indexOf(event)+1; i<list.length && list[i].type!=="cast"; ++i) {
-            const hit = list[i];
-            if (hit.type==="damage" && (!hit.source || hit.source===event.actor))
-              defenders.add(hit.recipient || hit.target);
-          }
-          const target = event.target || action?.target || defenders.values().next().value;
-          if (target && !defenders.size) defenders.add(target);
           await playTrack(skill,event.actor,target,defenders);
         } else {
-          playSkillEffect(skill,event.actor,"cast",action?.target);
+          playSkillEffect(skill,event.actor,"cast",target,performance.now(),defenders);
           await playLocalAction(previousState,newState,event.actor,event.skill);
         }
         if (local.generation !== state.local.generation) break;
-        if (!local.skipPresentation) playSkillEffect(skill,event.actor,"afterCast",action?.target);
+        if (!local.skipPresentation) playSkillEffect(skill,event.actor,"afterCast",target);
         continue;
       }
       if (type === "damage" || type === "healing") {
@@ -3467,19 +3469,28 @@
     return skill.effectAssets.filter((item) => item && typeof item.assetId === "string");
   }
 
-  function playSkillEffect(skill, actorKey, trigger = "cast", targetKey = null, epoch = performance.now()) {
+  function playSkillEffect(skill, actorKey, trigger = "cast", targetKey = null, epoch = performance.now(), recipients = null) {
     if (!dom.battleEffectLayer) return false;
     let played = false;
     for (const fx of skillEffectAssets(skill)) {
       if ((fx.trigger || "cast") !== trigger) continue;
       const asset = state.assets[fx.assetId];
       if (!asset || !["vfx","image"].includes(asset.type)) continue;
+      if (fx.flightMs && recipients?.size) {
+        for (const recipient of recipients)
+          played = playSkillEffect({effectAssets:[fx]},actorKey,trigger,recipient,epoch) || played;
+        continue;
+      }
       const key = fx.anchor === "target" ? targetKey : actorKey;
       const place = fx.anchor === "center" ? null : state.actorPlacements?.get(key);
       if (fx.anchor === "target" && !place) continue;
       for (const layer of asset.layers || [{frames:[asset.path]}]) {
         const img = document.createElement("canvas");
         img.className = "btl-effect skill-frame";
+        img.dataset.asset = fx.assetId;
+        img.dataset.anchor = fx.anchor;
+        img.dataset.trigger = trigger;
+        img.dataset.entity = place ? key : "";
         const paint = img.getContext("2d");
         const source = new Image();
         let pending = false;
@@ -3500,6 +3511,7 @@
         Object.assign(img.style,{
           left: `${(place?.x ?? .5)*100}%`,
           top: `${(place ? place.baseline-place.height/2 : .5)*100}%`,
+          transformOrigin: `${100*x}% ${100*y}%`,
           transform: `translate(${-100*x}%,${-100*y}%) scale(${scale})`,
           animation:"none", filter:"none", opacity:"1",
           mixBlendMode: (layer.blend || asset.blend)==="additive" ? "plus-lighter" : "normal",
@@ -3515,11 +3527,15 @@
           const anchor = place && spineStage?.actors.find(a => a.key === key);
           const shot = anchor?.shotPlacement || place;
           img.style.opacity = anchor?.shotClipped ? "0" : "1";
-          if (shot) {
-            img.style.left = (shot.x*100)+"%";
-            img.style.top = ((shot.baseline-shot.height/2)*100)+"%";
-          }
           const age = now-start;
+          if (shot) {
+            const origin = fx.flightMs && (spineStage?.actors.find(a=>a.key===actorKey)?.shotPlacement ||
+              state.actorPlacements.get(actorKey));
+            const t = origin ? Math.max(0,Math.min(1,age/fx.flightMs)) : 1;
+            const from = origin || shot;
+            img.style.left = ((from.x*(1-t)+shot.x*t)*100)+"%";
+            img.style.top = (((from.baseline-from.height/2)*(1-t)+(shot.baseline-shot.height/2)*t)*100)+"%";
+          }
           if (age>=ttl) { img.remove(); return; }
           if (age>=0) {
             const frame = Math.floor(age*fps/1000);
@@ -3546,7 +3562,7 @@
     const timer = window.setTimeout(() => {
       spineStage.playOneShot(actorKey, animName);
       if (options.logText) addBattleLog(options.logText);
-      playSkillEffect(options.skill || null, actorKey);
+      playSkillEffect(options.skill || null, actorKey,"cast",options.target,performance.now(),options.targets);
     }, Math.max(0, Math.round(delayMs)));
     state.animationTimers.push(timer);
     return true;
@@ -3556,10 +3572,16 @@
     clearAnimationTimers();
     if (!spineStage) return;
     let offset = 120;
+    const casts = new Set();
     for (const event of Array.isArray(events) ? events : []) {
       const fromId = typeof event.fromId === "string" ? event.fromId : "";
       const actId = Number(event.actId || 0);
-      if (fromId && actId) {
+      const step = event.step == null ? event : JSON.stringify([event.phase,event.step,fromId,actId]);
+      if (fromId && actId && !casts.has(step)) {
+        casts.add(step);
+        const targets = new Set(events.filter(e => (event.step==null ? e===event :
+          e.phase===event.phase && e.step===event.step && e.fromId===fromId && e.actId===event.actId)
+          && ["damage","crit"].includes(e.kind) && e.targetId).map(e=>e.targetId));
         const skill = findSkillAnywhere(actId)?.skill || null;
         const anim = skill?.presentationAnimation || "";
         const actor = spineStage.actors.find((item) => item.key === fromId);
@@ -3567,7 +3589,7 @@
           const seconds = animationDurationSeconds(fromId, anim);
           scheduleSpineAction(offset, fromId, anim, {
             logText: `回放动作（fightStep 驱动）：${fromId} · ${skill.name} → ${anim}`,
-            skill,
+            skill, targets, target:targets.values().next().value || event.toId,
           });
           offset += Math.max(550, seconds * 1000 * 0.9);
         }
@@ -3576,6 +3598,10 @@
         const targetId = typeof event.targetId === "string" ? event.targetId : "";
         const actor = spineStage.actors.find((item) => item.key === targetId);
         const character = actor ? characterById(actor.characterId) : null;
+        if (fromId && actId && targetId) {
+          const skill = findSkillAnywhere(actId)?.skill;
+          state.animationTimers.push(setTimeout(()=>playSkillEffect(skill,fromId,"hit",targetId),offset+120));
+        }
         const hitAnim = character?.animations?.hit || "";
         if (actor && hitAnim && actor.available.includes(hitAnim)) {
           scheduleSpineAction(offset + 120, targetId, hitAnim, { skill: null });
@@ -4397,6 +4423,11 @@
       actor.flipX = Boolean(flip);
       actor.skeleton.scaleX = flip ? -1 : 1;
       return true;
+    },
+    debugEffect: (key,id,target,trigger) => {
+      const actor=spineStage?.actors.find(a=>a.key===key);
+      const skill=characterById(actor?.characterId)?.skills?.find(s=>s.id===id);
+      return !!skill && playSkillEffect(skill,key,trigger,target);
     },
     debugPresentation: (key, id, target) => {
       const skill = findSkillAnywhere(id)?.skill;

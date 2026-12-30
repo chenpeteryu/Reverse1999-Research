@@ -36,7 +36,7 @@ def bundle(path):
     return env
 
 
-def timelines(wanted):
+def timelines(wanted, flights=None):
     env = bundle(VFX/'source/rolestimeline.dat')
     objects = {o.path_id:o for o in env.objects}
     result = {}
@@ -53,8 +53,25 @@ def timelines(wanted):
                 item = ref.read_typetree()
                 typ, params = item.get('type'), item.get('ParamList')
                 if typ in (5,6,7,8,28) and params and '/' in params[0]:
+                    if flights is not None and typ == 6 and (params[1] or "2") == "2":
+                        flights[(name,"effects/prefabs/"+params[0]+".prefab")] = round(clip["m_Duration"]*1000)
                     rows.append((round(clip['m_Start'],4),typ,'effects/prefabs/'+params[0]+'.prefab'))
         rows.sort()
+    return result
+
+
+def bind_flights(jobs):
+    wanted = {b["timeline"] for job in jobs for b in job["bindings"] if b["eventType"] == 6}
+    flights = {}
+    if wanted:
+        timelines(wanted, flights)
+    result = {}
+    for job in jobs:
+        for b in job["bindings"]:
+            ms = flights.get((b["timeline"], job["prefab"]))
+            if ms and b["eventType"] == 6:
+                b.update(anchor="target", flightMs=ms)
+                result[(b["skillId"], job["assetId"])] = ms
     return result
 
 
@@ -115,6 +132,7 @@ def plan():
                     eventType=typ, startMs=round(start*1000), trigger='hit' if hit else 'cast',
                     anchor='target' if hit else 'caster' if typ==5 else 'center',
                     delayMs=0 if hit else round(start*1000)))
+    bind_flights(jobs.values())
     write(OUT/'jobs.json',dict(format='runtime-vfx-jobs-v1',assets=list(jobs.values()),missing=missing))
     print('Inventory',len(jobs),'active jobs',sum(bool(j['bindings']) for j in jobs.values()),
           'timeline entries',sum(map(len,tracks.values())),'unresolved links',len(missing))
@@ -200,7 +218,7 @@ def compile_packages(jobs,renders,destination):
                     raise ValueError(target)
                 files[path]=record
             for binding in j['bindings']:
-                fx={k:binding[k] for k in ('trigger','anchor','delayMs')}
+                fx={k:binding[k] for k in ('trigger','anchor','delayMs','flightMs') if k in binding}
                 fx.update(assetId=key,scale=scale)
                 skills.setdefault(binding['skillId'],[]).append(fx)
         fragment=dict(interfaceId=ident,art=dict(resources=dict(root=c['art']['resources']['root'],
