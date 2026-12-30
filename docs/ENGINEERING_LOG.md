@@ -1,3 +1,7 @@
+## r105 修复启动失败
+
+r104 仅更新 Release，旧 Debug 查找已迁移的 data/characters 和 data/stages，返回 CONTENT_EMPTY。重新构建 Debug。app/run.cmd 与 app/ui.cmd 调用 app/select-build.cmd，按各自的可执行文件修改时间选择较新的版本，平局优先 Release。两版 validate 均通过，实际启动窗口响应正常，ui.cmd state 成功。
+
 ## r104 统一接口与正式战斗入口
 
 角色、敌人、关卡统一使用 app/resources/interfaces 下的独立包。已移除战备预览。接入、迁移、变更文件及验证见[接口指南](R104_INTERFACES.md)。旧版路径仅供历史参考。
