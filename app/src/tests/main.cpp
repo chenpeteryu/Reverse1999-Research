@@ -179,19 +179,28 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
         return;
     }
 
-    if (engine.Content().stages.contains("stage.test4"))
+    for (int size : {4,5})
     {
+        const auto stageId = "stage.test"+std::to_string(size);
+        if (!engine.Content().stages.contains(stageId)) continue;
         using namespace re1999::battle::local;
-        auto built=BuildWorldFromContent(engine.Content(),"stage.test4",
-            {"character.37","character.3079","character.3083","character.3053"});
+        std::vector<std::string> party{"character.37","character.3079","character.3083","character.3053"};
+        if (size==5) party.push_back("character.3086");
+        auto built=BuildWorldFromContent(engine.Content(),stageId,party);
         auto rules=CreateStage10805(built,engine.Content());
-        Check(built.ok && rules && built.world.allyCapacity==4,"four-player stage loads");
+        Check(built.ok && rules && built.world.allyCapacity==size,"training stage loads");
         if (!rules) return;
         auto& world=built.world;
         Events log;
         rules->Begin(world,log);
+        Check(world.battle.actPoint==size,"one AP per training ally");
+        auto next=world;
+        next.battle.round=2;
+        next.battle.hand.clear();
+        rules->Begin(next,log);
+        Check(!next.battle.hand.empty() && next.battle.actPoint==size,"training round two refill");
         auto choices=rules->EnemyChoices(world,{});
-        Check(choices.size()==3 && world.battle.entities.size()==7,"three enemy actions");
+        Check(choices.size()==3 && world.battle.entities.size()==party.size()+3,"three enemy actions");
         std::set<std::string> targets;
         for (auto& unit:world.battle.entities)
             if (unit.team=="enemy") Check(unit.currentHp==10000000000LL && unit.maxHp==unit.currentHp,"64-bit enemy HP");
@@ -212,7 +221,7 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
             }
             Check(count==1 && !attack.ultimate && attack.skill==90300000,"one basic attack");
         }
-        Check(targets.size()==4,"random targets include all four slots");
+        Check(targets.size()==party.size(),"random targets include all deployed slots");
     }
     const auto real = re1999::battle::local::BuildWorldFromContent(
         engine.Content(), "stage.10805", {"character.37"});

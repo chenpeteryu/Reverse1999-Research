@@ -625,6 +625,9 @@
         { x: 0.86, baseline: 0.662, height: 0.28 },
       ];
     }
+    if (count === 5) {
+      return [0.554, 0.648, 0.742, 0.836, 0.93].map(x => ({ x, baseline: 0.662, height: 0.235 }));
+    }
     if (count === 4) {
       return [0.60, 0.705, 0.81, 0.915].map(x => ({ x, baseline: 0.662, height: 0.255 }));
     }

@@ -65,6 +65,7 @@ int HandLimit(int front, bool reserve)
     case 2: return 5;
     case 3: return reserve ? 7 : 6;
     case 4: return 8;
+    case 5: return 10; // Training rule: two cards per active ally before merges.
     default: throw std::runtime_error("UNVERIFIED_HAND_LIMIT");
     }
 }

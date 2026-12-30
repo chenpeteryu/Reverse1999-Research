@@ -1,3 +1,9 @@
+## 五人测试场 · 三目标
+
+- 本地 app/resources/interfaces/stages/stage_test5/definition.json 复用四人场敌人。docs/STAGE_INTERFACE.md 补充五人示例。
+- app/src/engine/src/engine.cpp 允许五人上阵，app/web/js/app.js 增加五人站位，app/src/engine/src/stage10805.cpp 增加五人次回合补牌上限 10（测试约定）。
+- app/src/tests/main.cpp 同测四人和五人行动点、次回合补牌、百亿血量与随机目标，Release 通过。独立窗口确认八个单位和第五人选牌。
+
 ## 四人测试场 · 三目标
 
 - docs/STAGE_INTERFACE.md 记录接口和安装示例。仅本机 app/resources/interfaces 下新增 stages/stage_test4/definition.json 与 enemies/enemy_900003/definition.json，复用河盗外观。

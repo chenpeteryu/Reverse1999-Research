@@ -687,7 +687,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
             stage.maxRound = GetInt64Or(d,"maxRound");
             const auto& enemies = d.at("enemies");
             if (!stage.id.starts_with("stage.") || stage.id.size()<=6 || catalog.stages.contains(stage.id) ||
-                stage.name.empty() || stage.playerMax<1 || stage.playerMax>4 ||
+                stage.name.empty() || stage.playerMax<1 || stage.playerMax>5 ||
                 !(stage.roleNum==stage.playerMax || (stage.playerMax==3 && stage.roleNum==4)) ||
                 stage.monsterMax<1 || stage.monsterMax>4 || stage.maxRound<1 || stage.maxRound>999 ||
                 !enemies.is_array() || enemies.empty() || enemies.size()>64)
