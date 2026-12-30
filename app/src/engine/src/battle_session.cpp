@@ -123,6 +123,19 @@ Draft BuildDraft(World& world, const Rules& rules, const Json& operations)
     return draft;
 }
 
+void ScheduleFollowUps(Frame& frame, const Rules& rules, bool ally, const Action& completed)
+{
+    auto extra = rules.FollowUps(frame.world,completed,ally);
+    if (extra.empty()) return;
+    Require(extra.size() <= 64u-frame.insertedThisRound,"ACTION_CHAIN_LIMIT");
+    for (const auto& action : extra)
+        Require(action.skill>0 && Present(frame.world,action.actor,ally?"ally":"enemy"),
+                "INVALID_FOLLOW_UP");
+    auto& queue=ally ? frame.allies : frame.enemies;
+    queue.insert(queue.begin()+static_cast<std::ptrdiff_t>(frame.cursor),extra.begin(),extra.end());
+    frame.insertedThisRound+=static_cast<unsigned>(extra.size());
+}
+
 void Execute(Frame& frame, const Rules& rules, Events& events)
 {
     auto& world = frame.world;
@@ -131,6 +144,7 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
     if (frame.cursor < queue.size())
     {
         auto& action = queue[frame.cursor];
+        bool resolved = false;
         if (!Present(world, action.actor, ally ? "ally" : "enemy") || rules.Controlled(world, action))
         {
             events.push_back({{"type", "cancelled"}, {"actor", action.actor}, {"skill", action.skill}});
@@ -149,6 +163,7 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
                 }
             }
             const bool done = rules.Resolve(world, action, frame.segment, events);
+            resolved = done;
             if (!done)
             {
                 ++frame.segment;
@@ -158,7 +173,9 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
         ++frame.cursor;
         frame.segment = 0;
         Settle(frame, events);
-        if (frame.phase == Phase::Finished || frame.cursor < queue.size()) return;
+        if (frame.phase == Phase::Finished) return;
+        if (resolved) ScheduleFollowUps(frame,rules,ally,action);
+        if (frame.cursor < queue.size()) return;
     }
     frame.cursor = 0;
     if (ally)
@@ -183,6 +200,7 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
             Finish(frame, events, "round-limit");
             return;
         }
+        frame.insertedThisRound=0;
         rules.Begin(world, events);
         Settle(frame, events);
         if (frame.phase == Phase::Finished) return;

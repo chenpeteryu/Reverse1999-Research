@@ -11,6 +11,7 @@ inline int Eureka(const EntityRuntime& u)
 
 inline bool ChangeEureka(World& w,EntityRuntime& u,int delta,Events& events,const char* reason)
 {
+    if (!mechanics::Enabled(w.mechanics,"eureka")) return false;
     if (!delta || !u.powerInfos.contains(1) || u.dead || !u.inList || u.listType!="normal") return false;
     auto& p=u.powerInfos.at(1);
     const auto before=p.num;
@@ -30,6 +31,7 @@ namespace re1999::battle::local::mechanics
 {
 struct Power : Module
 {
+    static constexpr const char* Id="eureka";
     static void Modify(const Strike& strike,Hit& hit)
     {
         if (strike.action.skill==31410131) hit.power+=.15*Eureka(strike.actor);

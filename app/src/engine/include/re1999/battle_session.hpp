@@ -46,6 +46,7 @@ struct Frame
     std::size_t segment = 0;
     std::uint64_t revision = 0;
     std::string reason;
+    unsigned insertedThisRound = 0;
 };
 
 using Events = std::vector<Json>;
@@ -77,6 +78,8 @@ struct Rules
     virtual std::vector<std::string> Targets(const World&, const Action&) const = 0;
     // Resolve one interruptible unit including its reactions. True ends this action.
     virtual bool Resolve(World&, const Action&, std::size_t segment, Events&) const = 0;
+    // Native providers only. No UI-supplied action or mid-segment interruption.
+    virtual std::vector<Action> FollowUps(const World&, const Action&, bool /*ally*/) const { return {}; }
     virtual void AfterAllies(World&, Events&) const {}
     virtual void End(World&, Events&) const = 0;
 };

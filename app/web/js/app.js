@@ -7,6 +7,10 @@
 
   // Page is served from https://app.re1999.local/web/index.html; /resources is
   // same-origin so XHR/image loads need no CORS headers.
+  const panels=window.BattleExtensions;
+  const toggleLocalStatsWindow=()=>panels.open("statistics");
+  const showCalculations=()=>panels.open("calculations");
+  const openEvidenceModal=mode=>panels.open("debug",mode);
   const ASSET_BASE = "/resources/";
   const $ = (id) => document.getElementById(id);
 
@@ -313,7 +317,7 @@
       localSubmittedOpers: state.local.lastSubmittedOpers.map((op) => ({ ...op })),
       localLastEvents: state.local.lastEvents.map((event) => ({ ...event })),
       localEventLog: (state.local.eventLog || []).map((event) => ({ ...event })),
-      localFinalRows: localStatisticsRows(state.local.state),
+      localFinalRows: panels.get("statistics")?.rows(state.local.state) || [],
       localPortrays: state.local.state?.mechanics?.portrays || {},
       localEntities: (state.local.state?.battle?.entities || []).map((entity) => ({
         entityId: entity.entityId,
@@ -1321,12 +1325,6 @@
     return localInFieldEntities(localState).filter((entity) => entity.team === "enemy" && !entity.dead);
   }
 
-  function localStatisticsRows(localState = state.local.state) {
-    const rows = Array.isArray(localState?.statistics?.rows) ? localState.statistics.rows : [];
-    const teams = new Map((localState?.battle?.entities || []).map((entity) => [entity.entityId, entity.team]));
-    return rows.filter((row) => row && row.entityId && teams.get(row.entityId) !== "enemy");
-  }
-
   function localDefaultTargetId(localState = state.local.state) {
     const targets = localEnemyTargets(localState);
     return targets[0]?.entityId || null;
@@ -1811,7 +1809,6 @@
   function showLocalFinished() {
     const local = state.local;
     const localState = local.state;
-    const rows = localStatisticsRows(localState);
     if (!dom.battleResult) return;
     dom.battleResult.hidden = false;
     if (dom.resultKicker) dom.resultKicker.textContent = "LOCAL RESULT · 本地战斗状态展示";
@@ -1821,32 +1818,11 @@
     const battle = localState?.battle || {};
     const maxRound = battle.maxRoundEffective ?? battle.maxRound ?? localState?.limit ?? "—";
     dom.resultSummary.textContent = `阶段 finished · 回合 ${battle.round ?? "—"} / ${maxRound} · 无胜败推断 · 未计算奖励或养成`;
-    const entityMap = new Map((battle.entities || []).map((entity) => [entity.entityId, entity]));
-    const rowLabel = (entityId) => {
-      const entity = entityMap.get(entityId);
-      if (entity) return localEntityLabel(entity);
-      if (window.LocalAssets?.resolveActor) {
-        try { return window.LocalAssets.resolveActor({ entityId, characterId: "" }).label; } catch (error) { /* ignore */ }
-      }
-      return entityId;
-    };
-    const body = rows.map((row) => `<tr data-entity-id="${esc(row.entityId)}">
-      <td><strong>${esc(rowLabel(row.entityId))}</strong> <code>${esc(row.entityId)}</code></td>
-      <td class="num">${esc(Number(row.damageDealt) || 0)}</td>
-      <td class="num">${esc(Number(row.damageTaken) || 0)}</td>
-      <td class="num">${esc(Number(row.healingDone) || 0)}</td>
-    </tr>`).join("");
-    if (dom.resultSettlement) {
-      dom.resultSettlement.hidden = false;
-      dom.resultSettlement.innerHTML = `<div class="local-final-title">最终统计（仅我方 · 来自 statistics.rows，整表展示）</div>
-        <table class="local-final-table">
-          <thead><tr><th>实体</th><th class="num">造成伤害</th><th class="num">受到伤害</th><th class="num">提供治疗</th></tr></thead>
-          <tbody>${body || '<tr><td colspan="4" class="muted">statistics.rows 为空</td></tr>'}</tbody>
-        </table>
-        <div class="local-final-hint">分类明细、阵亡与替补记录请打开独立统计窗口查看；本面板不累加 events。</div>`;
-    }
-    if (dom.resultNote) {
-      dom.resultNote.textContent = "本地模式仅展示我方实体的统计（敌方不建行，敌方对己方造成的伤害计入我方受到伤害）；不推断胜败、不计算奖励。测试夹具中的 A/E/S 与技能编号均为合成标识。";
+    const stats=panels.get("statistics");
+    if (stats) stats.finish(battle);
+    else {
+      if (dom.resultSettlement) dom.resultSettlement.hidden=true;
+      if (dom.resultNote) dom.resultNote.textContent="";
     }
   }
 
@@ -1936,36 +1912,6 @@
   function damageStyle(event) {
     const kind = event.category === "genesis" ? "origin" : event.advantage ? "advantage" : "ordinary";
     return "damage " + kind + (event.critical ? " critical" : "");
-  }
-
-  function showCalculations() {
-    const dialog = document.getElementById("calculation-detail");
-    const list = dialog.querySelector(".calc-list");
-    const names = {attack:"攻击", defense:"有效防御", base:"基础量", rate:"倍率", bonus:"创伤区",
-      defenseDown:"降防比例", penetration:"穿透比例", power:"威力", restraint:"克制", critical:"暴击", periodic:"持续", final:"最终",
-      healing:"治疗", shield:"护盾", received:"接收", amount:"结果"};
-    const history = state.local.calculations || [];
-    list.replaceChildren();
-    if (!history.length) list.textContent = "尚无结算记录";
-    for (const event of history.slice().reverse()) {
-      const row = document.createElement("article");
-      const title = document.createElement("strong");
-      const kind = event.type === "status" ? "护盾" : event.type === "healing" ? "治疗" :
-        event.category === "genesis" ? "本源" : event.category === "mental" ? "精神" : "现实";
-      title.textContent = [event.source ?? event.mark?.source, "→", event.recipient ?? event.mark?.target,
-        kind, event.critical ? "暴击" : "", event.advantage ? "克制" : ""].join(" ");
-      row.append(title);
-      for (const [key, value] of Object.entries(event.calculation)) {
-        const item = document.createElement("span");
-        const scale = !["base","attack","defense","defenseDown","penetration","amount"].includes(key);
-        item.textContent = (names[key] || key) + (scale ? " ×" : " ") + Number(value.toFixed(4));
-        item.title = String(value);
-        row.append(item);
-      }
-      list.append(row);
-    }
-    list.scrollTop = 0;
-    dialog.showModal();
   }
 
   function showLocalFloat(entityId, text, kind = "") {
@@ -2540,6 +2486,7 @@
       reportState();
       return;
     }
+    panels.publish(nextState,message.events);
     local.lastSubmittedOpers = (flight.opers || []).map((op) => ({ ...op }));
     local.submitLocked = false;
     local.previousState = local.state;
@@ -2575,7 +2522,7 @@
     }
     const previousState = local.state;
     local.lastEvents = Array.isArray(message.events) ? localCopy(message.events) : [];
-    local.calculations = [...(local.calculations || []), ...local.lastEvents.filter(e => e.calculation)].slice(-120);
+    panels.publish(nextState,local.lastEvents);
     local.pendingState = nextState;
     local.presenting = true;
     local.skipPresentation = false;
@@ -2713,6 +2660,7 @@
     local.active = true;
     local.fixture = Boolean(message.fixtureMode !== undefined ? message.fixtureMode : state.catalog?.localFixture);
     local.matchId = localState.matchId;
+    panels.publish(localState,[]);
     local.revision = Number(localState.revision) || 0;
     local.phase = String(localState.phase || "");
     local.state = localState;
@@ -2835,19 +2783,6 @@
     restoreReplayResultNote();
     if (!options.silent) reportState();
     return true;
-  }
-
-  function toggleLocalStatsWindow() {
-    const local = state.local;
-    if (!local.active || !local.matchId) return;
-    const opening = !local.statsOpen;
-    const type = opening ? "stats_open" : "stats_close";
-    if (!send({ protocol: 1, type, matchId: local.matchId })) return;
-    local.statsOpen = opening;
-    localLog(opening ? `请求打开独立统计窗口（matchId=${local.matchId}）。` : `请求关闭独立统计窗口（matchId=${local.matchId}）。`);
-    state.lastAction = opening ? "local:stats_open" : "local:stats_close";
-    refreshLocalChrome();
-    reportState();
   }
 
   function skipLocalPresentation() {
@@ -3823,62 +3758,6 @@
     throw new Error("replay has no round data");
   }
 
-  function noticesHtml() {
-    return (state.catalog?.notices || []).map((notice) => `<li>${esc(notice)}</li>`).join("");
-  }
-
-  function evidenceModalHtml(mode) {
-    const stage = selectedStage();
-    const characters = state.catalog?.characters || [];
-    const char37 = characterById("character.37");
-    const enemy = characterById("enemy.180201");
-    const stageRows = stage ? [
-      ["id / episode", `${stage.id} / ${stage.episodeId}`],
-      ["chapter", `${stage.chapterId} · ${stage.chapterName} / ${stage.chapterNameEn}`],
-      ["battle / group / scene", `${stage.battleId} / ${stage.monsterGroupId} / ${stage.sceneId} → ${stage.sceneLevelId}`],
-      ["scene resource", stage.sceneResName],
-      ["limits", `maxRound=${stage.maxRound} · playerMax=${stage.playerMax} · monsterMax=${stage.monsterMax} · roleNum=${stage.roleNum}`],
-      ["enemy slots", (stage.enemySlots || []).map((slot) => `#${slot.slot}:${slot.characterId}`).join(" ")],
-      ["background / cover", `${stage.backgroundAssetId} / ${stage.coverAssetId}`],
-      ["BGM / ambient / chapter music", `${stage.bgm?.rawId} (${stage.bgm?.status}) · ${stage.ambientSound?.rawId} (${stage.ambientSound?.status}) · ${stage.chapterMusicRawId}`],
-    ] : [];
-    const skillRows = characters.map((character) => {
-      const names = (character.skills || []).map((skill) => `${skill.id} ${skill.name}`).slice(0, 10).join("、");
-      return `<tr><td><code>${esc(character.id)}</code></td><td>${esc(character.name)}</td><td>${esc(names)}</td></tr>`;
-    }).join("");
-    const stageRowsHtml = stageRows.map(([label, value]) => `<tr><td>${esc(label)}</td><td><code>${esc(value)}</code></td></tr>`).join("");
-    return `
-      <div class="notice-box"><strong>初版边界：</strong>本应用已经读取关卡/角色接口数据、导入资源与真实配置，但<strong>不自行编造战斗公式</strong>。当前战斗页是可交互的战备/表现预览。</div>
-      <h3>原版客户端取证结论（4.0.0 / 170 反编译）</h3>
-      <ul>
-        <li><code>FightRpc</code>：客户端提交的是回合操作意图（<code>BeginRoundRequest.opers</code>），不是伤害指令。</li>
-        <li><code>FightRoundData</code>：战斗步骤以服务器返回的 <code>round.fightStep[]</code> / <code>nextRoundBeginStep[]</code> 为准，核心事件含 <code>actEffect[]</code> 与 <code>hurtInfo</code>。</li>
-        <li><code>FightCalculateDataMgr</code>：DAMAGE/CRIT 只执行 <code>setHp(currentHp + hurtInfo.reduceHp)</code>；没有攻击、倍率、防御、暴击率等公式。</li>
-        <li><code>SkillEditorStepBuilder</code> 的 1234/2468 是技能编辑器预览假伤害，不能作为战斗规则。</li>
-        <li>客户端没有权威的敌方 AI、随机抽牌/发牌、胜负判定或致命判定；死亡由 <code>DEAD(9)</code> 事件驱动。取证原文见 <code>work/battle-analysis/notes-client-protocol.md</code>。</li>
-      </ul>
-      <h3>关卡接口：${esc(stage?.name || "")}</h3>
-      <table class="evidence-table"><tbody>${stageRowsHtml}</tbody></table>
-      <p class="muted">舞台规则原文字段：<code>winCondition</code>、<code>advancedCondition</code>、<code>hiddenRule</code>、<code>additionRule</code>、<code>myStance</code>、<code>actionRule</code> 均保留于 <code>app/data/stages/stage_10805.json</code>。空字段未补造；候选同号关系未改写为规则。</p>
-      <h3>角色接口（含敌我）</h3>
-      <table class="evidence-table"><thead><tr><th>id</th><th>name</th><th>技能（静态配置）</th></tr></thead><tbody>${skillRows}</tbody></table>
-      <p class="muted">角色 37：等级表原始行 <code>1/30/70/120/180</code>，当前界面取 120 级行；河盗保留普通/Easy 两套模板，界面取普通模板 120 级行。均未执行洞悉/共鸣/心相/塑造等加成规则。</p>
-      <h3>当前已导入资源</h3>
-      <pre>${esc(Object.keys(state.assets).join("\n"))}</pre>
-      <h3>后续接入点</h3>
-      <ul>
-        <li>权威战斗循环需要按接口提供“回合操作 → 服务器等价结算事件流”的逻辑包；本地引擎只应执行已给 <code>fightStep/actEffect</code> 落账。</li>
-        <li>关卡选择、编队、角色/敌人检视、Spine 表现与导入校验已先打通，用于承接后续逻辑与更多内容。</li>
-      </ul>
-      <h3>数据接口提醒</h3>
-      <ul>${noticesHtml()}</ul>
-    `;
-  }
-
-  function openEvidenceModal(mode) {
-    openModal(mode === "stage" ? "关卡数据与接口依据" : "接口、资源与证据", evidenceModalHtml(mode));
-  }
-
   // ---------------------------------------------------------------------------
   // Bridge / navigation
   // ---------------------------------------------------------------------------
@@ -3977,6 +3856,7 @@
 
   async function onCatalog(message) {
     state.catalog = message;
+    panels.mount(message,{state,dom,localEntityLabel,send,localLog,refreshLocalChrome,reportState,selectedStage,esc,openModal});
     for (const character of message.characters || []) {
       if (character.cameraFile) window.BattleProjection.load(character).catch(error =>
         console.warn("Camera unavailable", character.id, error));

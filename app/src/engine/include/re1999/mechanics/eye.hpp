@@ -5,6 +5,7 @@ namespace re1999::battle::local::mechanics
 {
 struct Eye : Module
 {
+    static constexpr const char* Id="eye";
     static void Providers(Sources& sources,const Passives& p)
     {
         if (p.contains(31550140)||p.contains(31590140)) sources.modes.insert("eye");

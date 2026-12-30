@@ -5,6 +5,7 @@ namespace re1999::battle::local::mechanics
 {
 struct Inspiration : Module
 {
+    static constexpr const char* Id="inspiration";
     static void Providers(Sources& sources,const Passives& p)
     {
         if (p.contains(31080141)||p.contains(31130141)||p.contains(31170141)||p.contains(31410141)) sources.flags.insert("inspire");

@@ -1,6 +1,7 @@
 #include "re1999/battle_session.hpp"
 #include "re1999/local_match.hpp"
 #include "re1999/local_rules.hpp"
+#include "re1999/extensions.hpp"
 #include <fstream>
 #include <stdexcept>
 
@@ -32,7 +33,7 @@ World Fixture()
 }
 
 // Test commands are synthetic facts, never a production damage or AP implementation.
-struct Script final : Rules
+struct Script : Rules
 {
     void Begin(World& w, Events&) const override { w.battle.actPoint = 2; }
     std::vector<Action> EnemyChoices(const World&, const std::vector<Action>& planned) const override
@@ -151,6 +152,69 @@ void TestBattleSession(void (*check)(bool, const std::string&), bool exportTrace
     Amount{Amount::Kind::Damage, "S", "A", "mental", 100, 30, 20}.Emit(amounts);
     Amount{Amount::Kind::Healing, "A", "A", "", 80, 0, 70}.Emit(amounts);
     check(amounts.at(0).at("gross") == 100 && amounts.at(1).at("gross") == 80, "gross event contract");
+    struct Extra final : Script
+    {
+        std::vector<Action> FollowUps(const World&,const Action& a,bool ally) const override
+        {
+            if (ally && a.skill==1) return {{"A",8,"E",false}};
+            return {};
+        }
+        bool Resolve(World& world,const Action& a,std::size_t part,Events& events) const override
+        {
+            const bool done=Script::Resolve(world,a,part,events);
+            events.back()["type"]="cast";
+            return done;
+        }
+    } extra;
+    const auto root=std::filesystem::temp_directory_path()/("r108-"+std::to_string(std::random_device{}()));
+    if (!std::filesystem::create_directory(root)) throw std::runtime_error("temporary test root");
+    auto manifest=[&](const std::string& id, const Json& data) {
+        auto folder=root/"extensions"/id;
+        std::filesystem::create_directories(folder);
+        std::ofstream(folder/"manifest.json") << data.dump();
+    };
+    manifest("statistics",{{"id","statistics"},{"type","builtin"},{"enabled",false}});
+    manifest("blood",{{"id","blood"},{"type","mechanic"},{"enabled",false}});
+    manifest("bad",{{"id","blood"},{"type","mechanic"},{"enabled",true}});
+    manifest("test",{{"id","test"},{"type","observer"},{"name","Test"},{"subscribe",Json::array({"cast"})},{"enabled",true}});
+    Extensions plugins;
+    plugins.Read(root);
+    check(!plugins.statistics && plugins.entries.size()==3 && plugins.errors.size()==1 &&
+          plugins.disabled.contains("blood"),"manifest discovery, toggles, invalid package isolation");
+    manifest("blood",{{"id","blood"},{"type","mechanic"},{"enabled",true}});
+    plugins.Read(root);
+    check(plugins.disabled.empty(),"extension enable on reload");
+    for (const auto* id:{"statistics","blood","bad","test"}) {
+        auto folder=root/"extensions"/id;
+        std::filesystem::remove(folder/"manifest.json");
+        std::filesystem::remove(folder);
+    }
+    std::filesystem::remove(root/"extensions");
+    std::filesystem::remove(root);
+    World disabled=Fixture();
+    disabled.mechanics["disabledModules"]={{"blood",true}};
+    disabled.mechanics["mode"]="blood";
+    const auto before=disabled.mechanics;
+    mechanics::Modules::Loss(disabled,3000,false);
+    check(before==disabled.mechanics,"disabled blood does not accumulate");
+    LocalMatch testBus("events",Fixture(),42);
+    testBus.Subscribe("tick",[](Json& out,const EventBatch& batch){ out=batch.frame.revision; });
+    check(testBus.Advance(extra,"events",0).ok && testBus.Advance(extra,"events",1,Json::array({1,2})).ok &&
+          testBus.Advance(extra,"events",2).ok && testBus.State().allies.at(1).skill==8 &&
+          testBus.State().allies.at(2).skill==2 && testBus.ToJson()["observers"]["tick"]==3,"observer and action ordering");
+    LocalMatch reject("reject",Fixture(),42);
+    reject.Subscribe("fail",[](Json&,const EventBatch&){ throw std::runtime_error("reject"); });
+    check(!reject.Advance(extra,"reject",0).ok && reject.State().revision==0 &&
+          reject.ToJson()["observers"].empty(),"observer rollback");
+    struct Invalid final : Script
+    {
+        std::vector<Action> FollowUps(const World&,const Action&,bool) const override
+        { return {{"E",8,"A",false}}; }
+    } invalid;
+    Session invalidQueue(Fixture(),42);
+    check(invalidQueue.Advance(invalid,0).ok && invalidQueue.Advance(invalid,1,Json::array({1})).ok &&
+          !invalidQueue.Advance(invalid,2).ok && invalidQueue.State().revision==2 &&
+          invalidQueue.State().cursor==0,"cross-side insert rollback");
     const Script script;
     Session s(Fixture(), 77);
     const auto next = [&](Session& match) { return match.Advance(script, match.State().revision); };

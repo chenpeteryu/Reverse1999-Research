@@ -5,7 +5,7 @@
 #include <string>
 
 #include "re1999/battle_session.hpp"
-#include "re1999/battle_statistics.hpp"
+#include "re1999/battle_events.hpp"
 
 namespace re1999::battle::local
 {
@@ -15,11 +15,12 @@ namespace re1999::battle::local
 class LocalMatch
 {
 public:
-    LocalMatch(std::string matchId, World initial, std::uint32_t seed);
+    LocalMatch(std::string matchId, World initial, std::uint32_t seed, bool collect = true);
+    void Subscribe(const std::string& key, EventBus::Reducer fn) { bus_.Subscribe(key,fn); }
 
     [[nodiscard]] const std::string& MatchId() const noexcept { return matchId_; }
     [[nodiscard]] const Frame& State() const noexcept { return session_.State(); }
-    [[nodiscard]] const BattleStatistics& Statistics() const noexcept { return statistics_; }
+    [[nodiscard]] const BattleStatistics& Statistics() const noexcept { return bus_.Statistics(); }
 
     [[nodiscard]] Draft Preview(const Rules& rules, const Json& operations) const;
 
@@ -41,6 +42,6 @@ public:
 private:
     std::string matchId_;
     Session session_;
-    BattleStatistics statistics_;
+    EventBus bus_;
 };
 }

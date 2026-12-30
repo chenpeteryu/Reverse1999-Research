@@ -626,7 +626,7 @@ public:
                 if (passive_.at(actor.characterId).contains(30790142)) hit.bonus+=.08;
                 if (!kinds.empty() && passive_.at(actor.characterId).contains(30790141))
                     hit.bonus+=level>=2?.24:.16;
-                if (skill==30790131 && Eureka(actor)>=mechanics::Power::SixCost(level))
+                if (mechanics::Enabled(data,"eureka") && skill==30790131 && Eureka(actor)>=mechanics::Power::SixCost(level))
                     hit.rate+=(level>=4?1.25:level>=1?1.0:.75)*
                         static_cast<double>(std::min<std::size_t>(level>=5?6:4,kinds.size()));
             }
@@ -778,7 +778,7 @@ public:
                 mechanics::Buffs::Cast({w,events},a,actor,calls);
             }
             if (skill/10==3110011) mechanics::Buffs::ExtendTeam({w,events},actor.team,31100111,1);
-            if (circle) mechanics::Field::Place({w,events},a,actor,circle);
+            if (circle && mechanics::Enabled(data,"field")) mechanics::Field::Place({w,events},a,actor,circle);
             const int group=skill/10;
             if (group==3079011 && Eureka(actor)<=4) ChangeEureka(w,actor,skill%10,events,"law");
             if (group==3079012)

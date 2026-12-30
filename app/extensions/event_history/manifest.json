@@ -1,0 +1,9 @@
+{
+  "id": "event_history",
+  "name": "事件",
+  "type": "observer",
+  "enabled": true,
+  "subscribe": [
+    "*"
+  ]
+}

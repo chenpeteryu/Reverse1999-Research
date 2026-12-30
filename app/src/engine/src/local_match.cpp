@@ -31,24 +31,16 @@ Json ActionToJson(const Action& action)
 }
 }
 
-LocalMatch::LocalMatch(std::string matchId, World initial, std::uint32_t seed)
+LocalMatch::LocalMatch(std::string matchId, World initial, std::uint32_t seed, bool collect)
     : matchId_(std::move(matchId)),
       session_(std::move(initial), seed),
-      statistics_(matchId_)
+      bus_(matchId_,session_.State().world,collect)
 {
     if (matchId_.empty())
     {
         throw std::runtime_error("MISSING_MATCH_ID");
     }
-    for (const EntityRuntime& unit : session_.State().world.battle.entities)
-    {
-        // Statistics present only the player's side. Enemy events may still
-        // contribute to an ally's damageTaken, but enemies never get rows.
-        if (unit.team == "ally")
-        {
-            statistics_.RegisterEntity(unit.entityId);
-        }
-    }
+
 }
 
 Draft LocalMatch::Preview(const Rules& rules, const Json& operations) const
@@ -72,11 +64,10 @@ Result LocalMatch::Advance(const Rules& rules, const std::string& matchId,
         auto next = session_;
         Result result = next.Advance(rules, expectedRevision, operations);
         if (!result.ok) return result;
-        auto totals = statistics_;
-        if (!totals.Apply(matchId_, next.State().revision, result))
-            return {false, "STATISTICS_REJECTED", {}};
+        auto pending = bus_;
+        pending.Consume({matchId_,next.State(),result});
         session_ = std::move(next);
-        statistics_ = std::move(totals);
+        bus_ = std::move(pending);
         return result;
     }
     catch (const std::exception& error)
@@ -156,7 +147,8 @@ Json LocalMatch::ToJson() const
                 {"allies", std::move(allies)},
                 {"enemies", std::move(enemies)},
                 {"mechanics", frame.world.mechanics},
-                {"statistics", statistics_.ToJson()},
+                {"statistics", Statistics().ToJson()},
+                {"observers", bus_.Values()},
                 {"battle", BattleStateToJson(frame.world.battle)}};
 }
 }

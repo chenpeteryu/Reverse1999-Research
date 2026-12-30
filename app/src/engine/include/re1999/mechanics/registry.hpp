@@ -19,7 +19,7 @@ inline void RefreshSources(World& w,Events& events,const Roster& roster)
     {
         if (!Active(u) || u.team!="ally") continue;
         sources.teamMax+=static_cast<double>(u.maxHp);
-        Modules::Providers(sources,roster.at(u.characterId));
+        Modules::Providers(d,sources,roster.at(u.characterId));
     }
     if (!unlocked.empty()) modes.insert(unlocked);
     const bool conflict=modes.size()>1;

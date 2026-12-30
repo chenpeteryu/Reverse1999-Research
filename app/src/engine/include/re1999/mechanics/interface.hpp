@@ -49,8 +49,13 @@ inline std::size_t Pick(World& w, std::size_t count)
 }
 
 // Modules have no mutable members. Match state belongs to World.
+inline bool Enabled(const Json& data,const char* key)
+{
+    return !data.contains("disabledModules") || !data.at("disabledModules").contains(key);
+}
 struct Module
 {
+    static constexpr const char* Id="";
     static void Deal(World&,const UltimateTest&) {}
     static void AfterAllies(Context,const TeamCast&) {}
     static double Crit(const Json&,const EntityRuntime&) { return 0; }
@@ -70,61 +75,65 @@ struct Module
 template<class... Rules>
 struct Pipeline
 {
+    static bool Registered(const std::string& name)
+    {
+        return ((name==Rules::Id) || ...);
+    }
     static void Deal(World& w,const UltimateTest& ultimate)
     {
-        (Rules::Deal(w,ultimate), ...);
+        ((Enabled(w.mechanics,Rules::Id) ? Rules::Deal(w,ultimate) : void()), ...);
     }
     static void AfterAllies(Context ctx,const TeamCast& cast)
     {
-        (Rules::AfterAllies(ctx,cast), ...);
+        ((Enabled(ctx.world.mechanics,Rules::Id) ? Rules::AfterAllies(ctx,cast) : void()), ...);
     }
     static double Crit(const Json& data,const EntityRuntime& actor)
     {
-        return (0.0 + ... + Rules::Crit(data,actor));
+        return (0.0 + ... + (Enabled(data,Rules::Id) ? Rules::Crit(data,actor) : 0.0));
     }
     static void Modify(const Strike& strike,Hit& hit)
     {
-        (Rules::Modify(strike,hit), ...);
+        ((Enabled(strike.data,Rules::Id) ? Rules::Modify(strike,hit) : void()), ...);
     }
-    static void Providers(Sources& sources,const Passives& p)
+    static void Providers(const Json& data,Sources& sources,const Passives& p)
     {
-        (Rules::Providers(sources,p), ...);
+        ((Enabled(data,Rules::Id) ? Rules::Providers(sources,p) : void()), ...);
     }
     static void Refresh(Context ctx,const Sources& sources)
     {
-        (Rules::Refresh(ctx,sources), ...);
+        ((Enabled(ctx.world.mechanics,Rules::Id) ? Rules::Refresh(ctx,sources) : void()), ...);
     }
     static void Enter(Context ctx,EntityRuntime& u,const Passives& p)
     {
-        (Rules::Enter(ctx,u,p), ...);
+        ((Enabled(ctx.world.mechanics,Rules::Id) ? Rules::Enter(ctx,u,p) : void()), ...);
     }
     static void RoundUnit(Context ctx,EntityRuntime& u,const Passives& p)
     {
-        (Rules::RoundUnit(ctx,u,p), ...);
+        ((Enabled(ctx.world.mechanics,Rules::Id) ? Rules::RoundUnit(ctx,u,p) : void()), ...);
     }
     static void Round(Context ctx)
     {
-        (Rules::Round(ctx), ...);
+        ((Enabled(ctx.world.mechanics,Rules::Id) ? Rules::Round(ctx) : void()), ...);
     }
     static void Loss(World& w,double lost,bool attacked)
     {
-        (Rules::Loss(w,lost,attacked), ...);
+        ((Enabled(w.mechanics,Rules::Id) ? Rules::Loss(w,lost,attacked) : void()), ...);
     }
     static void OnHit(World& w,const Action& action,const EntityRuntime& target,double panel)
     {
-        (Rules::OnHit(w,action,target,panel), ...);
+        ((Enabled(w.mechanics,Rules::Id) ? Rules::OnHit(w,action,target,panel) : void()), ...);
     }
     static void Cast(Context ctx,EntityRuntime& actor,const Action& a)
     {
-        (Rules::Cast(ctx,actor,a), ...);
+        ((Enabled(ctx.world.mechanics,Rules::Id) ? Rules::Cast(ctx,actor,a) : void()), ...);
     }
     static void Finish(Context ctx,EntityRuntime& actor,const Action& a,const Passives& p,int level)
     {
-        (Rules::Finish(ctx,actor,a,p,level), ...);
+        ((Enabled(ctx.world.mechanics,Rules::Id) ? Rules::Finish(ctx,actor,a,p,level) : void()), ...);
     }
     static void End(Context ctx,const Roster& roster)
     {
-        (Rules::End(ctx,roster), ...);
+        ((Enabled(ctx.world.mechanics,Rules::Id) ? Rules::End(ctx,roster) : void()), ...);
     }
 };
 }

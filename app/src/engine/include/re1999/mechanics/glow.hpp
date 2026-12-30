@@ -5,6 +5,7 @@ namespace re1999::battle::local::mechanics
 {
 struct Glow : Module
 {
+    static constexpr const char* Id="glow";
     static void Providers(Sources& sources,const Passives& p)
     {
         if (p.contains(31270141)||p.contains(31340140)||p.contains(31390140)||p.contains(31580141))

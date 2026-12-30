@@ -5,6 +5,7 @@ namespace re1999::battle::local::mechanics
 {
 struct Field : Module
 {
+    static constexpr const char* Id="field";
     static double Crit(const Json& data,const EntityRuntime& actor)
     {
         const auto field=data.value("circle",Json::object());
