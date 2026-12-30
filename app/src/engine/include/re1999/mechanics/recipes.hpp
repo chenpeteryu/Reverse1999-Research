@@ -9,6 +9,38 @@ class Recipes
 {
     std::map<std::string,std::vector<Json>> byOwner_;
 public:
+    static void ValidateWhen(const Json& condition,int depth=0)
+    {
+        if (!condition.is_object() || depth>12) throw std::runtime_error("INVALID_RULE_CONDITION");
+        for (const auto& [name,v]:condition.items())
+        {
+            if (name=="not") { ValidateWhen(v,depth+1); continue; }
+            if ((name=="all" || name=="any") && v.is_array() && !v.empty())
+            {
+                for (const auto& child:v) ValidateWhen(child,depth+1);
+                continue;
+            }
+            if (name=="status" && v.is_object() && (v.contains("group") || v.contains("category")) &&
+                (v.value("unit","owner")=="owner" || v.value("unit","owner")=="target") &&
+                (!v.contains("group") || v.at("group").is_number_integer()) &&
+                (!v.contains("category") || v.at("category").is_string()) &&
+                (!v.contains("min") || (v.at("min").is_number_integer() && v.at("min")>0)) &&
+                (!v.contains("mine") || v.at("mine").is_boolean()))
+            {
+                for (const auto& field:v.items())
+                    if (field.key()!="unit" && field.key()!="group" && field.key()!="category" &&
+                        field.key()!="min" && field.key()!="mine") throw std::runtime_error("INVALID_STATUS_FIELD");
+                continue;
+            }
+            if (name=="charges" && v.is_object() && v.size()==2 && v.contains("resource") &&
+                v.at("resource").is_string() && v.contains("min") && v.at("min").is_number_integer() && v.at("min")>=0) continue;
+            if ((name=="feature" || name=="damageKind" || name=="damageType") && v.is_string()) continue;
+            if ((name=="ultimate" || name=="extra" || name=="critical" || name=="hpLost" || name=="absorbed") && v.is_boolean()) continue;
+            if ((name=="round" || name=="minMoxie" || name=="slot" || name=="previousSkill" || name=="nextSkill") && v.is_number_integer()) continue;
+            throw std::runtime_error("INVALID_RULE_CONDITION");
+        }
+    }
+
     void Bind(const std::string& key,const Json& rows,const Passives& passives)
     {
         static const std::set<std::string> signals={"afterDamage","receivedDamage","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction"};
@@ -16,6 +48,9 @@ public:
         for (const auto& row:rows)
         {
             if (row.contains("passive") && !passives.contains(row.at("passive").get<int>())) continue;
+            if (row.contains("when")) ValidateWhen(row.at("when"));
+            if (row.contains("perRound") && (!row.at("perRound").is_number_integer() || row.at("perRound")<=0))
+                throw std::runtime_error("INVALID_ROUND_LIMIT");
             if (!signals.contains(row.at("on").get<std::string>()) ||
                 !ops.contains(row.at("op").get<std::string>()) ||
                 (row.contains("buff") && !BuffTable::Valid(row.at("buff"))) ||
@@ -38,7 +73,37 @@ public:
         if (!conditions.is_object()) throw std::runtime_error("INVALID_RULE_CONDITION");
         for (const auto& [name,value]:conditions.items())
         {
-            if (name=="ultimate") { if (value!=action.ultimate) return false; }
+            if (name=="not") { if (Matches(value,w,owner,action,damage)) return false; }
+            else if (name=="all" || name=="any")
+            {
+                const bool any=name=="any";
+                if (std::any_of(value.begin(),value.end(),[&](const Json& child){
+                    return Matches(child,w,owner,action,damage)==any;
+                })!=any) return false;
+            }
+            else if (name=="charges")
+            {
+                const auto& data=w.mechanics;
+                int available=0;
+                if (data.contains("charges") && data.at("charges").contains(owner.entityId))
+                    available=data.at("charges").at(owner.entityId).value(value.at("resource").get<std::string>(),0);
+                if (available<value.at("min")) return false;
+            }
+            else if (name=="status")
+            {
+                const auto& unit=value.value("unit","owner")=="target"?action.target:owner.entityId;
+                if (unit.empty() || !w.mechanics.contains("timed")) return false;
+                int layers=0;
+                for (const auto& mark:w.mechanics.at("timed"))
+                {
+                    if (mark.at("target")!=unit || (value.value("mine",false) && mark.value("source","")!=owner.entityId) ||
+                        (value.contains("group") && mark.value("buffGroup",0)!=value.at("group")) ||
+                        (value.contains("category") && value.at("category")!=mark.value("category",""))) continue;
+                    ++layers;
+                }
+                if (layers<value.value("min",1)) return false;
+            }
+            else if (name=="ultimate") { if (value!=action.ultimate) return false; }
             else if (name=="extra") { if (value!=action.payload.value("extraAction",false)) return false; }
             else if (name=="round") { if (value!=w.battle.round) return false; }
             else if (name=="minMoxie") { if (value>owner.exPoint) return false; }
@@ -77,8 +142,9 @@ public:
         auto& data=w.mechanics;
         const auto& id=owner.entityId;
         bool ran=false;
-        for (const auto& row:found->second)
+        for (std::size_t indexOfRule=0;indexOfRule<found->second.size();++indexOfRule)
         {
+            const auto& row=found->second[indexOfRule];
             if (row.at("on")!=signal || (row.contains("skill") && row.at("skill")!=action.skill) ||
                 (signal=="spent" && row.value("resource","")!=spentKey)) continue;
             if (row.contains("when") && !Matches(row.at("when"),w,owner,action,damage)) continue;
@@ -115,7 +181,9 @@ public:
             }
             if (row.contains("perRound"))
             {
-                auto& counter=data["triggerCounts"][id][key];
+                const auto bucket=row.value("counter",key);
+                auto& counter=bucket.empty()?data["ruleCounts"][id][std::to_string(indexOfRule)]
+                                            :data["triggerCounts"][id][bucket];
                 if (counter.is_null() || counter.at("round")!=w.battle.round)
                     counter={{"round",w.battle.round},{"used",0}};
                 if (counter.at("used")>=row.at("perRound")) continue;

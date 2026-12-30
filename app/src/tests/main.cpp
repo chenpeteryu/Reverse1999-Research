@@ -379,6 +379,35 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                       snapshot.nextHand.front().enchants==original.enchants && snapshot.nextHand.front().tempCard &&
                       snapshot.actionCards.front()->energy==3 && w.nextHand.empty(),
                       "conditional adjacent copy preserves specified fields and skips non-card actions");
+                {
+                    auto trial=snapshot;
+                    auto& testOwner=trial.battle.entities.front();
+                    testOwner.characterId="unrelated-id";
+                    auto& state=trial.mechanics;
+                    state["nextAP"][testOwner.entityId]=0;
+                    state["charges"][testOwner.entityId]["token"]=1;
+                    mechanics::Recipes checks;
+                    auto rows=re1999::Json::parse(R"([
+                        {"on":"cast","op":"nextAP","amount":1,"perRound":1,
+                         "when":{"all":[{"charges":{"resource":"token","min":1}},{"not":{"extra":true}},
+                            {"any":[{"ultimate":true},{"status":{"unit":"target","group":987,"category":"control","mine":true,"min":2}}]}]}},
+                        {"on":"cast","op":"nextAP","amount":2,"perRound":1},
+                        {"on":"cast","op":"nextAP","amount":4,"perRound":1,"counter":"shared"},
+                        {"on":"cast","op":"nextAP","amount":8,"perRound":1,"counter":"shared"}
+                    ])");
+                    checks.Bind(testOwner.characterId,rows,{});
+                    const auto fire=[&](){checks.Run("cast",{trial,log},testOwner,{testOwner.entityId,202,"victim"});};
+                    const re1999::Json layer={{"target","victim"},{"source",testOwner.entityId},{"buffGroup",987},{"category","control"}};
+                    state["timed"]=re1999::Json::array({layer});
+                    fire();
+                    Check(state["nextAP"][testOwner.entityId]==6,"inactive condition preserves quota and shared bucket fires once");
+                    state["timed"].push_back(layer);
+                    fire(); fire();
+                    Check(state["nextAP"][testOwner.entityId]==7,"independent rule fires once after second layer");
+                    ++trial.battle.round;
+                    fire();
+                    Check(state["nextAP"][testOwner.entityId]==14,"all quotas reset next round");
+                }
                 auto copied=w;
                 copied.battle.round=2;
                 copied.battle.hand.clear();

@@ -100,3 +100,14 @@ R114 的 P-01 已有新证据。本机 work/card-markers/source/configs__card_en
 - 本地 opers 的 variant 只能是原牌登记的编号，未选或越界会拒绝。执行时使用分支编号，复制原牌快照时保留基础编号。分支不自动实现隐藏的附加效果。
 - 灰调蓝三个阶级均已识别两个选择。原包只提供数据的状态、吟诵和后续行为仍须单独实现。
 - 回归命令为 .venv/Scripts/python.exe scripts/test_branch_copy_ui.py，需安装五人场及测试所用角色。脚本仅在角色目录不存在时创建临时测试包，退出时只删除与本次写入完全一致的两个文件和空目录。
+
+## 组合条件与回合次数
+
+在 rules 的单条规则中配置 when。并列字段全部满足才触发，all 和 any 接受非空条件数组，not 接受一个条件对象。最多嵌套 12 层。未知条件、错误类型和非法状态字段在绑定时拒绝。
+
+```json
+{"on":"cast","op":"nextAP","amount":1,"perRound":1,"when":{"status":{"unit":"target","group":987,"category":"control","mine":true,"min":2},"charges":{"resource":"token","min":1},"not":{"extra":true}}}
+```
+
+- 示例中的编号和资源均为测试值。status 默认查询 owner，target 读取本次行动目标。按 group 或 category 筛选，mine 为真时仅计入被动持有者施加的实例。min 默认 1，统计匹配的状态实例数，单个实例的剩余次数不算层数。charges 仅读取持有者资源，消耗另配 spend。
+- perRound 必须为正整数。默认按持有实体和规则序号分别计次。声明 resource 的规则沿用同资源共享额度，可用 counter 明确指定共享组，或设为空字符串强制独立。条件未满足不占次数。新回合第一次匹配时重置。

@@ -1,3 +1,9 @@
+## R114 通用被动条件和次数隔离
+
+- app/src/engine/include/re1999/mechanics/recipes.hpp 增加组合条件、状态实例与来源筛选、资源门槛和绑定校验，修复无资源名的规则误共享回合额度，保留显式共享。
+- app/src/tests/main.cpp 用无关编号验证条件失败保留额度、独立与共享次数和跨回合重置。docs/extensions/MAINLINE_SCOPE.md 记录字段与示例，更新本机 work/R114-Local-Rules.zip 并验证 CRC。
+- Release 构建、session-only、完整引擎与内容测试、scripts/test_branch_copy_ui.py 独立窗口通过。引擎未引用四角色编号或玛尔纱名称。无资源提交，灵感耐受度未开发。
+
 ## 技能分支选择与复合选牌回归
 
 - app/src/engine/src/engine.cpp 绑定同角色同阶备选技能、校验费用并向界面提供列表。battle_rules.cpp 与 app/src/engine/include/re1999/battle_rules.hpp 保存可选编号，battle_replay.cpp 校验原牌、锁定分支并保留复制快照，stage10805.cpp 排除随机抽分支。app/web/js/app.js 新增分支选择、目标和行动槽展示。
