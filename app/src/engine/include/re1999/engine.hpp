@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <set>
 
 #include <nlohmann/json.hpp>
 
@@ -160,7 +161,8 @@ using LoadProgress = std::function<void(std::size_t,std::size_t,const std::files
 class Engine
 {
 public:
-    bool Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics, LoadProgress progress = {});
+    bool Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics, LoadProgress progress = {},
+              const std::set<std::string>& characterNumbers = {});
 
     [[nodiscard]] Json BuildCatalogMessage() const;
     [[nodiscard]] Json BuildReplaySetupMessage(

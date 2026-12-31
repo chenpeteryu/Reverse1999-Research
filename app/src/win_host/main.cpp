@@ -15,6 +15,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <set>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -386,6 +388,32 @@ private:
 #include "statistics_window.hpp"
 #include "startup.hpp"
 
+void StartupError(HWND window,const wchar_t* message,const wchar_t* title,UINT flags)
+{
+    if (__argc<=1)
+    {
+        MessageBoxW(window,message,title,flags);
+        return;
+    }
+    // Keep redirected stderr intact. GUI processes normally have no console.
+    HANDLE output=GetStdHandle(STD_ERROR_HANDLE);
+    if (!output || output==INVALID_HANDLE_VALUE || GetFileType(output)==FILE_TYPE_UNKNOWN)
+    {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+        output=GetStdHandle(STD_ERROR_HANDLE);
+    }
+    const std::wstring line=std::wstring(title)+L": "+message+L"\r\n";
+    DWORD mode=0,written=0;
+    if (GetConsoleMode(output,&mode))
+        WriteConsoleW(output,line.data(),static_cast<DWORD>(line.size()),&written,nullptr);
+    else
+    {
+        const auto bytes=WideToUtf8(line);
+        WriteFile(output,bytes.data(),static_cast<DWORD>(bytes.size()),&written,nullptr);
+    }
+    PostQuitMessage(1);
+}
+
 class App
 {
 public:
@@ -406,12 +434,16 @@ public:
         }
         if (appRoot_.empty())
         {
-            MessageBoxW(nullptr, L"Cannot locate app root (expected data/, resources/, web/).", L"Reverse1999Local",
+            StartupError(nullptr, L"Cannot locate app root (expected data/, resources/, web/).", L"Reverse1999Local",
                         MB_ICONERROR);
             return false;
         }
 
-        if (!startup_.Acquire(appRoot_)) return false;
+        if (!startup_.Acquire(appRoot_))
+        {
+            if (__argc>1) StartupError(nullptr,L"请关闭同目录下正在运行的实例再指定角色。",L"APP_ALREADY_RUNNING",MB_ICONERROR);
+            return false;
+        }
 
         WNDCLASSEXW windowClass{};
         windowClass.cbSize = sizeof(windowClass);
@@ -462,12 +494,34 @@ public:
         auto load=std::async(std::launch::async,[&] {
             extensions_.Read(appRoot_);
             startup_.Set(5,L"扫描角色、敌人和关卡包");
+            std::set<std::string> selected;
+            for (int i=1;i<__argc;++i)
+            {
+                std::wstring value=__wargv[i];
+                if (value==L"--characters")
+                    value=(i+1<__argc) ? __wargv[++i] : L"";
+                else if (value.starts_with(L"--characters=")) value.erase(0,13);
+                else if (value.starts_with(L"--character"))
+                    throw std::runtime_error("Invalid option. Use --characters 37,3053");
+                else continue;
+                for (size_t start=0;;)
+                {
+                    const auto end=value.find(L',',start);
+                    auto id=value.substr(start,end-start);
+                    if (id.starts_with(L"character.") || id.starts_with(L"character_")) id.erase(0,10);
+                    if (id.empty() || id.front()==L'0' || id.find_first_not_of(L"0123456789")!=std::wstring::npos)
+                        throw std::runtime_error("--characters 参数错误，请使用 --characters 37,3053");
+                    selected.insert(id==L"37" ? "3066" : WideToUtf8(id));
+                    if (end==std::wstring::npos) break;
+                    start=end+1;
+                }
+            }
             if (!engine_.Load(appRoot_, diagnostics,[&](std::size_t index,std::size_t total,const auto& path) {
                 if (closing) throw std::runtime_error("cancelled");
                 const auto name=path.filename()=="definition.json" ? path.parent_path().filename() : path.filename();
                 startup_.Set(10+static_cast<int>(70*(index-1)/total),
                     L"读取数据并校验资源    "+std::to_wstring(index)+L" / "+std::to_wstring(total)+L"    "+name.wstring());
-            })) return false;
+            },selected)) return false;
             startup_.Set(80,L"建立角色技能和卡牌规则");
             // Merge every loaded character's card rule table (active_1/active_2/unique
             // plus passives; playable flags used for hand payload validation).
@@ -505,7 +559,7 @@ public:
         }
         catch (const std::exception& error)
         {
-            MessageBoxW(hwnd_,Utf8ToWide(error.what()).c_str(),L"本地资源加载失败",MB_ICONERROR);
+            StartupError(hwnd_,Utf8ToWide(error.what()).c_str(),L"本地资源加载失败",MB_ICONERROR);
             return false;
         }
         Progress(85,L"启动 WebView2 界面");
@@ -569,7 +623,7 @@ private:
         case WM_TIMER:
             if (wParam==901 && startup_.visible) {
                 Reveal();
-                MessageBoxW(hwnd_,L"界面加载超时，请检查本地资源和 WebView2。",L"启动提示",MB_ICONWARNING);
+                StartupError(hwnd_,L"界面加载超时，请检查本地资源和 WebView2。",L"启动提示",MB_ICONWARNING);
             }
             return 0;
         case kStatsClosed:
@@ -1789,7 +1843,7 @@ private:
         wchar_t message[512]{};
         swprintf_s(message, L"%s failed (HRESULT 0x%08X).\n\nInstall or repair the Microsoft Edge WebView2 Runtime and retry.",
                    operation, static_cast<unsigned int>(result));
-        MessageBoxW(hwnd_, message, L"Reverse1999Local — WebView2", MB_ICONERROR);
+        StartupError(hwnd_, message, L"Reverse1999Local — WebView2", MB_ICONERROR);
     }
 
     HINSTANCE instance_ = nullptr;

@@ -445,7 +445,7 @@ struct InterfaceFiles
     using Paths=std::vector<std::filesystem::path>;
     Paths actors, stages, extensions;
 
-    InterfaceFiles(const std::filesystem::path& app, Diagnostics& diagnostics)
+    InterfaceFiles(const std::filesystem::path& app, Diagnostics& diagnostics, const std::set<std::string>& selected)
         : actors(SortedJsonFiles(app/"data/characters")), stages(SortedJsonFiles(app/"data/stages")),
           extensions(SortedJsonFiles(app/"data/addons"))
     {
@@ -458,6 +458,12 @@ struct InterfaceFiles
             Paths packages;
             for (const auto& item:std::filesystem::directory_iterator(dir,error))
             {
+                // Filter by canonical package number before opening any manifest or effect files.
+                if (category=="characters" && !selected.empty())
+                {
+                    const auto name=item.path().filename().generic_string();
+                    if (!name.starts_with("character_") || !selected.contains(name.substr(10))) continue;
+                }
                 const auto file=item.path()/"definition.json";
                 if (item.is_directory() && !item.is_symlink() && std::filesystem::is_regular_file(file) &&
                     !std::filesystem::is_symlink(file)) packages.push_back(file);
@@ -1236,7 +1242,8 @@ int MaxPartySize(const StageDef& stage)
     return static_cast<int>(requested);
 }
 
-bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics, LoadProgress progress)
+bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics, LoadProgress progress,
+                  const std::set<std::string>& characterNumbers)
 {
     root_ = appRoot;
     notices_.clear();
@@ -1247,7 +1254,7 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
         return false;
     }
 
-    const InterfaceFiles files(root_,diagnostics);
+    const InterfaceFiles files(root_,diagnostics,characterNumbers);
     const auto total=files.actors.size()+files.extensions.size()+files.stages.size();
     std::size_t index=0;
     auto report=[&](const std::filesystem::path& path) {
@@ -1404,6 +1411,21 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
     }
 
     LoadAddons(root_/"data/addons",files.extensions,content_,resources_,diagnostics,report);
+    if (!characterNumbers.empty())
+    {
+        auto missing=characterNumbers;
+        // Legacy data/ JSON files may also supply allies. Never expose unrequested ones.
+        std::erase_if(content_.characters,[&](const auto& entry) {
+            const auto& c=entry.second;
+            if (c.team!="ally") return false;
+            const auto number=std::to_string(c.numericId);
+            missing.erase(number);
+            return !characterNumbers.contains(number);
+        });
+        for (const auto& number:missing)
+            diagnostics.Add("CHARACTER_NOT_FOUND","--characters", "未找到可用角色包 character_"+number);
+        if (!missing.empty()) return false;
+    }
     for (const auto& file : files.stages)
     {
         report(file);

@@ -1,3 +1,9 @@
+## 正式版按编号加载角色
+
+- app/src/engine/include/re1999/engine.hpp 和 app/src/engine/src/engine.cpp 在读取角色包前筛选，保留敌人与关卡。app/src/win_host/main.cpp 解析 --characters 并将带参数启动的错误写入 stderr，返回非零退出码。
+- app/run.cmd 和 scripts/publish_local_app.py 保留调用方的标准流和退出码，正式版同步使用说明。项目说明.md 指向 docs/正式版使用说明.md。
+- scripts/test_character_filter.py 在正式版验证单角色、合并去重、无参数全量、格式错误及缺失编号。两组筛选均可进入战斗，默认 145 个角色。全量引擎测试通过。
+
 ## 律的调校与独立运行版
 
 - [项目说明](项目说明.md) · [接口说明](docs/接口说明.md) · [调校证据与约定](docs/TUNING.md)。正式运行目录 D:/Codex Programes/Reverse1999-App。研发目录保留。
