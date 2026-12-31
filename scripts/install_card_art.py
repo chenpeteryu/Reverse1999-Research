@@ -30,8 +30,11 @@ with zipfile.ZipFile(root / "work" / (name + ".zip")) as archive:
                       tag=image(row["tag_candidates"][0]), type=tag, label=tags["showTag_labels"][tag])
         if cards.setdefault(key, record) != record:
             raise ValueError("Conflicting card art for skill " + key)
+    count = len(catalog["rows"])
+    cards["shell"] = {name: image(f"assets/card_shell/default_672800/{name}.png")
+                      for name in ("xx1", "xx2", "card001")}
     dest.mkdir(parents=True, exist_ok=True)
     for index, data in enumerate(images.values()):
         (dest / f"{index}.png").write_bytes(data)
     (dest / "index.json").write_text(json.dumps(cards, ensure_ascii=False), encoding="utf8")
-    print(len(cards)-1, "skills,", len(images), "images")
+    print(count, "skills,", len(images), "images")

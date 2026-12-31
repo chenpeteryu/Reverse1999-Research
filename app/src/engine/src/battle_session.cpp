@@ -193,6 +193,34 @@ void ReportKills(World& world,const Rules& rules,Events& events)
     }
 }
 
+// Keep stable history for previousSkill / offset queries. Pending includes
+// the executing card until its final segment, and never includes move ops.
+void PublishActionArea(Frame& frame)
+{
+    auto& world=frame.world;
+    const bool ally=frame.phase==Phase::Allies;
+    const auto& queue=ally ? frame.allies : frame.enemies;
+    auto& area=world.mechanics["actionArea"];
+    area={{"cursor",frame.cursor},{"side",frame.opening?"opening":ally?"ally":"enemy"},
+          {"actions",Json::array()},{"pending",Json::array()}};
+    world.actionCards.clear();
+    for (const auto& item:queue)
+    {
+        const auto index=world.actionCards.size();
+        world.actionCards.push_back(item.played);
+        Json entry={{"actor",item.actor},{"skill",item.skill},{"target",item.target},
+            {"ultimate",item.ultimate},{"extra",item.payload.value("extraAction",false)}};
+        if (item.played)
+        {
+            const auto& card=*item.played;
+            entry["card"]={{"tempCard",card.tempCard},{"cardType",card.cardType},{"energy",card.energy},
+                           {"enchants",card.enchants},{"extraInfos",card.extraInfos}};
+        }
+        area["actions"].push_back(std::move(entry));
+        if (index>=frame.cursor) area["pending"].push_back(index);
+    }
+}
+
 void Execute(Frame& frame, const Rules& rules, Events& events)
 {
     auto& world = frame.world;
@@ -212,14 +240,7 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
         auto& area=world.mechanics["actionArea"];
         if (!frame.segment)
         {
-            area={{"cursor",frame.cursor},{"side",frame.opening?"opening":ally?"ally":"enemy"},{"actions",Json::array()}};
-            world.actionCards.clear();
-            for (const auto& item:queue)
-            {
-                world.actionCards.push_back(item.played);
-                area["actions"].push_back({{"actor",item.actor},{"skill",item.skill},{"target",item.target},
-                    {"ultimate",item.ultimate},{"extra",item.payload.value("extraAction",false)}});
-            }
+            PublishActionArea(frame);
             ResetLedger(world);
         }
         bool resolved = false;
@@ -257,6 +278,7 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
         ReportKills(world,rules,events);
         ++frame.cursor;
         frame.segment = 0;
+        area["pending"].erase(area["pending"].begin());
         if (Settle(frame, events))
         {
             frame.pendingFollowUps = resolved;
@@ -430,6 +452,10 @@ Result Session::Advance(const Rules& rules, std::uint64_t expectedRevision, cons
         auto work = frame_;
         Events events;
         Step(work, rules, operations, events);
+        if (work.phase==Phase::Allies || work.phase==Phase::Enemies)
+            PublishActionArea(work);
+        else if (work.world.mechanics.contains("actionArea"))
+            work.world.mechanics["actionArea"]["pending"]=Json::array();
         CheckRoster(work.world);
         ++work.revision;
         frame_ = std::move(work);

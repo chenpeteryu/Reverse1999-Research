@@ -225,8 +225,11 @@ void TestBattleSession(void (*check)(bool, const std::string&), bool exportTrace
           s.Preview(script, Json::array()).remaining == 2, "draft recomputes from selection baseline");
     check(!s.Advance(script, 1, Json::array({1,1,1})).ok && s.State().world.battle.actPoint == 2, "invalid AP rollback");
     check(s.Advance(script, 1, Json::array({3,1})).ok, "lock queue");
-    check(next(s).ok && s.State().segment == 1, "first hit committed");
-    check(next(s).events.at(0).at("type") == "cancelled", "stun interrupts remaining hits");
+    const auto pending=[&](){return s.State().world.mechanics.at("actionArea").at("pending");};
+    check(pending()==Json::array({0,1}),"submitted cards visible before first hit");
+    check(next(s).ok && s.State().segment == 1 && pending()==Json::array({0,1}), "first hit retains current card");
+    check(next(s).events.at(0).at("type") == "cancelled" && pending()==Json::array({1}),
+          "interruption retires exactly one action");
     check(next(s).events.at(0).at("type") == "cancelled", "still stunned");
     check(next(s).events.at(0).at("actor") == "E", "enemy follows forecast");
     check(next(s).ok && s.State().world.battle.round == 21, "last round completed");

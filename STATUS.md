@@ -1,3 +1,10 @@
+## R117 手牌组合与结算队列
+
+- app/src/engine/src/battle_session.cpp 在提交、分段结算和追加后同步 mechanics.actionArea。actions 保留当前一方的行动记录，pending 为按结算顺序排列的未完成索引，包含当前牌。移动在提交时结算，不占执行队列。app/src/tests/battle_session_tests.cpp 验证首段不移除和受控只移除当前牌。
+- app/web/index.html、app/web/js/app.js、app/web/css/style.css 在选牌时显示上方槽，提交成功后隐藏手牌和上方槽，原位显示只读行动区。演出结束后才应用下一快照。scripts/install_card_art.py 补装默认 672800 亮星、暗星和卡背，使用原始类型 PNG 加纯黑背景，普通牌按阶数显示星星，仪式无普通星级。
+- 依据为 R116 fightcarditem.json 的 160×250 卡框、168×56 tagIcon、FightViewCardItem.lua refreshTag/refreshStar、用户露西录像 7.7s 与 8.4–11s、37-preview.mp4 46s。显示比例按录像适配，非完整动效还原。
+- scripts/test_branch_copy_ui.py 增加提交隐藏与分支队列断言。Release 构建、session-only、完整引擎内容、独立窗口通过。work/vfx-scale-audit/hand/probe-log.json 记录 1280×580 正式版 3→2→1→0 和下回合恢复。保留运行中的旧程序为构建目录 re1999_win.prequeue.exe，重启 app/run.cmd 使用新版。
+
 ## R117 手牌图案、技能类型与控制标识
 
 - scripts/install_card_art.py 从 R116 本地 ZIP 生成 app/resources/card-ui/index.json 与 418 张 PNG（406 图标、4 框、8 个引用标签），覆盖 946 个技能，缺图保留文字。仅本地安装。

@@ -72,8 +72,15 @@ def verify(js):
     click(f'#ordinary-card-choice [data-copy-id="local-card-{ordinary}"]')
     wait("!!document.querySelector('.btl-slot.filled')")
     click(f'#battle-hand [data-card-id="local-card-{ordinary}"]:not(:disabled)')
+    js("window.queueTrace=[];new MutationObserver(()=>{const q=document.querySelector('#battle-action-queue');"
+       "if(!q.hidden)queueTrace.push([document.querySelector('#battle-hand').hidden,document.querySelector('#battle-slots').hidden,"
+       "...Array.from(q.querySelectorAll('.hc-frame'),el=>Number(el.dataset.skill))])"
+       "}).observe(document.querySelector('#battle-action-queue'),{childList:true})")
     click("#btn-battle-submit:not(:disabled)")
     wait(battle + ".round===2 && __re1999Test.getState().localPhase==='select'")
+    trace=js("queueTrace")
+    assert [True,True,9800011,ids[ordinary]] in trace and [True,True,ids[ordinary]] in trace, trace
+    assert js("document.querySelector('#battle-action-queue').hidden && !document.querySelector('#battle-hand').hidden")
     assert js(battle + ".entities.find(e=>e.entityId==='ally-2').exPoint===1")
     assert js(battle + ".operate.actPoint===3")
     copies = [c for c in js(battle + ".hand") if {"enchantId": 10010} in c["enchants"]]

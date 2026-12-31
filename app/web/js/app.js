@@ -1175,19 +1175,18 @@
       typeLabels[card.effectTag] || battleGroupBanner(card.group);
     const flags=card.marks || [];
     const marks=flags.map(label=>`<span title="${esc(label)}">${esc(label)}</span>`).join("");
-    let stars = "";
-    if (card.group === "unique" || card.group?.startsWith("unique_")) {
-      stars = `<span class="hc-star lit">✦</span><span class="hc-star lit">✦</span><span class="hc-star lit">✦</span>`;
-    } else {
-      const rank = Math.max(1, Math.min(3, card.rank || 1));
-      for (let i = 0; i < 3; i += 1) {
-        stars += `<span class="hc-star${i < rank ? " lit" : ""}">★</span>`;
-      }
-    }
+    const ultimate=card.group?.startsWith("unique");
+    const rank=ultimate ? 0 : Math.min(3,Math.max(0,Number(card.rank)||0));
+    const stars=rank ? [1,2,3].map(level=>{
+      const lit=level<=rank;
+      const sprite=cardArt.shell?.[lit?"xx1":"xx2"];
+      return cardImage(sprite,lit?"hc-star lit":"hc-star") ||
+        `<span class="hc-star${lit?" lit":""}">✦</span>`;
+    }).join("") : "";
     return `<span class="hc-frame${art?" illustrated":""}${card.lock?" sealed":""}" data-skill="${esc(String(card.skillId))}">
       ${cardImage(art?.frame,"hc-shell")}
-      ${art && card.group?.startsWith("unique") ? '<span class="hc-ultimate">仪式</span>' : ""}
-      <span class="hc-stars" aria-hidden="true">${stars}</span>
+      ${ultimate && !art ? '<span class="hc-ultimate">仪式</span>' : ""}
+      <span class="hc-stars" aria-label="${ultimate?"至终仪式":rank+"阶"}">${stars}</span>
       <span class="hc-art"><span class="hc-glyph" aria-hidden="true">${esc(card.glyph)}</span>${cardImage(art?.icon,"hc-icon")}
       <span class="hc-marks">${marks}</span></span>
       <span class="hc-name">${esc(card.name)}</span>
@@ -1197,6 +1196,7 @@
 
   function renderBattleSlots() {
     if (!dom.battleSlots) return;
+    if (!state.local.active) renderActionQueue(state.local);
     if (state.local.active) {
       renderLocalSlots();
       return;
@@ -1212,7 +1212,7 @@
           title="${esc(card.name)} · ${esc(battleGroupBanner(card.group))}（点击撤销全部）"
           aria-label="出牌槽 ${index + 1}：${esc(card.name)}，点击撤销全部"><span class="hand-card in-slot group-${battleGroupKey(card.group)}">${cardVisualHtml(card)}</span></button>`;
       } else {
-        html += `<span class="btl-slot empty" data-slot-index="${index}" aria-hidden="true"></span>`;
+        html += `<span class="btl-slot empty" data-slot-index="${index}" aria-hidden="true">${cardImage(cardArt.shell?.card001,"hc-back")}</span>`;
       }
     }
     dom.battleSlots.innerHTML = html;
@@ -1227,6 +1227,7 @@
     const ui = state.battleUi;
     const cards = visibleHandCards();
     const auth = Boolean(state.battleState);
+    dom.battleHand.style.setProperty("--card-fit",`calc((87vw - ${Math.max(0,cards.length-1)*1.6}vh) / ${Math.max(1,cards.length)})`);
     dom.battleHand.innerHTML = cards.map((card) => {
       const blockReason = auth
         ? (ui.submitted ? "已提交 opers，等待权威回合包" : authCardBlockReason(card))
@@ -1538,8 +1539,41 @@
     return (state.local.baseCards || []).find((card) => card.id === cardId) || null;
   }
 
+  function renderActionQueue(local) {
+    const node=document.getElementById("battle-action-queue");
+    const choosing=!local.active || local.phase==="select";
+    dom.battleHand.hidden=!choosing;
+    dom.battleSlots.hidden=!choosing;
+    node.hidden=choosing;
+    const snapshot=local.state;
+    const area=snapshot?.mechanics?.actionArea;
+    const queue=[];
+    if (!choosing && local.phase==="allies") {
+      if (area?.pending && area.side==="ally") {
+        for (const index of area.pending) queue.push(area.actions[index]);
+      } else if (!area?.pending) {
+        queue.push(...(snapshot?.allies || []).slice(snapshot?.cursor || 0));
+      }
+    }
+    node.innerHTML=queue.map((action,i)=>{
+      const skill=findSkillAnywhere(action.skill)?.skill;
+      const name=skill?.name || "技能 #"+action.skill;
+      const card={skillId:action.skill,name,rank:skill?.rank,group:action.ultimate?"unique":skill?.group,
+        effectTag:skill?.effectTag,glyph:Array.from(name)[0],...cardFlags(action.card || {})};
+      if (action.extra || action.payload?.extraAction) card.marks.unshift("追加");
+      return `<span class="hand-card queue-card" role="listitem" data-actor="${esc(action.actor)}"
+        aria-current="${i===0}" aria-label="${esc(name)}" title="${esc(name)}">${cardVisualHtml(card)}</span>`;
+    }).join("");
+    node.style.setProperty("--queue-size",Math.max(1,queue.length));
+  }
+
   function renderLocalSlots() {
     if (!dom.battleSlots) return;
+    renderActionQueue(state.local);
+    if (dom.battleSlots.hidden) {
+      dom.battleSlots.replaceChildren();
+      return;
+    }
     const local = state.local;
     const byId = new Map((local.baseCards || []).map((card) => [card.id, card]));
     let html = "";
@@ -1558,7 +1592,7 @@
           title="${esc(card.name)} · 点击撤销本轮全部选择"
           aria-label="出牌槽 ${index + 1}：${esc(card.name)}，点击撤销全部"><span class="hand-card in-slot group-${battleGroupKey(card.group)}">${cardVisualHtml(card)}</span></button>`;
       } else {
-        html += `<span class="btl-slot empty" data-slot-index="${index}" aria-hidden="true"></span>`;
+        html += `<span class="btl-slot empty" data-slot-index="${index}" aria-hidden="true">${cardImage(cardArt.shell?.card001,"hc-back")}</span>`;
       }
     }
     dom.battleSlots.innerHTML = html;
@@ -1578,6 +1612,7 @@
     const local = state.local;
     const cards = visibleHandCards();
     const locked = localCardBlocked();
+    dom.battleHand.style.setProperty("--card-fit",`calc((87vw - ${Math.max(0,cards.length-1)*1.6}vh) / ${Math.max(1,cards.length)})`);
     dom.battleHand.innerHTML = cards.map((card) => {
       const currentIndex = (local.handOrder || []).indexOf(card.id);
       const tip = `类型 · ${cardArt[card.skillId]?.label || battleGroupBanner(card.group)} ${card.marks.join(" · ")}\n本地手牌 #${currentIndex + 1} · 拥有者 ${card.uid} · ${card.name}（技能 ${card.skillId}）\n${card.description}\n手动选入出牌槽；每次编辑发送完整 opers 预览。AP 以 draft.remaining 为准，不在页面自行计算返还。${locked ? "\n当前阶段已锁定" : ""}`;
