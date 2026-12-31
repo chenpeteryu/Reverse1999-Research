@@ -1,5 +1,9 @@
 # 项目工作约定
 
+## 自动化测试窗口
+
+所有 agent 启动模拟器做自动化测试时默认使用 `run.cmd --background --characters 3066,3079`，按需替换或省略角色筛选。直接运行 re1999_win.exe 也要传 --background。使用独立测试配置和端口。截图仅抓本次实例的 HWND 或对应 WebView 页面，禁止抓桌面后裁切。真实前台输入、任务栏及焦点切换测试单独安排，事先说明会影响前台操作。详见 docs/正式版使用说明.md 和 scripts/test_background_launch.py。
+
 ## 正式 App 修改权限（开始工作前必读）
 
 正式 App 指 `D:\Codex Programes\Reverse1999-App`。**只有 [1999模拟器开发核心](codex://threads/01a2c0b1-1052-7b61-894c-8ead4602b266) 这一指定对话可以自行修改正式 App。** 其他 agent 和其他对话（包括同名对话）必须先获得用户对该项修改的明确授权，且仅可在授权范围内操作。

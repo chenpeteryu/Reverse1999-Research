@@ -28,7 +28,7 @@ def run(n):
     env=dict(os.environ,RE1999_DEBUG_PORT=str(port),RE1999_WEBVIEW_USER_DATA=str(root/f"profile{n}"),
              RE1999_APP_ROOT=str(root))
     env.pop("RE1999_LOCAL_FIXTURE",None)
-    args=[root/"re1999_win.exe"]
+    args=[root/"re1999_win.exe", "--background"]
     args.extend(["--characters","3066,3053" if n==6 else "3120,3134" if n>=4 else "3053" if n==2 else "3066,3053"])
     proc=subprocess.Popen(args,env=env,stderr=subprocess.PIPE)
     try:

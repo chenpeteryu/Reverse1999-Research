@@ -10,13 +10,15 @@ public:
 
     ~StatsWindow() { Close(); }
 
-    bool EnsureOpen(const std::string& matchId, const re1999::Json& snapshot)
+    bool EnsureOpen(const std::string& matchId, const re1999::Json& snapshot,bool background)
     {
         if (hwnd_ != nullptr && matchId_ == matchId)
         {
             Update(snapshot);
-            ShowWindow(hwnd_,SW_RESTORE);
-            SetForegroundWindow(hwnd_);
+            if (!background) {
+                ShowWindow(hwnd_,SW_RESTORE);
+                SetForegroundWindow(hwnd_);
+            }
             return true;
         }
         Close();
@@ -47,9 +49,12 @@ public:
         {
             return false;
         }
-        ShowWindow(hwnd_, SW_SHOWNORMAL);
+        if (background) ShowBackground(hwnd_);
+        else {
+            ShowWindow(hwnd_, SW_SHOWNORMAL);
+            SetForegroundWindow(hwnd_);
+        }
         UpdateWindow(hwnd_);
-        SetForegroundWindow(hwnd_);
         const auto generation = ++generation_;
         auto self = shared_from_this();
         auto handler = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(

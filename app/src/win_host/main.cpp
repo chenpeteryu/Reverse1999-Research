@@ -385,6 +385,13 @@ private:
     std::function<re1999::Json()> cardRulesHandler_;
 };
 
+// Show directly at the bottom. A first ShowWindow call can inherit a launcher's
+// STARTF_USESHOWWINDOW override. Never alter Z order again after this initial show.
+void ShowBackground(HWND window)
+{
+    SetWindowPos(window,HWND_BOTTOM,0,0,0,0,
+        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+}
 #include "statistics_window.hpp"
 #include "startup.hpp"
 #include "formations.hpp"
@@ -417,10 +424,13 @@ void StartupError(HWND window,const wchar_t* message,const wchar_t* title,UINT f
 
 class App
 {
+    bool background_=false;
 public:
     bool Initialize(HINSTANCE instance, int showCommand)
     {
         instance_ = instance;
+        for (int i=1;i<__argc;++i)
+            if (std::wstring_view(__wargv[i])==L"--background") background_=true;
         const auto exePath = GetExecutablePath();
         const auto exeDir = exePath.parent_path();
         const std::string exeUtf8 = WideToUtf8(exePath.wstring());
@@ -440,9 +450,9 @@ public:
             return false;
         }
 
-        if (!startup_.Acquire(appRoot_))
+        if (!startup_.Acquire(appRoot_,background_))
         {
-            if (__argc>1) StartupError(nullptr,L"请关闭同目录下正在运行的实例再指定角色。",L"APP_ALREADY_RUNNING",MB_ICONERROR);
+            if (__argc>1) StartupError(nullptr,L"同目录已有运行实例。请关闭该实例或使用独立测试目录。",L"APP_ALREADY_RUNNING",MB_ICONERROR);
             return false;
         }
 
@@ -488,7 +498,8 @@ public:
             return false;
         }
         startup_.Bind(hwnd_,appRoot_);
-        ShowWindow(hwnd_,showCommand);
+        if (background_) ShowBackground(hwnd_);
+        else ShowWindow(hwnd_,showCommand);
         UpdateWindow(hwnd_);
         re1999::Diagnostics diagnostics;
         std::atomic<bool> closing=false;
@@ -693,9 +704,12 @@ private:
 
     void InitializeWebView(const std::filesystem::path& exeDir)
     {
-        if (const auto debugPort = GetEnvironmentString(L"RE1999_DEBUG_PORT"); !debugPort.empty())
+        const auto debugPort = GetEnvironmentString(L"RE1999_DEBUG_PORT");
+        if (background_ || !debugPort.empty())
         {
-            const std::wstring browserArguments = L"--remote-debugging-port=" + debugPort;
+            auto browserArguments=GetEnvironmentString(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
+            if (!debugPort.empty()) browserArguments+=L" --remote-debugging-port=" + debugPort;
+            if (background_) browserArguments+=L" --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling";
             SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", browserArguments.c_str());
         }
         const auto userDataFolder = GetUserDataFolder(exeDir);
@@ -1608,7 +1622,7 @@ private:
                 {
                     statsWindow_ = std::make_shared<StatsWindow>(hwnd_, instance_, appRoot_, environment_);
                 }
-                if (!statsWindow_->EnsureOpen(localMatchId_, BuildStatsSnapshot()))
+                if (!statsWindow_->EnsureOpen(localMatchId_, BuildStatsSnapshot(),background_ && GetForegroundWindow()!=hwnd_))
                 {
                     errorCode = "STATS_WINDOW_FAILED";
                     errorMessage = "could not create statistics WebView2 window";

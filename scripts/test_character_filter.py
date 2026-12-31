@@ -16,7 +16,7 @@ env.pop("RE1999_LOCAL_FIXTURE",None)
 
 
 def check_error(args, fragment):
-    result = subprocess.run(["cmd.exe", "/d", "/c", "run.cmd", *args], cwd=root,
+    result = subprocess.run(["cmd.exe", "/d", "/c", "run.cmd", "--background", *args], cwd=root,
                             env=env, capture_output=True, timeout=20)
     stderr = result.stderr.decode("utf8")
     print(args, result.returncode, stderr[:180], flush=True)
@@ -27,7 +27,7 @@ def check_roster(args, expected, port=None):
     port = port or (9520 + len(args))
     profile = tempfile.mkdtemp(dir=Path("work").resolve())
     start = time.monotonic()
-    proc = subprocess.Popen([str(exe), *args], cwd=root, stderr=subprocess.PIPE,
+    proc = subprocess.Popen([str(exe), "--background", *args], cwd=root, stderr=subprocess.PIPE,
                             env=dict(env,RE1999_DEBUG_PORT=str(port),RE1999_WEBVIEW_USER_DATA=profile))
     try:
         target = wait_for_target(port, "/web/index.html", timeout=45)

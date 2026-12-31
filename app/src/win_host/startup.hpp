@@ -10,13 +10,14 @@ public:
     bool visible=true;
     ~Startup() { if (lock_) CloseHandle(lock_); }
 
-    bool Acquire(const std::filesystem::path& root)
+    bool Acquire(const std::filesystem::path& root,bool background)
     {
         const auto profile=GetEnvironmentString(L"RE1999_WEBVIEW_USER_DATA");
         const auto key=root.wstring()+L"|"+profile;
         const auto name=L"Local\\Reverse1999-"+std::to_wstring(std::hash<std::wstring>{}(key));
         lock_=CreateMutexW(nullptr,FALSE,name.c_str());
         if (!lock_ || GetLastError()!=ERROR_ALREADY_EXISTS) return true;
+        if (background) return false;
         HWND previous=nullptr;
         for (int i=0;i<20 && !previous;++i)
         {

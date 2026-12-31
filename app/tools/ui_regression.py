@@ -147,7 +147,7 @@ def main() -> int:
     env = os.environ.copy()
     env["RE1999_DEBUG_PORT"] = str(args.port)
     env["RE1999_WEBVIEW_USER_DATA"] = str(tmp / "webview")
-    proc = subprocess.Popen([str(exe)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen([str(exe), "--background"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def cdp_target():
         try:

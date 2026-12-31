@@ -1,3 +1,7 @@
+## R122 后台自动化启动
+
+win_host/main.cpp 和 startup.hpp 让加载与主窗口首次显示时置底且不激活，重复启动不唤起已有实例。statistics_window.hpp 避免后台统计页抢焦点。app/tools 下两个 UI 回归入口及 scripts/test_character_filter.py、test_saved_formations.py 默认传 --background。test_background_launch.py 检查焦点、尺寸、重复启动、定向抓图，test_extension_panels.py 改截取统计 WebView。AGENTS.md、项目说明.md 和正式版使用说明记录默认流程。正式版仅更新 exe 和使用说明。未模拟用户真实点击任务栏。
+
 ## R121 主程序通用扩展
 
 - engine.cpp、stage10805.cpp、battle_session.hpp/.cpp 处理结构化伤害、零阶起始牌、独立槽、资源、投影、事件及效果队列，web/js/app.js 展示独立槽和相同长度的锁牌预览。

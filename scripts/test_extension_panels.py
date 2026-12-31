@@ -24,7 +24,7 @@ try:
  js("document.getElementById('btn-battle-stats').click()")
  wait("__re1999Test.getState().localStatsOpen")
  import ctypes as ct
- from PIL import ImageGrab
+ import base64
  u=ct.windll.user32
  u.SetProcessDPIAware()
  def stats_window():
@@ -48,7 +48,7 @@ try:
   time.sleep(.1)
  assert stats.evaluate("document.querySelectorAll('tr.entity-row').length")==3
  time.sleep(.3)
- ImageGrab.grab(window=hwnd).save('work/r113-stat.png')
+ Path("work/r113-stat.png").write_bytes(base64.b64decode(stats.call("Page.captureScreenshot",{"format":"png"})["data"]))
  u.PostMessageW(hwnd,0x10,0,0)
  wait("!__re1999Test.getState().localStatsOpen")
  js("document.getElementById('btn-battle-stats').click()")
