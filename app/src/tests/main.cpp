@@ -200,6 +200,19 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
         next.battle.hand.clear();
         rules->Begin(next,log);
         Check(!next.battle.hand.empty() && next.battle.actPoint==size,"training round two refill");
+        for (const auto* sample:{&world,&next})
+        {
+            auto bonus=[&](const std::string& id,const char* stat) {
+                Attributes attrs;
+                const auto& data=sample->mechanics;
+                if (data.contains("attributes") && data.at("attributes").contains(id))
+                    attrs.Add(data.at("attributes").at(id));
+                mechanics::Buffs::Collect(data,id,attrs);
+                return attrs.Get(stat);
+            };
+            Check(bonus("ally-1","crit")==.20 && bonus("ally-1","critDamage")==.15 &&
+                  bonus("ally-2","damage")==.08,"entry modifiers applied once across rounds");
+        }
         auto choices=rules->EnemyChoices(world,{});
         Check(choices.size()==3 && world.battle.entities.size()==party.size()+3,"three enemy actions");
         std::set<std::string> targets;
@@ -518,11 +531,17 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 grant();
                 grant();
                 ticks->Begin(scenario,log);
-                Check(marks.back().at("left")==3,"buff: extended duration still ticks");
+                Check(std::count_if(marks.begin(),marks.end(),[](const auto& mark){
+                    return mark.value("buffGroup",0)==904 && mark.at("left")==3;
+                })==1,"buff: extended duration still ticks");
                 for (int n=0;n<3;++n) ticks->Begin(scenario,log);
                 Attributes lasting;
                 mechanics::Buffs::Collect(scenario.mechanics,"ally-1",lasting);
-                Check(marks.size()==1 && mechanics::Buffs::Permanent(marks.front()) && lasting.Get("damage")==.1,
+                Check(std::count_if(marks.begin(),marks.end(),[](const auto& mark){
+                    return mark.value("buffGroup",0)==903 && mechanics::Buffs::Permanent(mark);
+                })==1 && std::none_of(marks.begin(),marks.end(),[](const auto& mark){
+                    return mark.value("buffGroup",0)==904;
+                }) && lasting.Get("damage")==.1,
                       "buff: permanent survives finite expiry");
             }
             if (engine.Content().characters.contains("character.3023") &&
@@ -613,9 +632,16 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     w.battle.entities.front().exPoint=5;
                     adapter->Resolve(w,{"ally-1",31100131,"enemy-1",true},0,log);
                     const auto& layers=w.mechanics.at("timed");
-                    Check(layers.size()==12 && layers.front().at("left")==2,"buff: six layers per ally");
+                    auto sixEach=[&](int duration) {
+                        for (const auto* unit:{"ally-1","ally-2"})
+                            if (std::count_if(layers.begin(),layers.end(),[&](const auto& mark){
+                                return mark.at("target")==unit && mark.at("left")==duration && mark.value("source","")=="ally-1";
+                            })!=6) return false;
+                        return true;
+                    };
+                    Check(sixEach(2),"buff: six layers per ally");
                     adapter->Resolve(w,{"ally-1",31100111,"enemy-1",false},0,log);
-                    Check(layers.front().at("left")==3 && layers.back().at("left")==3,"buff: extend entire team");
+                    Check(sixEach(3),"buff: extend entire team");
                 }
             }
             Hit h;

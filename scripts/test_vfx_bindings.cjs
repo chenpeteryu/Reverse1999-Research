@@ -1,0 +1,24 @@
+const assert = require("node:assert/strict");
+global.window={BattlePresentation:{register(){}}};
+require("../app/web/js/projection.js");
+const api=window.BattleProjection;
+const bone={worldX:30,worldY:50};
+const actor={bounds:{centerX:10,centerY:50,height:100},skeleton:{findBone:n=>n==="tip"?bone:null}};
+const shot={x:.5,baseline:.8,height:.4};
+const tip={space:"bone",bone:"tip"};
+const attach=b=>api.attachment(b,actor,shot,2);
+assert.equal(attach(tip).x,.54);
+actor.flipX=true;
+bone.worldX=-30;
+assert.equal(attach(tip).x,.46);
+bone.worldY=75;
+assert.ok(Math.abs(attach(tip).y-.5)<1e-8);
+assert.equal(attach({...tip,bone:"missing"}),null);
+assert.deepEqual(attach({space:"root"}),{x:.5,y:.8});
+assert.deepEqual(api.attachment({space:"screen",x:.2,y:.3}),{x:.2,y:.3});
+const fx={assetId:"sample"};
+global.fetch=async()=>({ok:true,json:async()=>({format:"world-camera-v1",tracks:{},vfxBindings:{sample:tip}})});
+api.load({cameraFile:"camera.json",skills:[{effectAssets:[fx]}]}).then(()=>{
+  assert.deepEqual(api.calibration(fx).binding,tip);
+  console.log("VFX binding checks passed");
+}).catch(error=>{console.error(error);process.exitCode=1});

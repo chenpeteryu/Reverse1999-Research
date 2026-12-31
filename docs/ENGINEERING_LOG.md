@@ -1,3 +1,10 @@
+## R117 入场属性去重、通用特效接口和手牌资源核验
+
+- app/src/engine/src/engine.cpp 统一角色规则读取并登记基础包被动。stage10805.cpp 将 37 暴击和暴伤、6 伤害的旧值改为按被动和属性缺项兼容，攻击时只另算塑造差额。仅在本地 app/resources/interfaces/characters/character_3066 和 character_3079 的 mechanics.json 安装三项永久不可驱散规则，未批量合并。
+- app/src/tests/main.cpp 检查两回合属性只计一次，持续和梁月测试按状态及目标断言。Release、session-only 和完整引擎内容测试通过。
+- app/web/js/projection.js 与 app/web/js/app.js 新增通用 root、bone、screen 定位。scripts/install_r117_calibration.py 保留包内绑定，移除指定角色配置生成。scripts/test_vfx_bindings.cjs 与 JS 语法及本地安装核验通过。未对单角色特效作调整，尚无逐角色实机验收。
+- docs/R117_VFX_AGENT_HANDOFF.md 交接特效缺项、配置与 R116 手牌索引。946 行对应 406 图标，类型图集 18 项。仅核验，不上传资源。
+
 ## R117 美术接入与全屏适配
 
 - scripts/install_r117_calibration.py 从项目根目录运行，核对 work/R117-All-VFX-Handoff-v1.zip 的 9792 个 runtime 文件（JSON 按内容、PNG 按字节）。app/resources/interfaces/characters/character_{3053,3066,3079,3083,3127,3134,3139,3158}/camera.json 前四份补装，全部补入 vfxOrthoSize 标定，共 40 项。保留原 runtime.fragment.json 和帧。资源仅本地。

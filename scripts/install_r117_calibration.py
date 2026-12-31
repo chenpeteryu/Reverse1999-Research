@@ -17,6 +17,7 @@ for name in z.namelist():
    if path.name=="camera.json":
     installed.pop("vfxOrthoSize",None)
     installed.pop("vfxRootWidthVh",None)
+    installed.pop("vfxBindings",None)
    assert json.loads(raw)==installed,path
   else: assert raw==path.read_bytes(),path
   count+=1
@@ -29,13 +30,12 @@ for name in z.namelist():
   data=json.loads(z.read(name))
   assert path.resolve().is_relative_to(root.resolve()) and path.parent.name.startswith("character_")
   data["vfxOrthoSize"]={a["asset_id"]:a["finalOrthoSize"] for a in m if a["character_dir"]==path.parent.name}
-  previous=data.copy()
-  profile=json.loads(z.read(prefix+"manifests/scale_profile_37.json"))
-  reference="character.37.skin.306601.vfx.unique.01"
-  if reference in data["vfxOrthoSize"]:
-   width=next(row["expectedWidthVh"] for row in profile["rows"] if row["ms"]==2170)
-   data["vfxRootWidthVh"]={reference:width}
-  if path.exists(): assert json.loads(path.read_bytes()) in (previous,data,json.loads(z.read(name)))
+  if path.exists():
+   installed=json.loads(path.read_bytes())
+   for field in ("vfxRootWidthVh","vfxBindings"):
+    if field in installed: data[field]=installed.pop(field)
+   installed.pop("vfxOrthoSize",None)
+   assert installed==json.loads(z.read(name))
   pending[path]=data
   print(path,[v["frames"][0]["points"].get("caster") for v in data["tracks"].values()])
 

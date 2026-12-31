@@ -3606,8 +3606,11 @@
           img.style.visibility = "visible";
         };
         source.onerror = () => { pending = false; };
-        const calibration = place && asset.type==="vfx" && window.BattleProjection.calibration(fx);
-        const bakedScale = calibration?.ortho ? calibration.ortho*(2.5/.87) : Number(fx.scale)||1;
+        const calibration = asset.type==="vfx" && window.BattleProjection.calibration(fx);
+        const binding = !fx.flightMs && calibration?.binding;
+        const screen = binding?.space==="screen";
+        if (binding) img.dataset.space=binding.space;
+        const bakedScale = place && calibration?.ortho ? calibration.ortho*(2.5/.87) : Number(fx.scale)||1;
         const scale = bakedScale*(Number(layer.scale)||1);
         const x = Number(asset.anchor?.x ?? .5), y = Number(asset.anchor?.y ?? .5);
         Object.assign(img.style,{
@@ -3630,15 +3633,23 @@
           const shot = anchor?.shotPlacement || place;
           // Scene effects retain their viewport-relative framing. Actor effects
           // use the same projected height as Spine, including camera motion.
-          if (shot && asset.type==="vfx") {
+          if (screen) img.style.width=(binding.widthVh/bakedScale)+"vh";
+          else if (shot && asset.type==="vfx") {
             const worldHeight = shot.worldHeight || calibration?.worldHeight || legacyWorldHeight;
-            const width = calibration?.rootWidth ? calibration.rootWidth/bakedScale
+            const fixed = binding?.widthVh || calibration?.rootWidth;
+            const width = fixed ? fixed/bakedScale
               : shot.height * 200 / ((2.5/.87)*worldHeight);
             img.style.width = width+"vh";
           }
-          img.style.opacity = anchor?.shotClipped ? "0" : "1";
+          img.style.opacity = !screen && anchor?.shotClipped ? "0" : "1";
           const age = now-start;
-          if (shot) {
+          const point=binding && window.BattleProjection.attachment(binding,anchor,shot,
+            spineStage?.width/spineStage?.height);
+          if (binding) img.dataset.attached=String(Boolean(point));
+          if (point) {
+            img.style.left=(point.x*100)+"%";
+            img.style.top=(point.y*100)+"%";
+          } else if (shot) {
             const origin = fx.flightMs && (spineStage?.actors.find(a=>a.key===actorKey)?.shotPlacement ||
               state.actorPlacements.get(actorKey));
             const t = origin ? Math.max(0,Math.min(1,age/fx.flightMs)) : 1;

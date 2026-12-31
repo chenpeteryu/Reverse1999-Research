@@ -25,6 +25,29 @@
     return track;
   }
 
+  // Actor bounds and Spine world coordinates mirror SpineStage.drawActor.
+  function attachment(binding,actor,shot,aspect) {
+    if (!binding) return null;
+    if (binding.space==="screen") return {x:binding.x,y:binding.y};
+    if (!shot) return null;
+    if (binding.space==="root") return {x:shot.x,y:shot.baseline};
+    const bone=actor?.skeleton?.findBone?.(binding.bone);
+    if (!bone || !(actor.bounds.height>0 && aspect>0)) return null;
+    const unit=shot.height/actor.bounds.height;
+    const cx=actor.flipX ? -actor.bounds.centerX : actor.bounds.centerX;
+    return {x:shot.x+(bone.worldX-cx)*unit/aspect,
+            y:shot.baseline-shot.height/2-(bone.worldY-actor.bounds.centerY)*unit};
+  }
+
+  function parseBinding(row) {
+    if (!row) return null;
+    const width=row.widthVh;
+    if (width!==undefined && !(Number.isFinite(width) && width>0 && width<=500)) return null;
+    if (row.space==="screen" && width && Number.isFinite(row.x) && Number.isFinite(row.y)) return row;
+    if (row.space==="root" || (row.space==="bone" && typeof row.bone==="string" && row.bone)) return row;
+    return null;
+  }
+
   async function load(character) {
     if (!character.cameraFile) return;
     const response = await fetch("/"+character.cameraFile,{cache:"no-store"});
@@ -37,8 +60,9 @@
         const width=data.vfxRootWidthVh?.[fx.assetId];
         const rootWidth=Number.isFinite(width) && width>0 && width<=500 ? width : null;
         const ortho=data.vfxOrthoSize?.[fx.assetId];
-        if (Number.isFinite(worldHeight) && worldHeight>0)
-          calibration.set(fx,{worldHeight,rootWidth,ortho:Number.isFinite(ortho) && ortho>0 ? ortho : null});
+        const binding=parseBinding(data.vfxBindings?.[fx.assetId]);
+        calibration.set(fx,{binding,worldHeight:Number.isFinite(worldHeight) && worldHeight>0 ? worldHeight : null,
+          rootWidth:binding ? null : rootWidth,ortho:Number.isFinite(ortho) && ortho>0 ? ortho : null});
       }
       for (const e of skill.presentationEvents || []) {
         if (e.type!==30 || !Object.hasOwn(data.tracks,e.params[0])) continue;
@@ -85,6 +109,6 @@
       exit(){touched.forEach(clear);}
     };
   }
-  window.BattleProjection={calibration:fx=>calibration.get(fx),load,project,validate,has:event=>tracks.has(event)};
+  window.BattleProjection={attachment,calibration:fx=>calibration.get(fx),load,project,validate,has:event=>tracks.has(event)};
   window.BattlePresentation.register(30,begin);
 })();

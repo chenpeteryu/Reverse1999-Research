@@ -317,8 +317,22 @@ public:
             const auto& c = content.characters.at(u.characterId);
             if (units_.contains(c.id)) continue;
             passive_[c.id]=c.definition.value("passives",std::set<int>{});
-            recipes_.Bind(c.id,c.definition.value("battleRules",Json::array()),passive_.at(c.id));
+            const auto rows=c.definition.value("battleRules",Json::array());
+            recipes_.Bind(c.id,rows,passive_.at(c.id));
             Profile profile{c.stats};
+            // Older local packages may lack some permanent entry modifiers.
+            // A matching rule owns that attribute even when its value changes.
+            auto legacyEntry=[&](int passive,const std::string& stat,double amount) {
+                if (!passive_.at(c.id).contains(passive)) return;
+                for (const auto& row:rows)
+                    if (row.value("passive",0)==passive && row.at("on")=="entry" && row.at("op")=="grant" &&
+                        row.value("target","self")=="self" && row.at("buff").at("modifiers").contains(stat)) return;
+                auto& value=profile.stats["modifiers"][stat];
+                value=(value.is_null()?0.0:value.get<double>())+amount;
+            };
+            legacyEntry(30660151,"critDamage",.15);
+            legacyEntry(30660161,"crit",.20);
+            legacyEntry(30790142,"damage",.08);
             if (c.id == "character.37")
                 profile.limit = std::stoi(c.definition.at("identity").at("uniqueSkillPoint").get<std::string>().substr(2));
             if (c.id == "enemy.180201")
@@ -662,11 +676,11 @@ public:
             const auto in=Effects(w,target);
             const bool advantage=!shared && Attributes::Advantage(actor.career,victim.career);
             const double chance = out.Get("crit")-in.Get("critResist")+(atk.value("crit", 0.0) - def.value("recri", 0.0)) / 1000
-                + atk.value("technic", 0.0) / 3000 + (hero ? (Level(actor.characterId)>=1?.40:.20) : 0)
+                + atk.value("technic", 0.0) / 3000 + (hero && Level(actor.characterId)>=1 ? .20 : 0)
                 + TeamCrit(w,actor) + (shared ? 0 : Modules::ActionCrit(data,a));
             const bool crit = !units_.at(actor.characterId).basicOnly && roll < std::clamp(chance, 0.0, 1.0);
             const double critFactor = crit ? (atk.value("critDmg", 1000.0) - def.value("critDef", 0.0)) / 1000
-                + atk.value("technic", 0.0) / 2000 + (hero ? 0.15 : 0)+out.Get("critDamage")-in.Get("critDefense")
+                + atk.value("technic", 0.0) / 2000 + out.Get("critDamage")-in.Get("critDefense")
                 +std::max(0.0,chance-1)*out.Get("overflowToCritDamage") : 1;
             if (target == targets.front()) events.at(castIndex)["critical"]=crit;
             const bool sturdy = data.contains("sturdy") && data.at("sturdy").value(victim.entityId,0)>0;
@@ -698,7 +712,6 @@ public:
                     if (data.contains(key) && data.at(key).contains(id) && data.at(key).at(id).value("layers",0)>0)
                         kinds.insert(key[0]=='b' ? -1 : -2);
                 const int level=Level(actor.characterId);
-                if (passive_.at(actor.characterId).contains(30790142)) hit.bonus+=.08;
                 if (!kinds.empty() && passive_.at(actor.characterId).contains(30790141))
                     hit.bonus+=level>=2?.24:.16;
                 if (mechanics::Enabled(data,"eureka") && skill==30790131 && Eureka(actor)>=mechanics::Power::SixCost(level))

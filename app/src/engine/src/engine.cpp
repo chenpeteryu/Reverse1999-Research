@@ -547,6 +547,19 @@ void BindVariants(CharacterDef& character,const Json& definition)
     }
 }
 
+void AttachRules(const std::filesystem::path& file,Json& definition,Diagnostics& diagnostics,const std::string& label)
+{
+    const auto sidecar=file.parent_path()/"mechanics.json";
+    if (file.filename()=="definition.json" && std::filesystem::is_regular_file(sidecar))
+    {
+        auto config=ReadJsonFile(sidecar,diagnostics,label+"/mechanics.json");
+        if (!config || config->at("format")!="battle-rules-v1" || !config->at("rules").is_array())
+            throw std::runtime_error("invalid mechanics.json");
+        definition["battleRules"]=config->at("rules");
+        if (config->contains("variants")) definition["variants"]=config->at("variants");
+    }
+}
+
 void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& paths, ContentCatalog& catalog, ResourceRegistry& registry, Diagnostics& diagnostics,
                 const std::function<void(const std::filesystem::path&)>& report)
 {
@@ -570,15 +583,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
         if (!doc || !AttachEffects(file,*doc,diagnostics)) continue;
         try
         {
-            const auto sidecar=file.parent_path()/"mechanics.json";
-            if (file.filename()=="definition.json" && std::filesystem::is_regular_file(sidecar))
-            {
-                auto config=ReadJsonFile(sidecar,diagnostics,label+"/mechanics.json");
-                if (!config || config->at("format")!="battle-rules-v1" || !config->at("rules").is_array())
-                    throw std::runtime_error("invalid mechanics.json");
-                (*doc)["battleRules"]=config->at("rules");
-                if (config->contains("variants")) (*doc)["variants"]=config->at("variants");
-            }
+            AttachRules(file,*doc,diagnostics,label);
             const auto& d = *doc;
             if (d.at("format") == "re1999-character")
             {
@@ -1381,6 +1386,19 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
             character.verification = GetStringOr(*trace, "verification");
         }
         if (!BindVisuals(character,*art,resources_,diagnostics,label)) continue;
+        try
+        {
+            AttachRules(file,*document,diagnostics,label);
+            auto& passives=(*document)["passives"];
+            passives=Json::array();
+            for (const auto& skill:document->at("skills"))
+                if (skill.value("group","")=="passive") passives.push_back(skill.at("id"));
+        }
+        catch (const std::exception& error)
+        {
+            diagnostics.Add("CONTENT_SCHEMA",label,error.what());
+            continue;
+        }
         character.definition = *document;
         content_.characters.emplace(character.id, std::move(character));
     }
