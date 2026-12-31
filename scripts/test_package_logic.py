@@ -58,6 +58,9 @@ config["rules"].extend([
     {"on":"afterAction","op":"invoke","method":"offer","perRound":1,"when":{"extra":False,"round":1}},
     # Keep the single synthetic tester alive regardless of random enemy crits.
     {"on":"entry","op":"shield","id":88112,"group":88112,"rate":100,"ceiling":100,"turns":3},
+    {"on":"entry","op":"shield","id":88113,"group":88113,"basis":"defense","rate":1.5,"ceiling":2,"turns":3},
+    {"on":"entry","op":"shield","id":88114,"group":88114,"basis":"defense","rate":3,"ceiling":4,"turns":3},
+    {"on":"cast","op":"scaleHit","basis":"selfMaxHp","rate":0.15,"when":{"extra":False}},
     {"on":"beforeAction","op":"tag","tag":"probe"},
     {"on":"beforeAction","op":"temporary","modifiers":{"attack":0.01},"when":{"tag":"probe"}},
     {"on":"entry","op":"resource","resource":"ticket","amount":1,"cap":2},
@@ -98,6 +101,8 @@ def run(n=0):
         state=lambda:js("__re1999Test.getLocalState()")
         before=state()
         m=before["mechanics"]
+        shields={item["id"]:item["value"] for item in m["timed"] if item.get("shield")}
+        assert shields[88113]>0 and shields[88114]==2*shields[88113],shields
         if n:
             assert any(entry["skill"]==ritual for entry in m["history"]),m.get("history")
             assert not any(card["skillId"]==ritual for card in before["battle"]["hand"])
@@ -126,7 +131,7 @@ end
         second=state()
         m=second["mechanics"]
         assert m["charges"]["ally-1"]["ticket"]==0
-        assert not {"actionAttributes","actionTags"} & set(m)
+        assert not {"actionAttributes","actionTags","hitBasis"} & set(m)
         assert m["packageState"]["entity/ally-1"]["called"]
         assert m["packageState"]["shared/ext_curve"]["follow"]
         assert m["packageState"]["shared/ext_curve"]["count"]==3

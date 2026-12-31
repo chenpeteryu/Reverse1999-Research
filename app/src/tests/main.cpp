@@ -348,6 +348,42 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 mechanics::Unit(w,"ally-2").exPoint=5;
                 const Action cast{"ally-2",30530131,"enemy-1",true};
                 const Action normal{"ally-1",30660111,"enemy-1",false};
+                {
+                    auto scene=w;
+                    auto& source=mechanics::Unit(scene,normal.actor);
+                    source.maxHp=12000;
+                    source.currentHp=6100;
+                    scene.mechanics["hp"][normal.actor]=6100.75;
+                    Events trace;
+                    mechanics::Recipes factors;
+                    factors.stat=[](const auto&,const auto&,const char* name) {
+                        return std::string(name)=="defense"?400.0:200.0;
+                    };
+                    factors.Bind(source.characterId,re1999::Json::parse(R"([
+                        {"on":"cast","op":"scaleHit","basis":"selfHp","rate":0.3},
+                        {"on":"cast","op":"shield","basis":"defense","rate":1.5,"ceilingBasis":"maxHp","ceiling":0.04,"id":9201,"group":9201,"turns":2},
+                        {"on":"cast","op":"shield","shared":true,"formula":{"defense":1,"mdefense":0.5},"rate":2,"poolCapBasis":"maxHp","poolCap":0.06,"id":9202,"group":9202,"turns":2}
+                    ])"),{});
+                    factors.Run("cast",{scene,trace},source,normal,9999);
+                    bool single=false,sharedPool=false;
+                    for (const auto& mark:scene.mechanics.at("timed")) {
+                        if (mark.at("id")==9201 && mark.at("value")==480) single=true;
+                        if (mark.at("id")==9202 && mark.at("value")==720) sharedPool=true;
+                    }
+                    Check(single && sharedPool,"defense, mixed shields and independent HP caps");
+                    rules->Resolve(scene,normal,0,trace);
+                    bool primary=false;
+                    for (const auto& ev:trace) if (ev.value("kind","")=="primary") {
+                        const auto& calc=ev.at("calculation");
+                        primary=calc.at("attack")==6100.75 && calc.at("rate")==0.3;
+                    }
+                    Check(primary && !scene.mechanics.contains("hitBasis"),"HP replaces attack only during this action");
+                    Check(mechanics::Recipes::UsesMissing({{"basis","selfMissing"}}),"missing HP healing cannot crit");
+                    bool invalid=false;
+                    try { factors.Bind(source.characterId,re1999::Json::parse(R"([{"on":"cast","op":"damage","basis":"typo","rate":1}])"),{}); }
+                    catch (const std::exception&) { invalid=true; }
+                    Check(invalid,"unknown basis rejected");
+                }
                 if (engine.Content().characters.contains("character.3135"))
                 {
                     auto branches=BuildWorldFromContent(engine.Content(),"stage.10805",{"character.3135"});

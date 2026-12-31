@@ -331,6 +331,9 @@ public:
         : LocalRulesBase(built.cards)
     {
         recipes_.Shared(content.sharedRules);
+        recipes_.stat=[this](const World& world,const EntityRuntime& unit,const char* key) {
+            return Effects(world,unit.entityId).Stat(units_.at(unit.characterId).stats,key);
+        };
         for (const auto& u : built.world.battle.entities)
         {
             const auto& c = content.characters.at(u.characterId);
@@ -649,28 +652,10 @@ public:
                 continue;
             }
             const auto hp=Hp(w,target);
-            double amount=row.value("flat",0.0);
-            const auto terms=row.value("formula",Json::object());
-            for (const auto& [key,rate]:terms.items()) {
-                double value=0;
-                if (key=="attack" || key=="defense" || key=="mdefense") value=out.Stat(stats,key.c_str());
-                else if (key=="maxHp") value=static_cast<double>(owner.maxHp);
-                else if (key=="targetMaxHp") value=static_cast<double>(target.maxHp);
-                else if (key=="missing") value=static_cast<double>(target.maxHp)-hp;
-                else if (key=="hp") value=hp;
-                else if (key=="gauge") value=static_cast<double>(owner.exPoint);
-                else if (key=="power") value=Eureka(owner);
-                else if (key=="lost") value=item.at("lost").get<double>();
-                else if (key.starts_with("resource.")) {
-                    const auto pool=row.value("scope","self")=="team"?owner.team:from;
-                    if (d.contains("charges") && d.at("charges").contains(pool))
-                        value=d.at("charges").at(pool).value(key.substr(9),0.0);
-                } else throw std::runtime_error("INVALID_FORMULA");
-                amount+=value*rate.get<double>();
-            }
-            amount=std::max(0.0,amount);
+            const double input=recipes_.Scale(w,owner,target,row,0,item.at("lost").get<double>());
+            const double amount=std::max(0.0,row.value("flat",0.0)+input*row.value("rate",1.0));
             if (op=="heal" || op=="lifesteal") {
-                const bool canCrit=op=="heal" && !terms.contains("missing") && row.value("critical",true);
+                const bool canCrit=op=="heal" && !mechanics::Recipes::UsesMissing(row) && row.value("critical",true);
                 if (canCrit && !d.contains("healRoll")) d["healRoll"]=std::generate_canonical<double,53>(w.random);
                 const bool crit=canCrit && d.at("healRoll").get<double>()<stats.value("crit",0.0)/1000+stats.value("technic",0.0)/3000+
                         out.Get("crit")+out.Get("healCrit")+TeamCrit(w,owner);
@@ -1062,6 +1047,15 @@ public:
             hit.attack = panel;
             hit.defense = in.Stat(def,mental ? "mdefense" : "defense");
             hit.rate = shared ? 0.0 : rates_.at(skill);
+            const auto scale=[&](const char* part) {
+                if (shared || !data.contains("hitBasis") || !data.at("hitBasis").contains(a.actor)) return;
+                const auto& parts=data.at("hitBasis").at(a.actor);
+                if (!parts.contains(part)) return;
+                const auto& spec=parts.at(part);
+                hit.attack=std::max(0.0,recipes_.Scale(w,actor,victim,spec,panel)+spec.value("flat",0.0));
+                hit.rate=spec.value("rate",hit.rate);
+            };
+            scale("primary");
             hit.defenseDown=std::min(1.0,in.Get(mental?"mentalDown":"realityDown"));
             hit.penetration=std::min(1.0,out.Get("penetration"));
             hit.power=out.Power(a.ultimate,a.payload.value("extraAction",false) || skill==follow || shared!=nullptr);
@@ -1110,6 +1104,8 @@ public:
                 // Same target even if the main hit already consumed all HP.
                 hit.genesis = true;
                 hit.rate = skill == follow ? rates_.at(follow)/3 : skill % 10 == 3 ? 1.00 : skill % 10 == 2 ? 0.60 : 0.40;
+                hit.attack=panel;
+                scale("additional");
                 hit.genesisBonus = (amplify ? 1.0 : 0)+out.Get("genesis")-in.Get("genesisReduction");
                 hit.finalFactor=data.value("additionalScale",1.0);
                 Deal(w,events,strike,hit,"genesis","additional",crit,shared!=nullptr,false);
@@ -1176,7 +1172,7 @@ public:
     {
         struct ScopedAction {
             Json& state;
-            ~ScopedAction() { state.erase("actionAttributes"); state.erase("actionTags"); state.erase("additionalScale"); state.erase("hitScale"); }
+            ~ScopedAction() { state.erase("hitBasis"); state.erase("actionAttributes"); state.erase("actionTags"); state.erase("additionalScale"); state.erase("hitScale"); }
         } cleanup{w.mechanics};
         const auto signalStart=events.size();
         w.mechanics.erase("healRoll");

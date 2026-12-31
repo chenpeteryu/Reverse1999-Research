@@ -1,3 +1,10 @@
+## R128 倍率与取值来源
+
+- app/src/engine/include/re1999/mechanics/recipes.hpp 集中校验 basis 与 formula，区分自己与目标，支持混合系数、个人盾和共享盾上限独立引用，脚本试算复用同一取值器。
+- app/src/engine/src/stage10805.cpp 提供包含临时修正的实际属性，对每个目标分别计算主段与附加段输入，复用到治疗、生命损失、吸血和本源伤害。行动结束清理取值声明。
+- app/src/tests/main.cpp 检查小数生命、双防、护盾上限和非法来源。scripts/test_package_logic.py 在隔离环境比较同一防御面板的两种护盾倍率，验证战后无规则残留。
+- 项目说明.md、docs/接口说明.md、docs/角色机制开发入口.md 链接 docs/R128_倍率与取值来源.md。docs/examples/R128/mechanics.example.json 为独立示例。正式目录更新 exe 和增量说明，未改角色包或共享机制配置。
+
 ## R127 方案 1 通用机制增量
 
 按 work/R120-Mechanisms/R125-classification/方案1通用机制.csv 的 20 类复核。R126 SDK 保留，方案 2、3 的包和角色内容留给角色 Agent。

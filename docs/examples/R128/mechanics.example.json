@@ -1,0 +1,70 @@
+{
+  "format": "battle-rules-v1",
+  "rules": [
+    {
+      "on": "cast",
+      "op": "scaleHit",
+      "skill": 101,
+      "basis": "selfMaxHp",
+      "rate": 0.3
+    },
+    {
+      "on": "cast",
+      "op": "scaleHit",
+      "skill": 102,
+      "basis": "selfHp",
+      "when": {
+        "status": {
+          "buffId": 7001
+        }
+      }
+    },
+    {
+      "on": "cast",
+      "op": "shield",
+      "skill": 103,
+      "target": "team",
+      "id": 7002,
+      "group": 7002,
+      "turns": 2,
+      "basis": "defense",
+      "rate": 1.5,
+      "ceilingBasis": "selfMaxHp",
+      "ceiling": 0.25
+    },
+    {
+      "on": "cast",
+      "op": "shield",
+      "skill": 104,
+      "shared": true,
+      "id": 7003,
+      "group": 7003,
+      "turns": 2,
+      "formula": {
+        "defense": 0.5,
+        "mdefense": 0.5
+      },
+      "rate": 2,
+      "poolCapBasis": "selfMaxHp",
+      "poolCap": 0.4
+    },
+    {
+      "on": "cast",
+      "op": "heal",
+      "skill": 105,
+      "target": "target",
+      "basis": "targetMissing",
+      "rate": 0.2
+    },
+    {
+      "on": "cast",
+      "op": "damage",
+      "skill": 106,
+      "target": "target",
+      "formula": {
+        "selfMaxHp": 0.1,
+        "attack": 0.5
+      }
+    }
+  ]
+}

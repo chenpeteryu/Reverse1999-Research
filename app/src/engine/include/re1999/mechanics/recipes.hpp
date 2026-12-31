@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 #include <random>
 #include "resources.hpp"
 #include "glow.hpp"
@@ -18,6 +19,53 @@ class Recipes
     std::map<std::string,std::set<std::int64_t>> allowedSkills_;
     std::string counterPrefix_;
 public:
+    // The host supplies effective panel stats. Resolve against the actual world, including script trial copies.
+    std::function<double(const World&,const EntityRuntime&,const char*)> stat;
+    static bool ValidBasis(const std::string& key)
+    {
+        static const std::set<std::string> keys={"attack","defense","mdefense","targetAttack","targetDefense","targetMdefense",
+            "maxHp","selfMaxHp","targetMaxHp","selfHp","hp","targetHp","selfMissing","missing","targetMissing",
+            "shield","targetShield","gauge","power","lost"};
+        return keys.contains(key) || (key.starts_with("resource.") && key.size()>9);
+    }
+    static bool UsesMissing(const Json& row)
+    {
+        for (const auto* term:{"missing","selfMissing","targetMissing"})
+            if (row.value("basis","")==term || (row.contains("formula") && row.at("formula").contains(term))) return true;
+        return false;
+    }
+    double Basis(const World& w,const EntityRuntime& owner,const EntityRuntime& target,const Json& row,
+                 const std::string& key,double lost=0) const
+    {
+        const auto& d=w.mechanics;
+        const auto& unit=(key.starts_with("target") || key=="hp" || key=="missing")?target:owner;
+        if (key=="gauge") return static_cast<double>(owner.exPoint);
+        if (key=="power") return Eureka(owner);
+        if (key=="lost") return lost;
+        if (key=="shield" || key=="targetShield") return static_cast<double>(unit.shieldValue);
+        if (key=="maxHp" || key=="selfMaxHp" || key=="targetMaxHp") return static_cast<double>(unit.maxHp);
+        if (key=="selfHp" || key=="hp" || key=="targetHp" || key=="selfMissing" || key=="missing" || key=="targetMissing") {
+            const double hp=d.contains("hp")?d.at("hp").value(unit.entityId,static_cast<double>(unit.currentHp)):static_cast<double>(unit.currentHp);
+            return key=="selfMissing" || key=="missing" || key=="targetMissing"?std::max(0.0,static_cast<double>(unit.maxHp)-hp):hp;
+        }
+        if (key.starts_with("resource.")) {
+            const auto pool=row.value("scope","self")=="team"?owner.team:owner.entityId;
+            return d.contains("charges") && d.at("charges").contains(pool)?d.at("charges").at(pool).value(key.substr(9),0.0):0;
+        }
+        if (!stat || !ValidBasis(key)) throw std::runtime_error("INVALID_FORMULA_BASIS");
+        return stat(w,unit,key=="targetAttack"?"attack":key=="targetDefense"?"defense":key=="targetMdefense"?"mdefense":key.c_str());
+    }
+    double Scale(const World& w,const EntityRuntime& owner,const EntityRuntime& target,const Json& row,
+                 double fallback,double lost=0) const
+    {
+        if (row.contains("basis")) return Basis(w,owner,target,row,row.at("basis").get<std::string>(),lost);
+        if (!row.contains("formula")) return fallback;
+        double sum=0;
+        for (const auto& [key,rate]:row.at("formula").items())
+            sum+=Basis(w,owner,target,row,key,lost)*rate.get<double>();
+        if (!std::isfinite(sum)) throw std::runtime_error("FORMULA_OVERFLOW");
+        return sum;
+    }
     void Shared(const Json& catalog) { shared_=catalog; }
     void Attach(const CharacterDef& c)
     {
@@ -123,7 +171,7 @@ public:
     {
         static const std::set<std::string> signals={"allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction"};
-        static const std::set<std::string> ops={"tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
+        static const std::set<std::string> ops={"scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
             "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","burn"};
         for (const auto& row:rows)
         {
@@ -197,12 +245,29 @@ public:
                 throw std::runtime_error("INVALID_DIRECT_SKILL");
             if (op=="settleDot" && ((row.at("resource")!="burn" && row.at("resource")!="halo") ||
                 !row.at("rate").is_number() || row.at("rate")<0)) throw std::runtime_error("INVALID_DOT");
+            const bool scalable=op=="scaleHit" || op=="shield" || op=="heal" || op=="damage" || op=="hpLoss" || op=="lifesteal";
+            if (op=="scaleHit" && ((row.at("on")!="cast" && row.at("on")!="beforeAction") ||
+                (!row.contains("basis") && !row.contains("formula")) ||
+                (row.contains("part") && row.at("part")!="primary" && row.at("part")!="additional" && row.at("part")!="both")))
+                throw std::runtime_error("INVALID_HIT_BASIS");
+            if (row.contains("basis") && (!scalable || row.contains("formula"))) throw std::runtime_error("AMBIGUOUS_BASIS");
+            if (scalable && ((row.contains("rate") && (!row.at("rate").is_number() || row.at("rate")<0)) ||
+                (row.contains("flat") && !row.at("flat").is_number()))) throw std::runtime_error("INVALID_SCALE");
+            if (op=="shield" && !row.value("shared",false) && row.at("ceiling").get<double>()<=0)
+                throw std::runtime_error("INVALID_SHIELD_CEILING");
+            const auto checkTerm=[&](const std::string& term){
+                if (!ValidBasis(term) || (op=="scaleHit" && term=="lost") ||
+                    (op=="shield" && row.value("shared",false) && (term.starts_with("target") || term=="hp" || term=="missing")))
+                    throw std::runtime_error("INVALID_FORMULA");
+            };
+            for (const auto* field:{"basis","ceilingBasis","poolCapBasis"})
+                if (row.contains(field)) checkTerm(row.at(field).get<std::string>());
             if (row.contains("formula")) {
                 if (!row.at("formula").is_object()) throw std::runtime_error("INVALID_FORMULA");
-                const std::set<std::string> keys={"attack","defense","mdefense","maxHp","targetMaxHp","missing","hp","gauge","power","lost"};
-                for (const auto& [term,rate]:row.at("formula").items())
-                    if ((!keys.contains(term) && !term.starts_with("resource.")) || !rate.is_number())
-                        throw std::runtime_error("INVALID_FORMULA");
+                for (const auto& [term,rate]:row.at("formula").items()) {
+                    checkTerm(term);
+                    if (!rate.is_number()) throw std::runtime_error("INVALID_FORMULA");
+                }
             }
             if (op=="shield" && row.value("shared",false) && row.at("poolCap").get<double>()<=0)
                 throw std::runtime_error("INVALID_POOL_CAP");
@@ -556,6 +621,11 @@ public:
                     if (std::find(card.enchants.begin(),card.enchants.end(),tag)==card.enchants.end()) card.enchants.push_back(tag);
                 }
             }
+            else if (op=="scaleHit") {
+                const auto part=row.value("part","primary");
+                if (part!="additional") data["hitBasis"][id]["primary"]=row;
+                if (part!="primary") data["hitBasis"][id]["additional"]=row;
+            }
             else if (op=="modifyHit") {
                 const auto part=row.value("part","primary");
                 if (part=="primary" || part=="both") data["hitScale"]=data.value("hitScale",1.0)*row.at("factor").get<double>();
@@ -567,8 +637,12 @@ public:
                 pending=(pending.is_null()?0:pending.get<int>())+row.at("amount").get<int>();
             }
             else if (op=="shield" && row.value("shared",false)) {
-                const auto value=power*row.at("rate").get<double>()*std::max(0.0,1+outgoing);
-                if (value>0) Shields::Shared(ctx,grant,owner,row,value);
+                const double lost=damage?damage->hpLoss:0;
+                const auto value=(Scale(w,owner,owner,row,power,lost)*row.value("rate",1.0)+row.value("flat",0.0))*std::max(0.0,1+outgoing);
+                auto spec=row;
+                if (row.contains("poolCapBasis")) spec["poolCap"]=row.at("poolCap").get<double>()*
+                    Basis(w,owner,owner,row,row.at("poolCapBasis").get<std::string>(),lost);
+                if (value>0 && spec.at("poolCap")>0) Shields::Shared(ctx,grant,owner,spec,value);
             }
             else if (op=="bank") data["bankLimit"][id]=row.at("cap");
             else if (op=="gain") Moxie::Gain(w,owner,row.at("limit").get<int>());
@@ -612,7 +686,7 @@ public:
                 if (op=="temporary") {
                     auto& mods=data["actionAttributes"][to];
                     if (mods.is_null()) mods=Json::object();
-                    for (const auto& [stat,val]:row.at("modifiers").items()) mods[stat]=mods.value(stat,0.0)+val.get<double>();
+                    for (const auto& [attribute,val]:row.at("modifiers").items()) mods[attribute]=mods.value(attribute,0.0)+val.get<double>();
                 }
                 if (op=="move" && Active(target)) {
                     const int dest=row.at("position").get<int>();
@@ -682,15 +756,18 @@ public:
                     data["effectQueue"].push_back({{"owner",id},{"target",to},{"skill",action.skill},{"rule",row},
                         {"lost",damage?damage->hpLoss:0.0}});
                 if (op!="shield") continue;
-                const double factor=row.at("rate").get<double>()+(spent?chance*row.value("critScale",0.0):0);
-                const double base=factor*power;
+                const double lost=damage?damage->hpLoss:0;
+                const double input=Scale(w,owner,target,row,power,lost);
+                const double cap=row.contains("ceilingBasis")?Basis(w,owner,target,row,row.at("ceilingBasis").get<std::string>(),lost):input;
+                const double factor=row.value("rate",1.0)+(spent?chance*row.value("critScale",0.0):0);
+                const double base=factor*input+row.value("flat",0.0);
                 const auto bonus=std::max(0.0,1+outgoing);
                 const auto incoming=std::max(0.0,1+(received?received(to):0));
                 const auto amount=base*bonus*incoming;
-                if (amount<=0) continue;
+                if (amount<=0 || cap<=0) continue;
                 Shields::Grant(ctx,grant,target,row.at("id").get<int>(),row.at("group").get<int>(),
-                    row.at("turns").get<int>(),amount,power*row.at("ceiling").get<double>(),row.value("reduction",0.0));
-                ctx.events.back()["calculation"]={{"base",base},{"shield",bonus},{"received",incoming},{"amount",amount}};
+                    row.at("turns").get<int>(),amount,cap*row.at("ceiling").get<double>(),row.value("reduction",0.0));
+                ctx.events.back()["calculation"]={{"input",input},{"rate",factor},{"base",base},{"shield",bonus},{"received",incoming},{"amount",amount}};
             }
         }
         if (!counterPrefix_.empty()) return ran;
@@ -787,6 +864,7 @@ private:
                          !allowedSkills_.at(owner.characterId).contains(row.at(ref).get<std::int64_t>())))
                         throw std::runtime_error("UNKNOWN_PACKAGE_SKILL");
                 }
+                batch.stat=stat;
                 batch.Bind(owner.characterId,rows,{});
                 // Validate the complete set on a disposable copy before touching the live world.
                 World trial=w;
