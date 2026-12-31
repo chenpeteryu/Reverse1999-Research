@@ -515,6 +515,28 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                         emitted.clear();
                     }
                     {
+                        auto arenaDot=trial;
+                        auto& casterDot=arenaDot.battle.entities.front();
+                        auto& victimDot=mechanics::Unit(arenaDot,"enemy-1");
+                        mechanics::Recipes layerRules;
+                        layerRules.Bind(casterDot.characterId,re1999::Json::parse(R"([
+                            {"on":"beforeHit","op":"burn","target":"target","layers":9},
+                            {"on":"afterHit","op":"burn","target":"target","layers":25}
+                        ])"),{});
+                        arenaDot.mechanics.erase("mode");
+                        arenaDot.mechanics.erase("glow");
+                        const Action impact{casterDot.entityId,102,victimDot.entityId};
+                        layerRules.Run("beforeHit",{arenaDot,emitted},casterDot,impact,420);
+                        layerRules.Run("afterHit",{arenaDot,emitted},casterDot,impact,520);
+                        const auto& dot=arenaDot.mechanics.at("burn").at(victimDot.entityId);
+                        Check(dot.at("layers")==30 && dot.at("sources").back().at("attack")==520 &&
+                              emitted.back().at("added")==21 && emitted.back().at("overflow")==4 &&
+                              !arenaDot.mechanics.contains("glow"),"burn without glow and actual gain");
+                        mechanics::LayeredDot::Apply(arenaDot,{victimDot.entityId,103},casterDot,321,4,false);
+                        Check(arenaDot.mechanics.at("burn").at(casterDot.entityId).at("source")==victimDot.entityId,"enemy can burn allies");
+                        emitted.clear();
+                    }
+                    {
                         auto shieldWorld=trial;
                         auto twin=shieldWorld.battle.entities.front();
                         twin.entityId="test-shield-peer";
@@ -1158,7 +1180,7 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     Check(reacted.reactions.size()==1 && reacted.reactions.front().skill==701,"rule reused under different character, passive, skill and charge IDs");
                     arena.mechanics["halo"]["enemy-1"]={{"source","ally-1"},{"attack",100},{"layers",2}};
                     auto& victim=mechanics::Unit(arena,"enemy-1");
-                    mechanics::Glow::Apply(arena,{"ally-1",901},victim,200,2,true);
+                    mechanics::LayeredDot::Apply(arena,{"ally-1",901},victim,200,2,true);
                     shieldRules->End(arena,log);
                     const auto& residual=arena.mechanics.at("halo").at("enemy-1");
                     Check(residual.at("layers")==2 && residual.at("sources").size()==1 &&

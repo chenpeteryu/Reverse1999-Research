@@ -614,12 +614,31 @@ public:
                     if (kind=="consumed" || kind=="expired" || kind=="dispelled" || kind=="replaced")
                         recipes_.Run("buffRemoved",{w,events},u,trigger);
                 }
+                if (kind=="layersApplied") {
+                    auto& source=Unit(w,ev.at("actor").get<std::string>());
+                    Action trigger{source.entityId,ev.at("skill").get<int>(),ev.at("target").get<std::string>(),false,ev};
+                    trigger.payload["eventResource"]=ev.at("resource");
+                    trigger.payload["extraAction"]=ev.at("extra");
+                    recipes_.Run("layersApplied",{w,events},source,trigger,ev.at("attack").get<double>());
+                    for (auto& peer:w.battle.entities)
+                        if (Active(peer) && peer.team==source.team && peer.entityId!=source.entityId)
+                            recipes_.Run("allyLayersApplied",{w,events},peer,trigger,recipes_.stat(w,peer,"attack"));
+                }
                 if ((kind=="objectTick" || kind=="objectRemoved" || kind=="resourceChanged" || kind=="resourceSpent") &&
                     ev.contains("actor") && ev.contains("resource")) {
                     auto& u=Unit(w,ev.at("actor").get<std::string>());
                     Action trigger{u.entityId,0,u.entityId,false,{{"eventResource",ev.at("resource")}}};
-                    if (kind=="resourceChanged") trigger.payload["delta"]=ev.at("after").get<double>()-ev.at("before").get<double>();
+                    if (kind=="resourceChanged") {
+                        trigger.payload["before"]=ev.at("before");
+                        trigger.payload["after"]=ev.at("after");
+                        trigger.payload["overflow"]=ev.value("overflow",0LL);
+                        trigger.payload["delta"]=ev.at("after").get<double>()-ev.at("before").get<double>();
+                    }
                     recipes_.Run(kind,{w,events},u,trigger);
+                    if (kind=="resourceChanged" && ev.at("before")!=ev.at("after"))
+                        for (auto& peer:w.battle.entities)
+                            if (Active(peer) && peer.team==u.team && peer.entityId!=u.entityId)
+                                recipes_.Run("allyResourceChanged",{w,events},peer,trigger,recipes_.stat(w,peer,"attack"));
                     if (ev.value("overflow",0LL)>0) recipes_.Run("overflow",{w,events},u,trigger);
                     if (kind=="resourceChanged" && ev.at("before")>ev.at("after"))
                         recipes_.Run("resourceSpent",{w,events},u,trigger);
@@ -998,7 +1017,11 @@ public:
         Modules::AfterDamage({w,events},result);
         if (lost>0) mechanics::Buffs::Trigger({w,events},target.entityId,"damaged");
         recipes_.Run("afterDamage",{w,events},actor,strike,0,0,0,{},"",&result);
-        recipes_.Run("afterHit",{w,events},actor,strike,0,0,0,{},"",&result);
+        recipes_.Run("afterHit",{w,events},actor,strike,strike.payload.value("sourcePanel",recipes_.stat(w,actor,"attack")),0,0,{},"",&result);
+        if (kind=="primary")
+            for (auto& peer:w.battle.entities)
+                if (Active(peer) && peer.team==actor.team && peer.entityId!=actor.entityId)
+                    recipes_.Run("allyHit",{w,events},peer,strike,recipes_.stat(w,peer,"attack"),0,0,{},"",&result);
         recipes_.Run("receivedDamage",{w,events},target,strike,0,0,0,{},"",&result);
     }
 
@@ -1029,6 +1052,11 @@ public:
         for (const auto& target : targets)
         {
             auto& victim = Unit(w, target);
+            auto strike=a;
+            strike.target=target;
+            strike.payload["targetCount"]=targets.size();
+            strike.payload["hitFamily"]=mental?2:1;
+            recipes_.Run("beforeHit",{w,events},actor,strike,shared?atk.at("attack").get<double>():out.Stat(atk,"attack"));
             const auto& def=units_.at(victim.characterId).stats;
             const auto in=Effects(w,target);
             const bool advantage=!shared && Attributes::Advantage(actor.career,victim.career);
@@ -1089,9 +1117,7 @@ public:
             hit.critical = std::max(0.0,critFactor);
 
             Modules::OnHit(w,a,victim,panel);
-            auto strike=a;
-            strike.target=id;
-            strike.payload["targetCount"]=targets.size();
+            strike.payload["sourcePanel"]=panel;
             recipes_.Run("hit",{w,events},actor,strike,panel);
             hit.finalFactor*=data.value("hitScale",1.0);
             std::vector<std::pair<int,double>> counters;

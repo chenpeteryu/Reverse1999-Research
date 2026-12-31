@@ -1,3 +1,9 @@
+## R129 第七批通用事件与燃烧解耦
+
+- app/src/engine/include/re1999/mechanics/glow.hpp 分离层数写入和余晖观察。recipes.hpp 增加规则信号、原位时长调整、单位状态与命中字段。app/src/engine/src/stage10805.cpp 传递来源面板、攻击前时点、队友命中及实际资源变化。
+- app/src/tests/main.cpp 检查双向燃烧和溢出。scripts/test_package_logic.py 验证前后命中、原位延长及通知。核心和后台通过。正式目录只更新 exe 与接口说明，未安装候选。
+- 项目说明.md、docs/接口说明.md、docs/角色机制开发入口.md 链接 docs/R129_燃烧与队友事件.md。复跑 W7 观察器 150 组并补测无余晖 36 组，具体覆盖范围见回执。角色算法、原版证据和前六批其他缺口未合并。
+
 ## R128 倍率与取值来源
 
 - app/src/engine/include/re1999/mechanics/recipes.hpp 集中校验 basis 与 formula，区分自己与目标，支持混合系数、个人盾和共享盾上限独立引用，脚本试算复用同一取值器。

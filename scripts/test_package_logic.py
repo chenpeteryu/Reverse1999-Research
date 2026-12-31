@@ -58,6 +58,10 @@ config["rules"].extend([
     {"on":"afterAction","op":"invoke","method":"offer","perRound":1,"when":{"extra":False,"round":1}},
     # Keep the single synthetic tester alive regardless of random enemy crits.
     {"on":"entry","op":"shield","id":88112,"group":88112,"rate":100,"ceiling":100,"turns":3},
+    {"on":"beforeHit","op":"burn","target":"target","layers":2,"perRound":1},
+    {"on":"afterHit","op":"burn","target":"target","layers":4,"when":{"damageKind":"primary"},"perRound":1},
+    {"on":"layersApplied","op":"resource","resource":"layerNotice","amount":1,"cap":10,"when":{"minAdded":1,"eventResource":"burn"}},
+    {"on":"beforeHit","op":"adjustDuration","buffId":88113,"delta":1,"perRound":1},
     {"on":"entry","op":"shield","id":88113,"group":88113,"basis":"defense","rate":1.5,"ceiling":2,"turns":3},
     {"on":"entry","op":"shield","id":88114,"group":88114,"basis":"defense","rate":3,"ceiling":4,"turns":3},
     {"on":"cast","op":"scaleHit","basis":"selfMaxHp","rate":0.15,"when":{"extra":False}},
@@ -131,6 +135,13 @@ end
         second=state()
         m=second["mechanics"]
         assert m["charges"]["ally-1"]["ticket"]==0
+        assert m["charges"]["ally-1"]["layerNotice"]==2
+        assert sum(v["layers"] for v in m["burn"].values())==6
+        assert all(b["attack"]>0 for v in m["burn"].values() for b in v["sources"])
+        initialMark=next(v for v in before["mechanics"]["timed"] if v["id"]==88113)
+        extended=next(v for v in m["timed"] if v.get("instance")==initialMark["instance"])
+        assert extended["left"]==initialMark["left"]+1
+        print("beforeHit, afterHit, layer notifications and in-place extension passed",flush=True)
         assert not {"actionAttributes","actionTags","hitBasis"} & set(m)
         assert m["packageState"]["entity/ally-1"]["called"]
         assert m["packageState"]["shared/ext_curve"]["follow"]

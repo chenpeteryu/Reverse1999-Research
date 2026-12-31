@@ -126,6 +126,7 @@ public:
         for (const auto& [name,v]:condition.items())
         {
             if ((name=="tag" || name=="eventFeature") && (name=="tag"?v.is_string():v.is_number_integer())) continue;
+            if ((name=="minAdded" || name=="damageFamily" || name=="hitFamily") && v.is_number_integer() && v>=0) continue;
             if (name=="targetCount" && v.is_number_integer() && v>0) continue;
             if (name=="compare" && v.is_object() && v.at("value").is_number()) {
                 static const std::set<std::string> fields={"round","gauge","power","position","hpRatio","resource","portrait","actions","delta"};
@@ -169,9 +170,9 @@ public:
 
     void Bind(const std::string& key,const Json& rows,const Passives& passives)
     {
-        static const std::set<std::string> signals={"allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
+        static const std::set<std::string> signals={"beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction"};
-        static const std::set<std::string> ops={"scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
+        static const std::set<std::string> ops={"adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
             "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","burn"};
         for (const auto& row:rows)
         {
@@ -224,6 +225,9 @@ public:
             }
             if (op=="move" && (row.value("target","self")=="team" || row.value("target","self")=="enemies" || !row.at("position").is_number_integer() || row.at("position")<1 || row.at("position")>5))
                 throw std::runtime_error("INVALID_POSITION");
+            if (op=="adjustDuration" && ((!row.contains("instance") && !row.contains("buffId") && !row.contains("group")) ||
+                !row.at("delta").is_number_integer() || row.at("delta")==0 || row.at("delta")>100000 || row.at("delta")< -100000))
+                throw std::runtime_error("INVALID_DURATION_CHANGE");
             if (op=="consume" && ((!row.contains("group") && !row.contains("typeId") && !row.contains("buffId") && !row.contains("category")) ||
                 row.value("layers",1)<1)) throw std::runtime_error("INVALID_CONSUMPTION");
             if (op=="convert") {
@@ -338,6 +342,9 @@ public:
                 const auto list=name=="tag"?w.mechanics.value("actionTags",Json::array()):action.payload.value("eventFeatures",Json::array());
                 if (std::find(list.begin(),list.end(),value)==list.end()) return false;
             }
+            else if (name=="minAdded") { if (action.payload.value("added",-1)<value) return false; }
+            else if (name=="damageFamily") { if (w.mechanics.value("damageFamilies",Json::object()).value(owner.entityId,0)!=value) return false; }
+            else if (name=="hitFamily") { if (action.payload.value("hitFamily",-1)!=value) return false; }
             else if (name=="targetCount") { if (action.payload.value("targetCount",0)!=value) return false; }
             else if (name=="compare") {
                 const auto& d=w.mechanics;
@@ -743,8 +750,28 @@ public:
                             }
                     }
                 }
-                if ((op=="burn" || op=="halo") && Enabled(data,Glow::Id))
-                    Glow::Apply(w,signal=="hit"?action:grant,target,power,row.at("layers").get<int>(),op=="halo");
+                if (op=="adjustDuration" && data.contains("timed")) {
+                    std::vector<std::int64_t> matches;
+                    for (const auto& m:data.at("timed")) {
+                        if (m.at("target")!=to || !m.contains("instance") || m.value("left",0)<=0 ||
+                            (row.contains("instance") && m.at("instance")!=row.at("instance")) ||
+                            (row.contains("buffId") && m.at("id")!=row.at("buffId")) ||
+                            (row.contains("group") && m.value("buffGroup",0)!=row.at("group")) ||
+                            (row.value("mine",false) && m.value("source","")!=id)) continue;
+                        matches.push_back(m.at("instance").get<std::int64_t>());
+                    }
+                    for (auto instance:matches) Buffs::Adjust(ctx,instance,row.at("delta").get<int>());
+                }
+                if (op=="burn" || op=="halo") {
+                    const int requested=row.at("layers").get<int>();
+                    const double panel=power!=0 || !stat?power:stat(w,owner,"attack");
+                    const int added=LayeredDot::Apply(w,grant,target,panel,requested,op=="halo");
+                    if (added<0) continue;
+                    if (Enabled(data,Glow::Id)) Glow::Observe(w,owner,target,requested);
+                    ctx.events.push_back({{"type","layersApplied"},{"actor",id},{"target",to},{"resource",op},
+                        {"skill",grant.skill},{"requested",requested},{"added",added},{"overflow",requested-added},
+                        {"total",data.at(op).at(to).at("layers")},{"attack",panel},{"extra",action.payload.value("extraAction",false)}});
+                }
                 if ((op=="cleanse" || spent) && row.contains("categories"))
                 {
                     const auto types=row.at("categories").get<std::set<std::string>>();
@@ -824,11 +851,17 @@ private:
                     {"eventResource",action.payload.value("eventResource","")},{"eventBuff",action.payload.value("eventBuff",0)},
                     {"round",w.battle.round},{"ap",w.battle.actPoint},{"attack",power},{"crit",chance},
                     {"units",Json::array()},{"hand",Json::array()}};
+                for (const auto* keyName:{"requested","added","overflow","total","before","after","delta","targetCount","hitFamily"})
+                    if (action.payload.contains(keyName) && action.payload.at(keyName).is_number())
+                        context[keyName]=action.payload.at(keyName);
                 if (shared) context["provider"]=data.at("extensionSource").at(module);
                 if (damage) context["damage"]={{"amount",damage->amount},{"lost",damage->hpLoss},{"absorbed",damage->absorbed},
                     {"critical",damage->critical},{"kind",damage->kind},{"category",damage->category}};
                 for (const auto& u:w.battle.entities)
                     context["units"].push_back({{"id",u.entityId},{"team",u.team},{"position",u.position},{"active",Active(u)},
+                        {"damageFamily",data.value("damageFamilies",Json::object()).value(u.entityId,0)},
+                        {"burn",data.contains("burn") && data.at("burn").contains(u.entityId)?data.at("burn").at(u.entityId).value("layers",0):0},
+                        {"halo",data.contains("halo") && data.at("halo").contains(u.entityId)?data.at("halo").at(u.entityId).value("layers",0):0},
                         {"hp",u.currentHp},{"maxHp",u.maxHp},{"shield",u.shieldValue},{"gauge",u.exPoint},{"power",Eureka(u)}});
                 for (const auto& card:w.battle.hand)
                     context["hand"].push_back({{"actor",card.uid},{"skill",card.skillId}});
