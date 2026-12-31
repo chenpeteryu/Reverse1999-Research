@@ -18,7 +18,9 @@ struct LayeredDot
         // Only effective layers acquire ownership. Attempts still feed the team resource below.
         if (old && !status.contains("sources"))
             status["sources"]=Json::array({status});
-        const int added=std::min(layers,30-old);
+        const int limit=d.contains("layerLimits") && d.at("layerLimits").contains(target.entityId)?
+            d.at("layerLimits").at(target.entityId).value(halo?"halo":"burn",30):30;
+        const int added=std::min(layers,std::max(0,limit-old));
         if (added>0) status["sources"].push_back({{"source",action.actor},{"attack",panel},{"skill",action.skill},{"layers",added}});
         status["layers"]=old+added;
         return added;

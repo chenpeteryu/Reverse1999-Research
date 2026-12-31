@@ -1,3 +1,11 @@
+## R130 历批主线请求合并
+
+- app/src/engine/include/re1999/battle_session.hpp 与 src/battle_session.cpp 增加回合末行动恢复点，防止重复结算。
+- app/src/engine/src/stage10805.cpp 统一动态激情、分段攻击、生命与实扣通知、退场和伤害追踪。
+- app/src/engine/include/re1999/mechanics/recipes.hpp、resources.hpp、buffs.hpp、glow.hpp 提供队伍转移、护盾、持续状态、免疫和分单位容量。
+- app/src/tests/main.cpp、battle_session_tests.cpp 与 scripts/test_package_logic.py 增加核心及后台测试。正式版仅更新 exe 和接口回执。核心和后台通过，单人、双人及 145 人加载通过。
+- 项目说明.md、docs/接口说明.md、docs/角色机制开发入口.md 链接 docs/R130_主线接口与历批回执.md，按批列出覆盖范围和剩余工作。未安装角色候选包。
+
 ## R129 第七批通用事件与燃烧解耦
 
 - app/src/engine/include/re1999/mechanics/glow.hpp 分离层数写入和余晖观察。recipes.hpp 增加规则信号、原位时长调整、单位状态与命中字段。app/src/engine/src/stage10805.cpp 传递来源面板、攻击前时点、队友命中及实际资源变化。

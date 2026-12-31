@@ -207,7 +207,7 @@ void PublishActionArea(Frame& frame)
     const bool ally=frame.phase==Phase::Allies;
     const auto& queue=ally ? frame.allies : frame.enemies;
     auto& area=world.mechanics["actionArea"];
-    area={{"cursor",frame.cursor},{"side",frame.opening?"opening":ally?"ally":"enemy"},
+    area={{"cursor",frame.cursor},{"side",frame.closing?"closing":frame.opening?"opening":ally?"ally":"enemy"},
           {"actions",Json::array()},{"pending",Json::array()}};
     world.actionCards.clear();
     for (const auto& item:queue)
@@ -296,7 +296,7 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
     }
     // Optional decision point after the complete ally queue (including reactions).
     // Ordinary follow-ups never enter this path or alter AP.
-    if (ally && !frame.opening && world.mechanics.contains("pendingSelection")) {
+    if (ally && !frame.opening && !frame.closing && world.mechanics.contains("pendingSelection")) {
         auto& data=world.mechanics;
         auto request=data.at("pendingSelection");
         data.erase("pendingSelection");
@@ -326,6 +326,7 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
     }
     if (ally) world.mechanics.erase("extraSelection");
     frame.cursor = 0;
+    if (frame.closing) { frame.phase=Phase::End; return; }
     if (frame.opening)
     {
         frame.opening=false;
@@ -407,12 +408,31 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
         Execute(frame, rules, events);
         break;
     case Phase::End:
-        ResetLedger(world);
-        rules.End(world, events);
-        RecordDamage(frame,events,0,0);
-        ReportKills(world,rules,events);
-        Settle(frame, rules, events);
-        if (CheckElimination(frame, events)) return;
+        if (!frame.closing) {
+            ResetLedger(world);
+            rules.End(world, events);
+            RecordDamage(frame,events,0,0);
+            ReportKills(world,rules,events);
+            Settle(frame, rules, events);
+            if (CheckElimination(frame, events)) return;
+            if (!world.reactions.empty()) {
+                Require(frame.insertedThisRound+world.reactions.size()<=64,"ACTION_CHAIN_LIMIT");
+                frame.allies.clear();
+                for (auto& action:world.reactions) if (Present(world,action.actor,"")) {
+                    action.payload["extraAction"]=true;
+                    frame.allies.push_back(std::move(action));
+                }
+                world.reactions.clear();
+                if (!frame.allies.empty()) {
+                    frame.insertedThisRound+=static_cast<unsigned>(frame.allies.size());
+                    frame.closing=true;
+                    frame.cursor=0;
+                    frame.phase=Phase::Allies;
+                    return;
+                }
+            }
+        }
+        frame.closing=false;
         Require(world.battle.round < INT_MAX, "ROUND_OVERFLOW");
         ++world.battle.round;
         world.actionCards.clear();

@@ -41,7 +41,9 @@ struct Shields
         const int group=row.at("group").get<int>();
         const auto pool=owner.team+"/"+std::to_string(group);
         for (const auto& mark:marks) if (mark.value("pool","")==pool) {
-            amount+=mark.at("value").get<double>();
+            const auto stack=row.value("stack","sum");
+            if (stack=="max") amount=std::max(amount,mark.at("value").get<double>());
+            else if (stack!="replace") amount+=mark.at("value").get<double>();
             break;
         }
         for (auto& unit:w.battle.entities) {
@@ -51,18 +53,20 @@ struct Shields
             auto& mark=marks.back();
             mark["shield"]=true;
             mark["pool"]=pool;
+            mark["controlUses"]=row.value("controlUses",0);
             mark["value"]=std::min(amount,row.at("poolCap").get<double>());
             ctx.events.back()["mark"]=mark;
             Absorb(w,unit,0);
         }
     }
     static void Grant(Context ctx,const Action& action,EntityRuntime& target,int id,int group,int turns,
-                      double amount,double ceiling,double reduction)
+                      double amount,double ceiling,double reduction,const std::string& stack="sum")
     {
         auto& marks=ctx.world.mechanics["timed"];
         for (const auto& mark:marks)
             if (mark.value("shield",false) && mark.at("target")==target.entityId && mark.at("buffGroup")==group)
-                amount+=mark.at("value").get<double>();
+                amount=stack=="max"?std::max(amount,mark.at("value").get<double>()):
+                       stack=="replace"?amount:amount+mark.at("value").get<double>();
         amount=std::min(amount,ceiling);
         if (amount<=0) return;
         Buffs::Apply(ctx,action,target,{{"id",id},{"group",group},{"turns",turns},{"negative",false},

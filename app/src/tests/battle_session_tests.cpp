@@ -242,6 +242,24 @@ void TestBattleSession(void (*check)(bool, const std::string&), bool exportTrace
     check(next(s).ok && s.State().world.battle.round == 21, "last round completed");
     check(next(s).ok && s.State().reason == "round-limit" && !next(s).ok, "limit before next start");
 
+    struct ClosingRules : Script {
+        void End(World& world, Events&) const override {
+            world.mechanics["ends"]=world.mechanics.value("ends",0)+1;
+            world.reactions.push_back({"A",1,"E",false,{{"autoTarget",true}}});
+        }
+    } closingRules;
+    Session closingMatch(Fixture(),77);
+    bool sawClosing=false;
+    for (int i=0;i<12 && closingMatch.State().world.battle.round==20;++i) {
+        const auto& frame=closingMatch.State();
+        if (frame.closing && frame.phase==Phase::Allies)
+            sawClosing=frame.allies.front().payload.value("extraAction",false);
+        const auto result=frame.phase==Phase::Select?closingMatch.Advance(closingRules,frame.revision,Json::array({1,1})):
+            closingMatch.Advance(closingRules,frame.revision);
+        if (!result.ok) break;
+    }
+    check(sawClosing && closingMatch.State().world.battle.round==21 &&
+          closingMatch.State().world.mechanics.value("ends",0)==1,"round-end queue resumes without another end tick");
     Session fight(Fixture(), 77);
     check(next(fight).ok && fight.Advance(script, 1, Json::array({4,4})).ok, "two planned hits");
     check(next(fight).ok && fight.State().world.battle.entities.back().position == 1 &&

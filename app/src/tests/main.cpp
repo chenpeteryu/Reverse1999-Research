@@ -361,6 +361,9 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     };
                     factors.Bind(source.characterId,re1999::Json::parse(R"([
                         {"on":"cast","op":"scaleHit","basis":"selfHp","rate":0.3},
+                        {"on":"cast","op":"segment","kind":"reality","segmentId":"extra","formula":{"selfMaxHp":0.1},"rate":1},
+                        {"on":"cast","op":"segment","kind":"mental","segmentId":"extra2","basis":"defense","rate":2},
+                        {"on":"cast","op":"segment","kind":"genesis","segmentId":"extra3","basis":"maxHp","rate":0.1,"critical":true},
                         {"on":"cast","op":"shield","basis":"defense","rate":1.5,"ceilingBasis":"maxHp","ceiling":0.04,"id":9201,"group":9201,"turns":2},
                         {"on":"cast","op":"shield","shared":true,"formula":{"defense":1,"mdefense":0.5},"rate":2,"poolCapBasis":"maxHp","poolCap":0.06,"id":9202,"group":9202,"turns":2}
                     ])"),{});
@@ -372,6 +375,13 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     }
                     Check(single && sharedPool,"defense, mixed shields and independent HP caps");
                     rules->Resolve(scene,normal,0,trace);
+                    int segments=0;
+                    for (const auto& event:trace) if (event.value("kind","")=="segment") {
+                        ++segments;
+                        if (event.at("segmentId")=="extra")
+                            Check(event.at("calculation").at("attack")==1200,"independent pre-defense basis");
+                    }
+                    Check(segments==3 && !scene.mechanics.contains("segments"),"three typed segments retire once");
                     bool primary=false;
                     for (const auto& ev:trace) if (ev.value("kind","")=="primary") {
                         const auto& calc=ev.at("calculation");
@@ -534,6 +544,18 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                               !arenaDot.mechanics.contains("glow"),"burn without glow and actual gain");
                         mechanics::LayeredDot::Apply(arenaDot,{victimDot.entityId,103},casterDot,321,4,false);
                         Check(arenaDot.mechanics.at("burn").at(casterDot.entityId).at("source")==victimDot.entityId,"enemy can burn allies");
+                        mechanics::Recipes limits;
+                        limits.Bind(casterDot.characterId,re1999::Json::parse(R"([
+                            {"on":"entry","op":"layerLimit","resource":"burn","bonus":5},
+                            {"on":"entry","op":"resource","resource":"battery","amount":8,"cap":30},
+                            {"on":"entry","op":"transfer","from":"battery","resource":"field","direction":"deposit","cap":5,"amount":10},
+                            {"on":"entry","op":"transfer","from":"field","resource":"battery","direction":"withdraw","cap":30,"amount":2}
+                        ])"),{});
+                        limits.Run("entry",{arenaDot,emitted},casterDot,impact);
+                        auto& banks=arenaDot.mechanics.at("charges");
+                        Check(banks.at(casterDot.team).at("field")==3 && banks.at(casterDot.entityId).at("battery")==5,"transfer respects stock and capacity");
+                        Check(mechanics::LayeredDot::Apply(arenaDot,impact,casterDot,1,40,false)==31 &&
+                              mechanics::LayeredDot::Apply(arenaDot,impact,victimDot,1,40,false)==0,"layer limit follows recipient only");
                         emitted.clear();
                     }
                     {
@@ -544,7 +566,11 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                         auto& first=shieldWorld.battle.entities.front();
                         auto& second=shieldWorld.battle.entities.back();
                         mechanics::Shields::Shared({shieldWorld,emitted},{first.entityId,1},first,
-                            {{"id",81},{"group",81},{"turns",2},{"poolCap",120}},100);
+                            {{"id",81},{"group",81},{"turns",2},{"poolCap",120},{"controlUses",1}},100);
+                        const auto stun=re1999::Json::parse(R"({"id":711,"group":711,"turns":1,"negative":true,"category":"control","featureTypes":["Dizzy"],"modifiers":{}})");
+                        mechanics::Buffs::Apply({shieldWorld,emitted},{"enemy-1",11},first,stun);
+                        mechanics::Buffs::Apply({shieldWorld,emitted},{"enemy-1",11},second,stun);
+                        Check(!mechanics::Buffs::Has(shieldWorld,first,"Dizzy") && mechanics::Buffs::Has(shieldWorld,second,"Dizzy"),"one control immunity shared across shield holders");
                         mechanics::Shields::Absorb(shieldWorld,first,30);
                         Check(second.shieldValue==70,"shared shield tracks other allies");
                         mechanics::Shields::Absorb(shieldWorld,second,40);

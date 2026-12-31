@@ -58,6 +58,7 @@ struct Frame
     unsigned insertedThisRound = 0;
     bool pendingFollowUps = false;
     bool opening = false;
+    bool closing = false;
 };
 
 using Events = std::vector<Json>;

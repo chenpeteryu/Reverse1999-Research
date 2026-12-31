@@ -107,6 +107,20 @@ def run(n=0):
         m=before["mechanics"]
         shields={item["id"]:item["value"] for item in m["timed"] if item.get("shield")}
         assert shields[88113]>0 and shields[88114]==2*shields[88113],shields
+        if n==2:
+            assert not any(card["skillId"]==ritual for card in before["battle"]["hand"])
+            assert m["moxieLimits"]["ally-1"]==12
+            assert next(v["left"] for v in m["timed"] if v["id"]==77221)==3
+            click(".hand-card.local:enabled")
+            click("#btn-battle-submit:enabled")
+            wait("__re1999Test.getLocalState().battle.round===2 && __re1999Test.getState().localPhase==='select'")
+            m=state()["mechanics"]
+            closing=[x for x in m["history"] if x["skill"]==ritual and x["round"]==1]
+            assert len(closing)==1 and closing[0]["extra"],closing
+            assert m["charges"]["ally-1"]["paid"]==1
+            assert not any(v["id"]==77222 for v in m["timed"])
+            print("manual clock, immunity, dynamic limit, paid closing ritual and round transition passed",flush=True)
+            return
         if n:
             assert any(entry["skill"]==ritual for entry in m["history"]),m.get("history")
             assert not any(card["skillId"]==ritual for card in before["battle"]["hand"])
@@ -173,6 +187,16 @@ config["rules"].extend([
 config["gauge"]={"initial":2,"rituals":[{"skill":ritual,"threshold":2,"cost":1,"reset":True,"deal":"auto"}]}
 rules.write_text(json.dumps(config),encoding="utf8")
 run(1)
+config["rules"]=[r for r in config["rules"] if r.get("op") not in ("invoke","react")]
+config["rules"].extend([
+    {"on":"entry","op":"grant","buff":{"id":77221,"group":77221,"clock":"manual","turns":3,"negative":False,"immuneCategories":["ailment","weakening"],"modifiers":{}}},
+    {"on":"entry","op":"grant","buff":{"id":77222,"group":77222,"turns":4,"negative":True,"category":"ailment","modifiers":{"damage":-0.1}}},
+    {"on":"resourceChanged","op":"resource","amount":1,"cap":2,"resource":"paid","when":{"eventResource":"gauge","reason":"ritual"}}
+])
+config["gauge"]={"limit":7,"initial":5,"adjustments":[{"when":{"status":{"group":77221}},"limitDelta":5}],
+                 "rituals":[{"skill":ritual,"threshold":5,"cost":3,"deal":"roundEnd","minPlays":1}]}
+rules.write_text(json.dumps(config),encoding="utf8")
+run(2)
 # WebView2 releases its profile asynchronously after the host exits.
 for attempt in range(40):
     try:

@@ -31,8 +31,16 @@ struct BuffTable
     static bool Valid(const Json& row)
     {
         if (!row.is_object() || !row.contains("modifiers") || !row.at("modifiers").is_object() ||
-            (row.at("modifiers").empty() && !row.contains("featureTypes") && !row.contains("featureIds") &&
+            (row.at("modifiers").empty() && !row.contains("immuneCategories") && !row.contains("roundHeal") && !row.contains("onHitGenesis") && !row.contains("featureTypes") && !row.contains("featureIds") &&
              !row.contains("typeId") && !row.contains("rebound"))) return false;
+        if (row.contains("clock") && row.at("clock")!="round" && row.at("clock")!="manual") return false;
+        if (row.contains("immuneCategories")) {
+            if (!row.at("immuneCategories").is_array() || row.at("immuneCategories").empty()) return false;
+            for (const auto& kind:row.at("immuneCategories"))
+                if (kind!="ailment" && kind!="weakening" && kind!="control") return false;
+        }
+        for (const auto* key:{"roundHeal","onHitGenesis"})
+            if (row.contains(key) && (!row.at(key).is_number() || row.at(key)<=0)) return false;
         if (row.contains("featureIds") && (!row.at("featureIds").is_array() || row.at("featureIds").empty() ||
             !std::all_of(row.at("featureIds").begin(),row.at("featureIds").end(),
                 [](const Json& v){return v.is_number_integer();}))) return false;
@@ -84,7 +92,7 @@ struct BuffTable
         {
             static const std::set<std::string> allowed={"attack","defense","mdefense","crit","critResist",
                 "critDamage","critDefense","damage","reduction","penetration","spellPower","ritualPower",
-                "extraPower","genesis","genesisReduction","restraint","healing","healingReceived",
+                "singleDamage","groupDamage","ritualDamage","spellDamage","overflowToCritDamage","extraPower","genesis","genesisReduction","restraint","healing","healingReceived",
                 "shield","shieldReceived","finalDamage","finalReduction","power","taken"};
             if (!allowed.contains(key) || !value.is_number() || !std::isfinite(value.get<double>())) return false;
         }
@@ -186,9 +194,11 @@ struct Buffs
     {
         if (!ctx.world.mechanics.contains("timed")) return;
         auto& marks=ctx.world.mechanics.at("timed");
+        std::set<int> spentGroups;
         for (auto it=marks.begin();it!=marks.end();)
         {
             if (it->at("target")!=owner || it->value("trigger","")!=event) { ++it; continue; }
+            if (event=="attacked" && it->value("onePerHit",false) && !spentGroups.insert(it->value("buffGroup",0)).second) { ++it; continue; }
             const int n=it->value("count",0);
             if (n>0) (*it)["count"]=n-1;
             ctx.events.push_back({{"type","buffTriggered"},{"condition",event},{"mark",*it}});
@@ -238,10 +248,28 @@ struct Buffs
         if (marks.is_null()) marks=Json::array();
         const bool negative=row.at("negative").get<bool>();
         const auto category=row.value("category",negative?"weakening":"enhancement");
+        if (negative) for (const auto& mark:marks) {
+            if (mark.at("target")!=target.entityId || !mark.contains("immuneCategories")) continue;
+            const auto& categories=mark.at("immuneCategories");
+            if (std::find(categories.begin(),categories.end(),category)==categories.end()) continue;
+            ctx.events.push_back({{"type","immune"},{"source",action.actor},{"target",target.entityId},{"id",row.at("id")}});
+            return;
+        }
         if (category=="control" && Has(ctx.world,target,"ControlImmune"))
         {
             Trigger(ctx,target.entityId,"controlBlocked");
             ctx.events.push_back({{"type","immune"},{"source",action.actor},{"target",target.entityId},{"id",row.at("id")}});
+            return;
+        }
+        if (category=="control") for (const auto& mark:marks) {
+            if (mark.at("target")!=target.entityId || !mark.contains("pool") || mark.value("value",0.0)<=0 ||
+                mark.value("controlUses",0)<=0) continue;
+            const auto key=mark.at("pool").get<std::string>();
+            auto& uses=ctx.world.mechanics["poolImmunity"][key];
+            if (uses.is_null() || uses.at("round")!=ctx.world.battle.round) uses={{"round",ctx.world.battle.round},{"count",0}};
+            if (uses.at("count")>=mark.at("controlUses")) continue;
+            uses["count"]=uses.at("count").get<int>()+1;
+            ctx.events.push_back({{"type","immune"},{"source",action.actor},{"target",target.entityId},{"id",row.at("id")},{"pool",key},{"used",uses.at("count")}});
             return;
         }
         const int group=row.at("group").get<int>();
@@ -287,6 +315,9 @@ struct Buffs
             {"category",category},{"dispellable",row.value("dispellable",true)},
             {"featureIds",row.value("featureIds",Json::array())},{"featureTypes",row.value("featureTypes",Json::array())},{"typeId",row.value("typeId",Json())},{"rebound",row.value("rebound",0.0)},
             {"negative",negative},{"modifiers",row.at("modifiers")}});
+        for (const auto* key:{"clock","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
+            if (row.contains(key)) marks.back()[key]=row.at(key);
+        marks.back()["sourceSkill"]=action.skill;
         ctx.events.push_back({{"type","status"},{"mark",marks.back()}});
     }
 

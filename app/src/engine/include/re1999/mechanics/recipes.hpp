@@ -127,6 +127,7 @@ public:
         {
             if ((name=="tag" || name=="eventFeature") && (name=="tag"?v.is_string():v.is_number_integer())) continue;
             if ((name=="minAdded" || name=="damageFamily" || name=="hitFamily") && v.is_number_integer() && v>=0) continue;
+            if (name=="reason" && v.is_string()) continue;
             if (name=="targetCount" && v.is_number_integer() && v>0) continue;
             if (name=="compare" && v.is_object() && v.at("value").is_number()) {
                 static const std::set<std::string> fields={"round","gauge","power","position","hpRatio","resource","portrait","actions","delta"};
@@ -170,9 +171,9 @@ public:
 
     void Bind(const std::string& key,const Json& rows,const Passives& passives)
     {
-        static const std::set<std::string> signals={"beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
+        static const std::set<std::string> signals={"transfer","allyTransfer","enemyDeath","allyBeforeAction","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction"};
-        static const std::set<std::string> ops={"adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
+        static const std::set<std::string> ops={"layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
             "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","burn"};
         for (const auto& row:rows)
         {
@@ -183,6 +184,7 @@ public:
             if (!signals.contains(row.at("on").get<std::string>()) ||
                 !ops.contains(row.at("op").get<std::string>()) ||
                 (row.contains("buff") && !BuffTable::Valid(row.at("buff"))) ||
+                (row.contains("selectedBuff") && (!row.contains("buff") || !BuffTable::Valid(row.at("selectedBuff")))) ||
                 (row.at("on")=="spent" && row.contains("spend")))
                 throw std::runtime_error("INVALID_BATTLE_RECIPE");
             if (row.at("op")=="provider")
@@ -249,7 +251,30 @@ public:
                 throw std::runtime_error("INVALID_DIRECT_SKILL");
             if (op=="settleDot" && ((row.at("resource")!="burn" && row.at("resource")!="halo") ||
                 !row.at("rate").is_number() || row.at("rate")<0)) throw std::runtime_error("INVALID_DOT");
-            const bool scalable=op=="scaleHit" || op=="shield" || op=="heal" || op=="damage" || op=="hpLoss" || op=="lifesteal";
+            if (op=="layerLimit" && (row.at("on")!="entry" || (row.at("resource")!="burn" && row.at("resource")!="halo") ||
+                row.at("bonus").get<int>()<0 || row.at("bonus").get<int>()>970))
+                throw std::runtime_error("INVALID_LAYER_LIMIT");
+            if (op=="transfer") {
+                const auto from=row.at("from").get<std::string>(),to=row.at("resource").get<std::string>();
+                const auto dir=row.at("direction").get<std::string>();
+                if (from.empty() || to.empty() || from=="power" || from=="gauge" || to=="power" || to=="gauge" ||
+                    (dir!="deposit" && dir!="withdraw") || row.at("amount").get<int>()<1 || row.at("cap").get<int>()<1)
+                    throw std::runtime_error("INVALID_TRANSFER");
+            }
+            if (op=="segment") {
+                const auto kind=row.at("kind").get<std::string>();
+                if ((row.at("on")!="cast" && row.at("on")!="beforeAction") ||
+                    (kind!="mental" && kind!="reality" && kind!="genesis") ||
+                    !row.at("segmentId").is_string() || row.at("segmentId").empty() ||
+                    (row.contains("critical") && !row.at("critical").is_boolean()))
+                    throw std::runtime_error("INVALID_SEGMENT");
+            }
+            if (op=="eye" && (!row.at("amount").is_number_integer() || row.at("amount")< -15 || row.at("amount")>15))
+                throw std::runtime_error("INVALID_EYE_CHANGE");
+            if (op=="hpLoss") for (const auto* field:{"floorRatio","sourceMaxRatio"})
+                if (row.contains(field) && (!row.at(field).is_number() || row.at(field)<0 || row.at(field)>1))
+                    throw std::runtime_error("INVALID_LOSS_RATIO");
+            const bool scalable=op=="segment" || op=="scaleHit" || op=="shield" || op=="heal" || op=="damage" || op=="hpLoss" || op=="lifesteal";
             if (op=="scaleHit" && ((row.at("on")!="cast" && row.at("on")!="beforeAction") ||
                 (!row.contains("basis") && !row.contains("formula")) ||
                 (row.contains("part") && row.at("part")!="primary" && row.at("part")!="additional" && row.at("part")!="both")))
@@ -257,7 +282,7 @@ public:
             if (row.contains("basis") && (!scalable || row.contains("formula"))) throw std::runtime_error("AMBIGUOUS_BASIS");
             if (scalable && ((row.contains("rate") && (!row.at("rate").is_number() || row.at("rate")<0)) ||
                 (row.contains("flat") && !row.at("flat").is_number()))) throw std::runtime_error("INVALID_SCALE");
-            if (op=="shield" && !row.value("shared",false) && row.at("ceiling").get<double>()<=0)
+            if (op=="shield" && !row.value("shared",false) && row.contains("ceiling") && row.at("ceiling").get<double>()<=0)
                 throw std::runtime_error("INVALID_SHIELD_CEILING");
             const auto checkTerm=[&](const std::string& term){
                 if (!ValidBasis(term) || (op=="scaleHit" && term=="lost") ||
@@ -273,6 +298,9 @@ public:
                     if (!rate.is_number()) throw std::runtime_error("INVALID_FORMULA");
                 }
             }
+            if (op=="shield" && row.value("controlUses",0)<0) throw std::runtime_error("INVALID_CONTROL_USES");
+            if (op=="shield" && row.contains("stack") && row.at("stack")!="sum" && row.at("stack")!="max" && row.at("stack")!="replace")
+                throw std::runtime_error("INVALID_SHIELD_STACK");
             if (op=="shield" && row.value("shared",false) && row.at("poolCap").get<double>()<=0)
                 throw std::runtime_error("INVALID_POOL_CAP");
             if (op=="modifyHit" && ((row.at("on")!="beforeAction" && row.at("on")!="cast" && row.at("on")!="hit") ||
@@ -345,6 +373,7 @@ public:
             else if (name=="minAdded") { if (action.payload.value("added",-1)<value) return false; }
             else if (name=="damageFamily") { if (w.mechanics.value("damageFamilies",Json::object()).value(owner.entityId,0)!=value) return false; }
             else if (name=="hitFamily") { if (action.payload.value("hitFamily",-1)!=value) return false; }
+            else if (name=="reason") { if (action.payload.value("reason","")!=value.get<std::string>()) return false; }
             else if (name=="targetCount") { if (action.payload.value("targetCount",0)!=value) return false; }
             else if (name=="compare") {
                 const auto& d=w.mechanics;
@@ -580,12 +609,14 @@ public:
                 const int before=key=="gauge"?static_cast<int>(recipient.exPoint):bank.value(key,0);
                 const int cap=key=="gauge"?data.at("moxieLimits").at(recipientId).get<int>():row.at("cap").get<int>();
                 const auto requested=static_cast<std::int64_t>(before)+delta;
-                if (requested<0) continue;
-                const int after=static_cast<int>(std::min<std::int64_t>(requested,cap));
+                if (requested<0 && !row.value("upTo",false)) continue;
+                const int after=static_cast<int>(std::clamp<std::int64_t>(requested,0,cap));
+                if (delta<0 && before==after) continue;
                 if (key=="gauge") recipient.exPoint=after;
                 else bank[key]=after;
                 ctx.events.push_back({{"type","resourceChanged"},{"actor",recipientId},{"pool",pool},{"resource",key},
-                    {"before",before},{"after",after},{"overflow",std::max<std::int64_t>(requested-cap,0)}});
+                    {"before",before},{"after",after},{"reason",row.value("reason",delta<0?"reduction":"grant")},
+                    {"spent",std::max(0,before-after)},{"overflow",std::max<std::int64_t>(requested-cap,0)}});
             }
             else if (op=="summon" || op=="device" || op=="field" || op=="tool" || op=="removeObject")
             {
@@ -627,6 +658,41 @@ public:
                     const int tag=row.at("enchant").get<int>();
                     if (std::find(card.enchants.begin(),card.enchants.end(),tag)==card.enchants.end()) card.enchants.push_back(tag);
                 }
+            }
+            else if (op=="layerLimit") {
+                auto& limit=data["layerLimits"][id][key];
+                limit=std::min(1000,(limit.is_null()?30:limit.get<int>())+row.at("bonus").get<int>());
+            }
+            else if (op=="transfer") {
+                const auto source=row.at("from").get<std::string>();
+                const bool deposit=row.at("direction")=="deposit";
+                const auto& fromPool=deposit?id:owner.team;
+                const auto& toPool=deposit?owner.team:id;
+                auto& banks=data["charges"];
+                if (!banks.contains(fromPool)) continue;
+                const int stock=banks.at(fromPool).value(source,0);
+                const int before=banks.contains(toPool)?banks.at(toPool).value(key,0):0;
+                const int requested=row.at("amount").get<int>();
+                const int moved=std::min({stock,requested,row.at("cap").get<int>()-before});
+                if (moved<=0 || (moved<requested && row.value("exact",false))) continue;
+                banks[fromPool][source]=stock-moved;
+                banks[toPool][key]=before+moved;
+                ctx.events.push_back({{"type","transfer"},{"actor",id},{"resource",key},{"from",source},
+                    {"direction",row.at("direction")},{"requested",requested},{"added",moved},{"before",before},
+                    {"after",before+moved},{"remaining",stock-moved}});
+            }
+            else if (op=="eye") {
+                if (owner.team!="ally" || data.value("mode","")!="eye") continue;
+                const int before=data.value("eye",0);
+                const int after=std::clamp(before+row.at("amount").get<int>(),0,15);
+                if (before==after) continue;
+                data["eye"]=after;
+                ctx.events.push_back({{"type","resourceChanged"},{"actor",id},{"resource","eye"},{"before",before},{"after",after}});
+            }
+            else if (op=="segment") {
+                auto& list=data["segments"][id];
+                if (list.size()>=32) throw std::runtime_error("SEGMENT_LIMIT");
+                list.push_back(row);
             }
             else if (op=="scaleHit") {
                 const auto part=row.value("part","primary");
@@ -688,7 +754,9 @@ public:
                     if (target.entityId!=action.target) continue;
                 }
                 else if (!Active(target) || (side=="team"?target.team!=owner.team:
-                    side=="enemies"?target.team==owner.team:target.entityId!=id)) continue;
+                    side=="enemies"?target.team==owner.team:side=="all"?false:
+                    side=="actor"?target.entityId!=action.actor:target.entityId!=id)) continue;
+                if (row.contains("targetFamily") && data.value("damageFamilies",Json::object()).value(target.entityId,0)!=row.at("targetFamily")) continue;
                 const auto& to=target.entityId;
                 if (op=="temporary") {
                     auto& mods=data["actionAttributes"][to];
@@ -777,7 +845,8 @@ public:
                     const auto types=row.at("categories").get<std::set<std::string>>();
                     if (Buffs::PurifyKinds(ctx,to,id,row.value("kinds",1),types) && op=="cleanse") continue;
                 }
-                if (row.contains("buff")) Buffs::Apply(ctx,grant,target,row.at("buff"));
+                if (row.contains("buff")) Buffs::Apply(ctx,grant,target,
+                    row.contains("selectedBuff") && to==action.target?row.at("selectedBuff"):row.at("buff"));
                 if (op=="stripShield") Shields::Absorb(w,target,1e100);
                 if (op=="heal" || op=="damage" || op=="hpLoss" || op=="lifesteal" || op=="settleDot")
                     data["effectQueue"].push_back({{"owner",id},{"target",to},{"skill",action.skill},{"rule",row},
@@ -793,7 +862,8 @@ public:
                 const auto amount=base*bonus*incoming;
                 if (amount<=0 || cap<=0) continue;
                 Shields::Grant(ctx,grant,target,row.at("id").get<int>(),row.at("group").get<int>(),
-                    row.at("turns").get<int>(),amount,cap*row.at("ceiling").get<double>(),row.value("reduction",0.0));
+                    row.at("turns").get<int>(),amount,row.contains("ceiling")?cap*row.at("ceiling").get<double>():1e100,
+                    row.value("reduction",0.0),row.value("stack","sum"));
                 ctx.events.back()["calculation"]={{"input",input},{"rate",factor},{"base",base},{"shield",bonus},{"received",incoming},{"amount",amount}};
             }
         }
@@ -851,9 +921,29 @@ private:
                     {"eventResource",action.payload.value("eventResource","")},{"eventBuff",action.payload.value("eventBuff",0)},
                     {"round",w.battle.round},{"ap",w.battle.actPoint},{"attack",power},{"crit",chance},
                     {"units",Json::array()},{"hand",Json::array()}};
-                for (const auto* keyName:{"requested","added","overflow","total","before","after","delta","targetCount","hitFamily"})
+                for (const auto* keyName:{"requested","added","overflow","total","before","after","delta","targetCount","hitFamily","spent","rank","ritualSpent"})
                     if (action.payload.contains(keyName) && action.payload.at(keyName).is_number())
                         context[keyName]=action.payload.at(keyName);
+                context["reason"]=action.payload.value("reason","");
+                if (signal=="transfer" || signal=="allyTransfer") {
+                    context["direction"]=action.payload.at("direction");
+                    context["from"]=action.payload.at("from");
+                    context["remaining"]=action.payload.at("remaining");
+                }
+                if (damage && action.payload.contains("shields")) context["shields"]=action.payload.at("shields");
+                if (damage && action.payload.contains("segmentId")) context["segmentId"]=action.payload.at("segmentId");
+                context["eye"]=data.value("eye",0);
+                if (data.contains("history")) {
+                    context["history"]=Json::array();
+                    for (const auto& entry:data.at("history"))
+                        if (entry.at("round")==w.battle.round) context["history"].push_back(entry);
+                }
+                context["glow"]=data.value("glow",0.0);
+                context["bloodEarned"]=data.value("bloodEarned",0);
+                if (action.played) {
+                    context["original"]=action.played->skillId;
+                    context["enchants"]=action.played->enchants;
+                }
                 if (shared) context["provider"]=data.at("extensionSource").at(module);
                 if (damage) context["damage"]={{"amount",damage->amount},{"lost",damage->hpLoss},{"absorbed",damage->absorbed},
                     {"critical",damage->critical},{"kind",damage->kind},{"category",damage->category}};
@@ -865,7 +955,7 @@ private:
                         {"hp",u.currentHp},{"maxHp",u.maxHp},{"shield",u.shieldValue},{"gauge",u.exPoint},{"power",Eureka(u)}});
                 for (const auto& card:w.battle.hand)
                     context["hand"].push_back({{"actor",card.uid},{"skill",card.skillId}});
-                for (const auto* field:{"charges","timed","actionArea","objects","extraSelection","moxieLimits"})
+                for (const auto* field:{"charges","timed","actionArea","objects","extraSelection","moxieLimits","layerLimits"})
                     if (data.contains(field)) context[field]=data.at(field);
                 const auto result=packages::Execute(program,context,state);
                 if (result.contains("state")) {
