@@ -32,7 +32,7 @@ struct Extensions
                 const auto type=row.at("type").get<std::string>();
                 if (id.empty() || id.size()>48 || id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-")!=std::string::npos ||
                     file.parent_path().filename()!=id || !row.at("enabled").is_boolean() ||
-                    type!=(mechanics::Modules::Registered(id)?"mechanic":builtin.contains(id)?"builtin":"observer"))
+                    type!=((mechanics::Modules::Registered(id) || (id.starts_with("ext_") && row.value("format","")=="shared-rules-v1"))?"mechanic":builtin.contains(id)?"builtin":"observer"))
                     throw std::runtime_error("identity");
                 if (type=="observer")
                 {

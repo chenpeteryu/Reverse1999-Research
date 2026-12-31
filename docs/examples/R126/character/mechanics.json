@@ -1,0 +1,7 @@
+{
+  "format":"battle-rules-v1","script":"logic.lua",
+  "rules":[
+    {"on":"entry","op":"provider","passive":99999999,"mode":"ext_example"},
+    {"on":"afterAction","op":"invoke","method":"offer","perRound":1,"when":{"extra":false,"round":3}}
+  ]
+}

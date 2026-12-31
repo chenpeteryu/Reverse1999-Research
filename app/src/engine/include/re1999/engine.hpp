@@ -154,6 +154,7 @@ struct ContentCatalog
 {
     std::map<std::string, CharacterDef> characters;
     std::map<std::string, StageDef> stages;
+    Json sharedRules=Json::object();
 };
 
 using LoadProgress = std::function<void(std::size_t,std::size_t,const std::filesystem::path&)>;

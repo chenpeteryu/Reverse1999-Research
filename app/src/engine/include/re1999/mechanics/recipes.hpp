@@ -2,6 +2,7 @@
 #include "resources.hpp"
 #include "glow.hpp"
 #include "eureka.hpp"
+#include "re1999/package_logic.hpp"
 
 namespace re1999::battle::local::mechanics
 {
@@ -11,7 +12,19 @@ class Recipes
     std::map<std::string,std::vector<Json>> byOwner_;
     std::map<std::string,Json> providers_;
     std::map<std::string,std::vector<std::string>> requestOrder_;
+    mutable Json programs_=Json::object();
+    Json shared_=Json::object();
+    std::map<std::string,std::set<std::int64_t>> allowedSkills_;
+    std::string counterPrefix_;
 public:
+    void Shared(const Json& catalog) { shared_=catalog; }
+    void Attach(const CharacterDef& c)
+    {
+        if (c.definition.contains("program")) programs_["unit/"+c.id]=c.definition.at("program");
+        for (const auto& skill:c.skills)
+            if (skill.raw.contains("effect")) allowedSkills_[c.id].insert(skill.id);
+    }
+
     void RequireFeature(const std::string& owner,const std::string& key)
     {
         if (!providers_[owner].contains(key))
@@ -27,8 +40,35 @@ public:
         auto& d=w.mechanics;
         if (d["teamProviders"].contains(u.entityId)) return;
         d["teamProviders"][u.entityId]=found->second;
-        for (const auto& key:requestOrder_.at(u.characterId))
-            d["moduleRequests"].push_back({{"actor",u.entityId},{"mode",key}});
+        for (const auto& key:requestOrder_.at(u.characterId)) {
+            if (key.starts_with("ext_")) {
+                std::set<std::string> visiting,done;
+                std::vector<std::string> ordered;
+                std::function<bool(const std::string&)> visit=[&](const std::string& name) {
+                    if (done.contains(name)) return true;
+                    if (visiting.size()>=32 || !visiting.insert(name).second || !shared_.contains(name) ||
+                        !shared_.at(name).at("enabled").get<bool>() ||
+                        (d.contains("disabledModules") && d.at("disabledModules").contains(name))) return false;
+                    const auto& spec=shared_.at(name);
+                    for (const auto& dep:spec.at("requires")) if (!visit(dep.get<std::string>())) return false;
+                    visiting.erase(name);
+                    done.insert(name);
+                    ordered.push_back(name);
+                    return true;
+                };
+                if (!visit(key)) {
+                    d["moduleConflicts"].push_back({{"type","moduleUnavailable"},{"actor",u.entityId},{"module",key}});
+                    continue;
+                }
+                for (const auto& name:ordered) {
+                    const auto& spec=shared_.at(name);
+                    if (!d["teamProviders"][u.entityId].contains(name))
+                        d["teamProviders"][u.entityId][name]=Json::object();
+                    d["extensionExcludes"][name]=spec.at("excludes");
+                    d["moduleRequests"].push_back({{"actor",u.entityId},{"mode",name},{"requires",spec.at("requires")}});
+                }
+            } else d["moduleRequests"].push_back({{"actor",u.entityId},{"mode",key}});
+        }
     }
 
     static void ValidateWhen(const Json& condition,int depth=0)
@@ -73,7 +113,7 @@ public:
     {
         static const std::set<std::string> signals={"afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction"};
-        static const std::set<std::string> ops={"resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
+        static const std::set<std::string> ops={"invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
             "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","burn"};
         for (const auto& row:rows)
         {
@@ -90,7 +130,8 @@ public:
             {
                 const auto mode=row.at("mode").get<std::string>();
                 if ((mode!="blood" && mode!="glow" && mode!="eye" && mode!="inspiration" &&
-                     mode!="eureka" && mode!="field" && mode!="purification") ||
+                     mode!="eureka" && mode!="field" && mode!="purification" &&
+                     !(mode.starts_with("ext_") && packages::ValidKey(mode))) ||
                     (row.at("on")!="entry" && row.at("on")!="initialize") || row.contains("when") ||
                     row.contains("skill") || row.value("entryAmount",0)<0 || row.value("entryAmount",0)>10000 ||
                     (row.contains("noteLimit") && (mode!="inspiration" || row.at("noteLimit")!=8)))
@@ -102,6 +143,11 @@ public:
                 continue;
             }
             const auto op=row.at("op").get<std::string>();
+            if (op=="invoke" && (!packages::ValidKey(row.at("method").get<std::string>()) ||
+                (row.contains("module") && !row.at("module").get<std::string>().starts_with("ext_"))))
+                throw std::runtime_error("INVALID_CALL");
+            if (op=="extraSelection" && (row.at("on")!="afterAction" || !row.at("ap").is_number_integer() ||
+                row.at("ap")<1 || row.at("ap")>16)) throw std::runtime_error("INVALID_EXTRA_SELECTION");
             if (row.value("project",false) && (op!="grant" || !row.contains("buff") || !row.contains("skill") ||
                 row.at("on")!="cast" || row.contains("when") || row.contains("perRound") || row.contains("spend") ||
                 (row.value("target","self")!="self" && row.value("target","self")!="team")))
@@ -268,12 +314,11 @@ public:
              const std::function<double(const std::string&)>& received={},const std::string& spentKey="",const DamageResult* damage=nullptr) const
     {
         const auto found=byOwner_.find(owner.characterId);
-        if (found==byOwner_.end()) return false;
         auto& w=ctx.world;
         auto& data=w.mechanics;
         const auto& id=owner.entityId;
         bool ran=false;
-        for (std::size_t indexOfRule=0;indexOfRule<found->second.size();++indexOfRule)
+        for (std::size_t indexOfRule=0;found!=byOwner_.end() && indexOfRule<found->second.size();++indexOfRule)
         {
             const auto& row=found->second[indexOfRule];
             if (row.at("on")!=signal || (row.contains("skill") && row.at("skill")!=action.skill) ||
@@ -318,8 +363,8 @@ public:
             if (row.contains("perRound"))
             {
                 const auto bucket=row.value("counterKey",row.contains("counter") && row.at("counter").is_string()?row.at("counter").get<std::string>():key);
-                auto& counter=bucket.empty()?data["ruleCounts"][id][std::to_string(indexOfRule)]
-                                            :data["triggerCounts"][id][bucket];
+                auto& counter=bucket.empty()?data["ruleCounts"][id][counterPrefix_+std::to_string(indexOfRule)]
+                                            :data["triggerCounts"][id][counterPrefix_+bucket];
                 if (counter.is_null() || counter.at("round")!=w.battle.round)
                     counter={{"round",w.battle.round},{"used",0}};
                 if (counter.at("used")>=row.at("perRound")) continue;
@@ -341,7 +386,18 @@ public:
             if (!spent && row.value("requireSpend",false)) continue;
             ran=true;
             const Action grant{id,row.value("passive",action.skill)};
-            if (op=="lock") ProjectLocks(w,owner,action,false);
+            if (op=="invoke") {
+                Dispatch(row.value("module",""),row.at("method").get<std::string>(),signal,ctx,owner,action,
+                    power,chance,outgoing,received,spentKey,damage);
+            }
+            else if (op=="extraSelection") {
+                if (!data.contains("actionArea") || data.at("actionArea").value("side","")!="ally" ||
+                    owner.team!="ally" || !Active(owner) || signal!="afterAction" ||
+                    data.contains("extraSelection") || data.contains("pendingSelection") ||
+                    data.value("selectionRound",-1)==w.battle.round || action.payload.value("extraAction",false)) continue;
+                data["pendingSelection"]={{"actor",id},{"ap",row.at("ap")},{"card",row.value("card",0)}};
+            }
+            else if (op=="lock") ProjectLocks(w,owner,action,false);
             else if (op=="resource")
             {
                 const bool team=row.value("scope","self")=="team";
@@ -390,7 +446,7 @@ public:
                 ctx.events.push_back({{"type","objectAdded"},{"actor",id},{"resource",key},{"kind",op}});
             }
             else if (op=="directUse")
-                w.reactions.push_back({id,row.at("cast").get<int>(),row.value("counterTarget",false)?action.actor:"",
+                w.reactions.push_back({id,row.at("cast").get<int>(),row.value("counterTarget",false)?action.actor:row.value("sameTarget",false)?action.target:"",
                     row.value("ultimate",false),{{"extraAction",true},{"autoTarget",true},{"origin",row.value("origin","direct")}}});
             else if (op=="enchant") {
                 for (auto& card:w.battle.hand) if (card.uid==id && (!row.contains("card") || row.at("card")==card.skillId)) {
@@ -413,7 +469,8 @@ public:
             else if (op=="restore") Moxie::Restore(ctx,owner,row.at("limit").get<int>());
             else if (op=="refill") data["charges"][id][key]=row.at("amount");
             else if (op=="react")
-                w.reactions.push_back({id,row.at("cast").get<int>(),"",false,{{"extraAction",true},{"autoTarget",true},{"source",key}}});
+                w.reactions.push_back({id,row.at("cast").get<int>(),row.value("sameTarget",false)?action.target:"",false,
+                    {{"extraAction",true},{"autoTarget",true},{"source",key},{"origin","followUp"}}});
             else if (op=="copy" || op=="create")
             {
                 CardState card;
@@ -466,7 +523,117 @@ public:
                 ctx.events.back()["calculation"]={{"base",base},{"shield",bonus},{"received",incoming},{"amount",amount}};
             }
         }
+        if (!counterPrefix_.empty()) return ran;
+        // Dispatch once for the entity whose signal is being processed, never per provider.
+        if (!shared_.empty() && owner.team=="ally" && data.contains("moduleOrder"))
+            for (const auto& mod:data.at("moduleOrder")) {
+                const auto key=mod.get<std::string>();
+                if (shared_.contains(key))
+                    ran=Dispatch(key,"",signal,ctx,owner,action,power,chance,outgoing,received,spentKey,damage) || ran;
+            }
+        if (programs_.contains("unit/"+owner.characterId))
+            ran=Dispatch("","",signal,ctx,owner,action,power,chance,outgoing,received,spentKey,damage) || ran;
         return ran;
+    }
+
+private:
+    bool Dispatch(const std::string& module,const std::string& method,const std::string& signal,Context ctx,
+                  EntityRuntime& owner,const Action& action,double power,double chance,double outgoing,
+                  const std::function<double(const std::string&)>& received,const std::string& spentKey,
+                  const DamageResult* damage) const
+    {
+        auto& w=ctx.world;
+        auto& data=w.mechanics;
+        const bool shared=!module.empty();
+        if (shared && (owner.team!="ally" || !shared_.contains(module) || !data.contains("teamModules") ||
+                       !data.at("teamModules").contains(module))) return false;
+        const auto cacheKey=shared?module:"unit/"+owner.characterId;
+        const auto key=shared?"shared/"+module:"entity/"+owner.entityId;
+        if (data.contains("scriptFaults") && data.at("scriptFaults").contains(key)) return false;
+        try {
+            Json rows=Json::array();
+            if (shared) {
+                const auto& spec=shared_.at(module);
+                if (method.empty()) for (const auto& row:spec.at("rules"))
+                    if (row.at("on")==signal) rows.push_back(row);
+                if (spec.contains("program") && !programs_.contains(cacheKey)) programs_[cacheKey]=spec.at("program");
+            }
+            bool invoke=!method.empty();
+            if (programs_.contains(cacheKey)) {
+                const auto& signals=programs_.at(cacheKey).at("signals");
+                invoke=invoke || std::find(signals.begin(),signals.end(),signal)!=signals.end();
+            }
+            if (!invoke && rows.empty()) return false;
+            Json state=Json::object();
+            if (data.contains("packageState") && data.at("packageState").contains(key))
+                state=data.at("packageState").at(key);
+            if (invoke) {
+                if (!programs_.contains(cacheKey)) throw std::runtime_error("MISSING_PROGRAM");
+                auto& program=programs_.at(cacheKey);
+                packages::Materialize(program);
+                Json context={{"signal",signal},{"method",method},{"module",module},{"owner",owner.entityId},
+                    {"actor",action.actor},{"target",action.target},{"skill",action.skill},{"ultimate",action.ultimate},
+                    {"extra",action.payload.value("extraAction",false)},{"origin",action.payload.value("origin","")},
+                    {"eventResource",action.payload.value("eventResource","")},{"eventBuff",action.payload.value("eventBuff",0)},
+                    {"round",w.battle.round},{"ap",w.battle.actPoint},{"attack",power},{"crit",chance},
+                    {"units",Json::array()},{"hand",Json::array()}};
+                if (shared) context["provider"]=data.at("extensionSource").at(module);
+                if (damage) context["damage"]={{"amount",damage->amount},{"lost",damage->hpLoss},{"absorbed",damage->absorbed},
+                    {"critical",damage->critical},{"kind",damage->kind},{"category",damage->category}};
+                for (const auto& u:w.battle.entities)
+                    context["units"].push_back({{"id",u.entityId},{"team",u.team},{"position",u.position},{"active",Active(u)},
+                        {"hp",u.currentHp},{"maxHp",u.maxHp},{"shield",u.shieldValue},{"gauge",u.exPoint},{"power",Eureka(u)}});
+                for (const auto& card:w.battle.hand)
+                    context["hand"].push_back({{"actor",card.uid},{"skill",card.skillId}});
+                for (const auto* field:{"charges","timed","actionArea","objects","extraSelection","moxieLimits"})
+                    if (data.contains(field)) context[field]=data.at(field);
+                const auto result=packages::Execute(program,context,state);
+                if (result.contains("state")) {
+                    state=result.at("state");
+                    if (!state.is_object() || state.dump().size()>16384) throw std::runtime_error("INVALID_SCRIPT_STATE");
+                }
+                if (result.contains("ops") && !result.at("ops").empty()) {
+                    const auto& actions=result.at("ops");
+                    if (!actions.is_array() || actions.size()>32) throw std::runtime_error("SCRIPT_OP_LIMIT");
+                    for (auto row:actions) {
+                        if (!row.is_object() || row.contains("on") || row.contains("perRound"))
+                            throw std::runtime_error("INVALID_SCRIPT_OP");
+                        row["on"]=signal;
+                        rows.push_back(std::move(row));
+                    }
+                }
+            }
+            bool ran=false;
+            if (!rows.empty()) {
+                Recipes batch;
+                batch.counterPrefix_=key+"/";
+                for (const auto& row:rows) {
+                    const auto op=row.at("op").get<std::string>();
+                    if (op=="invoke" || op=="provider" || op=="lock" || row.contains("passive") ||
+                        row.value("project",false) || row.contains("spend"))
+                        throw std::runtime_error("INVALID_PACKAGE_OP");
+                    for (const auto* ref:{"cast","card"}) if (row.contains(ref) &&
+                        (!allowedSkills_.contains(owner.characterId) ||
+                         !allowedSkills_.at(owner.characterId).contains(row.at(ref).get<std::int64_t>())))
+                        throw std::runtime_error("UNKNOWN_PACKAGE_SKILL");
+                }
+                batch.Bind(owner.characterId,rows,{});
+                // Validate the complete set on a disposable copy before touching the live world.
+                World trial=w;
+                Events ignored;
+                batch.Run(signal,{trial,ignored},Unit(trial,owner.entityId),action,power,chance,outgoing,received,spentKey,damage);
+                ran=batch.Run(signal,ctx,owner,action,power,chance,outgoing,received,spentKey,damage);
+            }
+            if (invoke) {
+                data["packageState"][key]=std::move(state);
+                ctx.events.push_back({{"type","packageCall"},{"key",key},{"method",method},{"signal",signal}});
+            }
+            return ran || invoke;
+        } catch (const std::exception& e) {
+            data["scriptFaults"][key]=e.what();
+            ctx.events.push_back({{"type","packageError"},{"key",key},{"signal",signal},{"reason",e.what()}});
+            return false;
+        }
     }
 };
 }

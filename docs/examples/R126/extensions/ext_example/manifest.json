@@ -1,0 +1,4 @@
+{
+  "format":"shared-rules-v1","id":"ext_example","type":"mechanic","enabled":true,
+  "requires":[],"excludes":[],"script":"logic.lua","signals":["entry"]
+}

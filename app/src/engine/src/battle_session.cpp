@@ -215,7 +215,8 @@ void PublishActionArea(Frame& frame)
         const auto index=world.actionCards.size();
         world.actionCards.push_back(item.played);
         Json entry={{"actor",item.actor},{"skill",item.skill},{"target",item.target},
-            {"ultimate",item.ultimate},{"extra",item.payload.value("extraAction",false)}};
+            {"ultimate",item.ultimate},{"extra",item.payload.value("extraAction",false)},
+            {"origin",item.payload.value("origin","")}};
         if (item.played)
         {
             const auto& card=*item.played;
@@ -293,6 +294,37 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
         if (resolved) ScheduleFollowUps(frame,rules,ally,action);
         if (frame.cursor < queue.size()) return;
     }
+    // Optional decision point after the complete ally queue (including reactions).
+    // Ordinary follow-ups never enter this path or alter AP.
+    if (ally && !frame.opening && world.mechanics.contains("pendingSelection")) {
+        auto& data=world.mechanics;
+        auto request=data.at("pendingSelection");
+        data.erase("pendingSelection");
+        if (CheckElimination(frame,events)) return;
+        const auto id=request.at("actor").get<std::string>();
+        if (Present(world,id,"ally")) {
+            const auto skill=request.at("card").get<int>();
+            if (skill>0) {
+                CardState card;
+                card.uid=id;
+                card.skillId=skill;
+                world.battle.hand.push_back(card);
+            }
+            if (!world.battle.hand.empty()) {
+                data["extraSelection"]=request;
+                data["selectionRound"]=world.battle.round;
+                world.battle.actPoint=request.at("ap").get<int>();
+                world.actionCards.clear();
+                data.erase("actionArea");
+                frame.allies.clear();
+                frame.cursor=0;
+                frame.phase=Phase::Select;
+                events.push_back({{"type","extraSelection"},{"request",request}});
+                return;
+            }
+        }
+    }
+    if (ally) world.mechanics.erase("extraSelection");
     frame.cursor = 0;
     if (frame.opening)
     {
@@ -365,6 +397,8 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
         auto draft = BuildDraft(world, rules, *operations);
         Require(draft.canSubmit, "AP_REMAINING");
         frame.allies = std::move(draft.actions);
+        if (world.mechanics.contains("extraSelection"))
+            for (auto& a:frame.allies) a.payload["origin"]="extraSelection";
     }
         frame.phase = Phase::Allies;
         break;

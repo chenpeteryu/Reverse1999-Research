@@ -1,4 +1,5 @@
 #include "re1999/engine.hpp"
+#include "re1999/package_logic.hpp"
 #include "re1999/support.hpp"
 #include "re1999/mechanics/buffs.hpp"
 
@@ -555,6 +556,7 @@ void BindVariants(CharacterDef& character,const Json& definition)
 
 void AttachRules(const std::filesystem::path& file,Json& definition,Diagnostics& diagnostics,const std::string& label)
 {
+    definition.erase("program");
     const auto sidecar=file.parent_path()/"mechanics.json";
     if (file.filename()=="definition.json" && std::filesystem::is_regular_file(sidecar))
     {
@@ -562,6 +564,8 @@ void AttachRules(const std::filesystem::path& file,Json& definition,Diagnostics&
         if (!config || config->at("format")!="battle-rules-v1" || !config->at("rules").is_array())
             throw std::runtime_error("invalid mechanics.json");
         definition["battleRules"]=config->at("rules");
+        if (config->contains("script"))
+            definition["program"]=battle::local::packages::LoadProgram(file.parent_path(),*config);
         if (config->contains("gauge")) definition["gauge"]=config->at("gauge");
         if (config->contains("variants")) definition["variants"]=config->at("variants");
     }
@@ -631,6 +635,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                 bool eligible = gauge &&
                     d.at("identity").value("isOnline","1")=="1";
                 c.definition["passives"]=Json::array();
+                if (d.contains("program")) c.definition["program"]=d.at("program");
                 if (d.contains("gauge")) c.definition["gauge"]=d.at("gauge");
                 c.definition["battleRules"]=d.value("battleRules",Json::array());
 
@@ -1291,6 +1296,38 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
     {
         diagnostics.Add("INVALID_BINDINGS","extensions/combat-bindings.json",e.what());
         return false;
+    }
+    // A manifest alone never executes code. Only a requested provider can activate it.
+    std::error_code extensionError;
+    for (const auto& dir:std::filesystem::directory_iterator(root_/"extensions",extensionError)) {
+        const auto id=dir.path().filename().string();
+        if (!id.starts_with("ext_") || !dir.is_directory() || dir.is_symlink()) continue;
+        const auto path=dir.path()/"manifest.json";
+        const auto label="extensions/"+id+"/manifest.json";
+        try {
+            if (!battle::local::packages::ValidKey(id) || std::filesystem::is_symlink(path) ||
+                std::filesystem::file_size(path)>16384) throw std::runtime_error("invalid package directory");
+            auto doc=ReadJsonFile(path,diagnostics,label);
+            if (!doc || doc->value("format","")!="shared-rules-v1") continue;
+            if (doc->at("type")!="mechanic" || doc->at("id")!=id || !doc->at("enabled").is_boolean())
+                throw std::runtime_error("invalid shared package identity");
+            Json spec={{"enabled",doc->at("enabled")},{"excludes",doc->value("excludes",Json::array())}};
+            for (const auto& blocked:spec.at("excludes").get<std::vector<std::string>>())
+                if (!battle::local::packages::ValidKey(blocked) || blocked==id) throw std::runtime_error("invalid exclusion");
+            spec["requires"]=doc->value("requires",Json::array());
+            for (const auto& dep:spec.at("requires").get<std::vector<std::string>>())
+                if (!battle::local::packages::ValidKey(dep) || dep==id || !dep.starts_with("ext_"))
+                    throw std::runtime_error("invalid dependency");
+            if (doc->at("enabled")==true) {
+                spec["rules"]=doc->value("rules",Json::array());
+                if (!spec.at("rules").is_array()) throw std::runtime_error("invalid shared rules");
+                if (doc->contains("script")) spec["program"]=battle::local::packages::LoadProgram(dir.path(),*doc);
+                if (spec.at("rules").empty() && !spec.contains("program")) throw std::runtime_error("empty package");
+            }
+            content_.sharedRules[id]=std::move(spec);
+        } catch (const std::exception& e) {
+            diagnostics.Add("INVALID_SHARED_RULES",label,e.what());
+        }
     }
     const InterfaceFiles files(root_,diagnostics,characterNumbers);
     const auto total=files.actors.size()+files.extensions.size()+files.stages.size();

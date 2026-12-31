@@ -1,3 +1,11 @@
+## R126 共享扩展和按需角色脚本
+
+- app/src/engine/include/re1999 下 engine.hpp、extensions.hpp、mechanics/registry.hpp、mechanics/recipes.hpp 与 src/engine.cpp 负责目录发现、入场依赖互斥、脚本分发和操作校验。
+- package_logic.hpp、src/package_logic.cpp、re1999_engine.vcxproj 与 app/third_party/lua、README.md 接入受限 Lua。scripts/publish_local_app.py 同步许可。
+- src/stage10805.cpp 与 src/battle_session.cpp 接通目标传递、选牌暂停和恢复。普通追击继续走原队列。
+- scripts/test_package_logic.py 隔离回归通过，核心与内容测试通过。正式目录仅更新 exe、Lua 许可与接口文档，后台加载 1、2、145 人通过。
+- docs/R126_扩展与角色脚本接口.md、docs/examples/R126、项目说明、接口说明和角色机制开发入口为交接依据。未安装示例角色机制。
+
 ## R123 护盾显示
 
 app/web/js/app.js 统一初始、实战和回放的生命与护盾比例，使用战斗实体的 shieldValue。app/web/css/style.css 绘制绿色生命、白色护盾和随角色移动的护盾光效，按实际高度向上排列信息。scripts/test_shield_hud.py 通过隔离包验证实战、极值与破盾状态，未改战斗结算或角色包。

@@ -327,18 +327,25 @@ public:
     StageRules(const WorldBuildResult& built, const ContentCatalog& content)
         : LocalRulesBase(built.cards)
     {
+        recipes_.Shared(content.sharedRules);
         for (const auto& u : built.world.battle.entities)
         {
             const auto& c = content.characters.at(u.characterId);
             if (units_.contains(c.id)) continue;
             passive_[c.id]=c.definition.value("passives",std::set<int>{});
             const auto rows=c.definition.value("battleRules",Json::array());
+            recipes_.Attach(c);
             recipes_.Bind(c.id,rows,passive_.at(c.id));
             for (const auto& row:rows)
                 if (row.contains("cast") && (!row.contains("passive") || passive_.at(c.id).contains(row.at("passive").get<int>())) &&
                     row.at("op")!="react" && !std::any_of(c.skills.begin(),c.skills.end(),[&](const auto& skill){
                         return row.at("cast")==skill.id && skill.raw.contains("effect");
                     })) throw std::runtime_error("UNBOUND_ACTION_SKILL");
+            for (const auto& row:rows)
+                if (row.at("op")=="extraSelection" && row.contains("card") &&
+                    !std::any_of(c.skills.begin(),c.skills.end(),[&](const auto& skill) {
+                        return row.at("card")==skill.id && skill.raw.contains("effect");
+                    })) throw std::runtime_error("UNBOUND_SELECTION_CARD");
             if (u.powerInfos.contains(1)) recipes_.RequireFeature(c.id,"eureka");
             for (const auto& skill:c.skills)
             {

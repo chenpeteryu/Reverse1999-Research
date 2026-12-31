@@ -38,7 +38,15 @@ inline void RefreshSources(World& w,Events& events,const Roster&)
         {
             const auto actor=queue[i].at("actor").get<std::string>();
             const auto key=queue[i].at("mode").get<std::string>();
-            if (d.contains("disabledModules") && d.at("disabledModules").contains(key)) continue;
+            if (d.contains("disabledModules") && d.at("disabledModules").contains(key)) {
+                events.push_back({{"type","moduleDisabled"},{"actor",actor},{"module",key}});
+                continue;
+            }
+            const auto deps=queue[i].value("requires",std::vector<std::string>{});
+            if (std::any_of(deps.begin(),deps.end(),[&](const auto& dep){return !modules.contains(dep);})) {
+                d["moduleConflicts"].push_back({{"type","dependencyBlocked"},{"actor",actor},{"module",key}});
+                continue;
+            }
             const auto& spec=d.at("teamProviders").at(actor).at(key);
             if (modules.contains(key))
             {
@@ -46,8 +54,13 @@ inline void RefreshSources(World& w,Events& events,const Roster&)
                 continue;
             }
             std::string blocker;
+            const auto denies=[&](const std::string& a,const std::string& b) {
+                if (!d.contains("extensionExcludes") || !d.at("extensionExcludes").contains(a)) return false;
+                const auto& list=d.at("extensionExcludes").at(a);
+                return std::find(list.begin(),list.end(),b)!=list.end();
+            };
             for (const auto& active:d.value("moduleOrder",std::vector<std::string>{}))
-                if ((excludes.contains(active) && excludes.at(active).contains(key)) ||
+                if (denies(active,key) || denies(key,active) || (excludes.contains(active) && excludes.at(active).contains(key)) ||
                     (excludes.contains(key) && excludes.at(key).contains(active)))
                 { blocker=active; break; }
             if (!blocker.empty())
@@ -59,6 +72,7 @@ inline void RefreshSources(World& w,Events& events,const Roster&)
                 continue;
             }
             modules[key]=true;
+            if (key.starts_with("ext_")) d["extensionSource"][key]=actor;
             d["moduleOrder"].push_back(key);
             if (key=="blood" || key=="glow" || key=="eye") d["mode"]=key;
             if (key=="inspiration") d["noteLimit"]=spec.value("noteLimit",5);

@@ -23,3 +23,11 @@
 ## 尚未接入
 
 - Spine WebGL 运行时：当前位于 `viewer/`，待 M2 迁移到 `app/web/` 时记录版本、许可证与文件哈希。
+
+## Lua 5.5.1 (R126)
+
+[Official source](https://www.lua.org/ftp/lua-5.5.1.tar.gz), SHA256
+`1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce`.
+MIT notice in lua/LICENSE.txt, distributed as Lua-LICENSE.txt.
+The engine builds the vendored C core, auxiliary library and math library.
+Only the restricted math table is exposed to battle packages.

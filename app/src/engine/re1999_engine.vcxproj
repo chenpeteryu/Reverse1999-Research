@@ -58,6 +58,12 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="src\package_logic.cpp" />
+    <ClCompile Include="$(AppRoot)third_party\lua\*.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="src\battle_rules.cpp" />
     <ClCompile Include="src\battle_replay.cpp" />
     <ClCompile Include="src\round_request.cpp" />

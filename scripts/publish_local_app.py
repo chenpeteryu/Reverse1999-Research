@@ -19,6 +19,7 @@ for folder in ("data", "resources", "web", "extensions"):
         shutil.copy2(p,target)
 for name in ("re1999_win.exe","WebView2Loader.dll"):
     shutil.copy2(build / name,dest / name)
+shutil.copy2(src / "third_party/lua/LICENSE.txt", dest / "Lua-LICENSE.txt")
 (dest / "run.cmd").write_text('@echo off\nsetlocal\ncd /d "%~dp0"\nset "RE1999_APP_ROOT=%CD%"\nif "%~1"=="" goto gui\n"%~dp0re1999_win.exe" %*\nexit /b %errorlevel%\n:gui\nstart "" "%~dp0re1999_win.exe"\n',encoding="ascii")
 (dest / "resources/interfaces/README.md").write_text(
     "角色放入 characters，敌人放入 enemies，关卡放入 stages。每包一个文件夹，入口 definition.json，安装后重启。\n\n"
