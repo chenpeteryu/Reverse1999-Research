@@ -23,7 +23,7 @@ def fixture():
     }
     rules = {
         "format": "battle-rules-v1", "variants": {"9800010": [9800011, 9800012]},
-        "rules": [{"on": "entry", "op": "gain", "limit": 7} for _ in range(7)] + [
+        "rules": [{"on": "entry", "op": "gain", "limit": 7} for _ in range(5)] + [
             {"on": "roundStart", "op": "react", "cast": 9800006},
             {"on": "cast", "op": "copy", "skill": 9800011, "select": "ordinary",
              "copies": 3, "enchant": 10010, "temporary": True},
@@ -56,6 +56,8 @@ def verify(js):
     click("#btn-start-battle")
     wait("__re1999Test.getState().localPhase==='select'")
     battle = "__re1999Test.getLocalState().battle"
+    assert js(battle + ".entities.find(e=>e.entityId==='ally-1').exPoint===2")
+    assert js(battle + ".entities.find(e=>e.entityId==='ally-2').exPoint===7")
     hand = js(battle + ".hand")
     ids = [c["skillId"] for c in hand]
     assert 9800009 in ids and 9800010 in ids and not {9800011, 9800012}.intersection(ids)

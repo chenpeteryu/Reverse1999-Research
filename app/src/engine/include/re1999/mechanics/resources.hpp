@@ -51,6 +51,20 @@ struct Moxie
         auto& n=d["bank"][u.entityId];
         n=std::min(d.at("bankLimit").at(u.entityId).get<int>(),n.is_null()?1:n.get<int>()+1);
     }
+    // Global simulator setting. Keep this separate from character passives.
+    static constexpr int allyEntryBonus=2;
+    static void Enter(Context ctx,EntityRuntime& unit)
+    {
+        if (unit.team!="ally" || !Active(unit)) return;
+        auto& data=ctx.world.mechanics;
+        auto& awarded=data["entryMoxieGranted"];
+        if (awarded.contains(unit.entityId)) return;
+        const int limit=data.contains("moxieLimits") ? data.at("moxieLimits").value(unit.entityId,5) : 5;
+        const auto before=unit.exPoint;
+        for (int point=0;point<allyEntryBonus;++point) Gain(ctx.world,unit,limit);
+        awarded[unit.entityId]=true;
+        ctx.events.push_back({{"type","entryMoxie"},{"target",unit.entityId},{"amount",unit.exPoint-before}});
+    }
     static void Restore(Context ctx,EntityRuntime& u,int limit)
     {
         auto& d=ctx.world.mechanics;

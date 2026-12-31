@@ -1,3 +1,9 @@
+## R117 全局我方入场激情与特效绑定审查
+
+- app/src/engine/include/re1999/mechanics/resources.hpp 的 Moxie::allyEntryBonus 设置为 2，按实体记录，沿用 Gain 的上限及溢出规则。app/src/engine/src/stage10805.cpp 在首轮发牌前叠加角色被动，battle_session.cpp 在替补实际补位时即时发放，后续回合不重复。仅本地模拟，不改回放。
+- app/src/tests/main.cpp、app/src/tests/battle_session_tests.cpp 和 scripts/test_branch_copy_ui.py 核验首发、替补、敌方、激情上限和仪式发牌。Release、session-only、完整引擎内容测试和窗口通过。37 入场为 2，测试角色自带 5 点时达到 7，消耗 6 后下轮为 1。
+- 核对 docs/R117_VFX_BINDINGS_HANDOFF.md 与八包。101 项中 80 个显式绑定 ID 全部存在，25 个 screen 为近似，另有 3 项多挂点未解析。side 以屏幕左右判断阵营存在越线风险。JS 语法和 scripts/test_vfx_bindings.cjs 通过，未逐项演出验收，不合并特效 agent 在途改动。
+
 ## R117 卡面类型底纹修正
 
 - scripts/install_card_art.py 增装默认 672800 的 bg_sx.png，app/web/css/style.css 用原图透明轮廓代替矩形黑底。依据 R116 prefab-trees/fightcarditem.json 的 lv1/image 和用户露西截图。仅本地安装图片。

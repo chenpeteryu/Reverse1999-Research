@@ -216,6 +216,13 @@ void TestBattleSession(void (*check)(bool, const std::string&), bool exportTrace
           !invalidQueue.Advance(invalid,2).ok && invalidQueue.State().revision==2 &&
           invalidQueue.State().cursor==0,"cross-side insert rollback");
     const Script script;
+    auto reserve=Fixture();
+    reserve.battle.entities.back().team="ally";
+    reserve.battle.entities.front().dead=true;
+    reserve.battle.entities.back().exPoint=1;
+    Session promotion(reserve,77);
+    check(promotion.Advance(script,0).ok && promotion.State().world.battle.entities.back().exPoint==3,
+          "reserve receives two additive moxie immediately on replacement");
     Session s(Fixture(), 77);
     const auto next = [&](Session& match) { return match.Advance(script, match.State().revision); };
     check(!s.Advance(script, 0, Json::array()).ok, "cannot submit during start");

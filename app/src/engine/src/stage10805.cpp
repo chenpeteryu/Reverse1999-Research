@@ -423,6 +423,7 @@ public:
         for (auto& u:b.entities)
             if (Active(u) && !data["entered"].contains(u.entityId))
                 recipes_.Run("entry",{w,events},u,{u.entityId,0},Effects(w,u.entityId).Stat(units_.at(u.characterId).stats,"attack"));
+        for (auto& unit:b.entities) mechanics::Moxie::Enter({w,events},unit);
         mechanics::StartTeam(w,events,passive_);
         // Snapshot order is insertion order. Check the turn limit in Session before ticking.
         if (!data.contains("timed")) data["timed"] = Json::array();

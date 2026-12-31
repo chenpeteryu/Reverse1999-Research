@@ -1,4 +1,5 @@
 #include "re1999/battle_session.hpp"
+#include "re1999/mechanics/resources.hpp"
 #include <algorithm>
 #include <climits>
 #include <stdexcept>
@@ -79,6 +80,7 @@ bool Settle(Frame& frame, Events& events)
         next->listType = "normal";
         events.push_back({{"type", "replacement"}, {"out", lost.entityId}, {"in", next->entityId},
                           {"position", next->position}});
+        mechanics::Moxie::Enter({frame.world,events},*next);
     }
     return unfilled;
 }

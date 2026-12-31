@@ -195,6 +195,8 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
         Events log;
         rules->Begin(world,log);
         Check(world.battle.actPoint==size,"one AP per training ally");
+        Check(world.battle.entities.front().exPoint==2 && world.battle.entities.back().exPoint==0,
+              "entry moxie only for allies");
         for (const std::string feature:{"Disarm","Forbid","Seal"})
         {
             auto controlled=world;
@@ -211,6 +213,7 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
         next.battle.hand.clear();
         rules->Begin(next,log);
         Check(!next.battle.hand.empty() && next.battle.actPoint==size,"training round two refill");
+        Check(next.battle.entities.front().exPoint==2,"entry moxie never repeats on round start");
         for (const auto* sample:{&world,&next})
         {
             auto bonus=[&](const std::string& id,const char* stat) {
@@ -704,7 +707,7 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 }
             }
             if (!rules) return;
-            for (const int points:{0,4,5})
+            for (const int points:{0,2,3,4,5})
             {
                 auto scenario=world;
                 auto& owner=scenario.battle.entities.front();
@@ -714,7 +717,8 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 int ultimates=0;
                 for (const auto& card:scenario.battle.hand)
                     if (card.skillId==30660131) ++ultimates;
-                Check(ultimates==(points==5?1:0),"37: deal ultimate only at full moxie");
+                Check(owner.exPoint==std::min(points+2,5),"entry bonus is additive and capped");
+                Check(ultimates==(points>=3?1:0),"37: deal ultimate only at full moxie after entry");
             }
             {
                 auto scenario=world;
