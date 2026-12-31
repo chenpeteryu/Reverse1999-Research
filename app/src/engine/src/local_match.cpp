@@ -107,7 +107,7 @@ Json LocalMatch::Handle(const Rules& rules, const Json& request)
             auto result = reply(true, "", {});
             Json actions = Json::array();
             for (const auto& action : draft.actions) actions.push_back(ActionToJson(action));
-            result["draft"] = {{"remaining", draft.remaining}, {"canSubmit", draft.canSubmit}, {"actions", std::move(actions)}};
+            result["draft"] = {{"remaining", draft.remaining}, {"canSubmit", draft.canSubmit}, {"hand", draft.previewHand}, {"actions", std::move(actions)}};
             return result;
         }
         catch (const std::exception& error)

@@ -22,6 +22,7 @@ struct Draft
     std::vector<Action> actions;
     std::int64_t remaining = 0;
     bool canSubmit = true;
+    Json previewHand = Json::array();
 };
 
 struct World

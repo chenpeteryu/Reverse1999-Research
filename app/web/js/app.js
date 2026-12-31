@@ -1453,7 +1453,7 @@
   function syncLocalMirror() {
     const local = state.local;
     state.battleUi = {
-      all: local.baseCards,
+      all: localKnownCards(local),
       baseCards: local.baseCards,
       handOrder: local.handOrder,
       actions: local.actions,
@@ -1465,9 +1465,13 @@
     };
   }
 
+  function localKnownCards(local) {
+    return (local.baseCards || []).concat((local.actions || []).flatMap(a => a.afterHand || []));
+  }
+
   function rebuildLocalFromActions() {
     const local = state.local;
-    const byId = new Map((local.baseCards || []).map((card) => [card.id, card]));
+    const byId = new Map(localKnownCards(local).map((card) => [card.id, card]));
     let hand = (local.baseCards || []).map((card) => card.id);
     const slots = [];
     const opers = [];
@@ -1503,6 +1507,7 @@
         slots.push(card.id);
         hand.splice(from, 1);
       }
+      if (action.afterHand) hand = action.afterHand.map(card => card.id);
     }
     local.handOrder = hand;
     local.slots = Array(Math.max(1, local.slotsMax)).fill(null);
@@ -1540,7 +1545,7 @@
   }
 
   function localCardById(cardId) {
-    return (state.local.baseCards || []).find((card) => card.id === cardId) || null;
+    return localKnownCards(state.local).find((card) => card.id === cardId) || null;
   }
 
   function renderActionQueue(local) {
@@ -1579,7 +1584,7 @@
       return;
     }
     const local = state.local;
-    const byId = new Map((local.baseCards || []).map((card) => [card.id, card]));
+    const byId = new Map(localKnownCards(local).map((card) => [card.id, card]));
     let html = "";
     for (let index = 0; index < local.slotsMax; index += 1) {
       const cardId = local.slots[index];
@@ -2363,6 +2368,7 @@
 
   function localMoveBlockReason(card) {
     const local = state.local;
+    if (local.inFlight?.type === "local_preview") return "正在计算手牌";
     if (local.phase !== "select") return "仅选择阶段可重排手牌";
     if (local.submitLocked || local.inFlight?.type === "local_submit" || local.presenting) return "当前行动序列已锁定";
     if (!local.slots.includes(null)) return "行动槽已满";
@@ -2405,7 +2411,7 @@
   function moveLocalCardTo(cardId, targetCardId) {
     const local = state.local;
     const card = localCardById(cardId);
-    const target = (local.baseCards || []).find((item) => item.id === targetCardId) || null;
+    const target = localCardById(targetCardId);
     const reason = localMoveToBlockReason(card, target);
     if (reason) throw new Error(reason);
     const from = local.handOrder.indexOf(card.id);
@@ -2503,7 +2509,7 @@
 
   function selectLocalCard(cardId,copyCard=null,variant=null) {
     const local = state.local;
-    if (localCardBlocked()) throw new Error("当前阶段或请求在途，不能编辑选牌");
+    if (localCardBlocked() || local.inFlight?.type === "local_preview") throw new Error("正在计算手牌，请稍后选牌");
     const lock=visibleHandCards().find(item=>item.id===cardId)?.lock;
     if (lock) throw new Error(lock);
     const card = chosenBranch(localCardById(cardId),variant);
@@ -2624,6 +2630,16 @@
     const stillCurrent = !flight.obsolete && flight.signature === currentSignature && flight.revision === local.revision;
     if (message.ok && message.draft && message.state && message.state.revision === local.revision) {
       if (stillCurrent) {
+        // Keep each merged prefix so later plays use the engine's post-merge indices.
+        const last = local.actions.at(-1);
+        const hand = message.draft.hand;
+        if (last && Array.isArray(hand) && hand.length !== local.handOrder.length) {
+          last.afterHand = buildLocalCardsFromState({...local.state, battle: {hand}})
+            .map(card => ({...card, id: "local-card-r" + local.actions.length + "-" + card.index}));
+          rebuildLocalFromActions();
+          renderLocalHand();
+          renderLocalSlots();
+        }
         local.draft = {
           canSubmit: message.draft.canSubmit !== false,
           remaining: Number(message.draft.remaining),
@@ -3114,7 +3130,7 @@
 
   function visibleHandCards() {
     if (state.local.active) {
-      const byId = new Map((state.local.baseCards || []).map((card) => [card.id, card]));
+      const byId = new Map(localKnownCards(state.local).map((card) => [card.id, card]));
       return (state.local.handOrder || []).map((id) => byId.get(id)).filter(Boolean).map(handPosition);
     }
     const ui = state.battleUi;

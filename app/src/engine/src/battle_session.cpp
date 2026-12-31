@@ -451,7 +451,9 @@ Draft Session::Preview(const Rules& rules, const Json& operations) const
 {
     Require(frame_.phase == Phase::Select, "WRONG_PHASE");
     auto work = frame_.world;
-    return BuildDraft(work, rules, operations);
+    auto draft = BuildDraft(work, rules, operations);
+    draft.previewHand = BattleStateToJson(work.battle).at("hand");
+    return draft;
 }
 
 Result Session::Advance(const Rules& rules, std::uint64_t expectedRevision, const std::optional<Json>& operations)

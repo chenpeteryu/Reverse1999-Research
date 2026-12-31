@@ -1,3 +1,10 @@
+## 未提交手牌合并预览
+
+- app/src/engine/include/re1999/battle_session.hpp、app/src/engine/src/battle_session.cpp、app/src/engine/src/local_match.cpp 将草稿副本的合并结果通过 local_preview 的 draft.hand 返回。正式战斗状态保持原样。
+- app/web/js/app.js 仅采纳当前版本及操作序列匹配的预览，保留每次合并后的牌序供后续选牌和移动使用。预览在途时暂停新增操作，撤销仍清空整组。
+- scripts/test_branch_copy_ui.py --merge 在独立窗口验证一阶 ABA 选走 B、继续出二阶 A、正式手牌未变及整组撤销。Release 和引擎全测通过。
+- 未接入诺谛卡生祭吟诵。R116 lock_buffs.json 的特征 1006 与 FightViewHandCardItemLock.lua 支持按持有者禁牌。后续需核对预选模拟生效时机，将状态接入角色规则、选牌校验和执行期控制。
+
 ## 战斗初始化与阵营数据统一
 
 - app/src/engine/include/re1999/battle_session.hpp、app/src/engine/src/battle_session.cpp、local_match.cpp 在首次有效 Start 事务中调用一次 Initialize，向界面公开 initialized。同批替补就位后分发入场。app/src/engine/src/stage10805.cpp、mechanics/recipes.hpp、registry.hpp 分离 initialize、entry、roundStart。首发先准备双方属性，替补不重复建局。初始护盾按 R114 PART2 首轮 4→3。

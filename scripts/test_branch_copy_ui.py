@@ -31,6 +31,9 @@ def fixture():
             {"on": "cast", "skill": 9800011, "op": "nextAP", "amount": 1}
         ]
     }
+    if "--merge" in sys.argv:
+        rules["rules"].extend({"on": "roundStart", "op": "create", "card": skill}
+                              for skill in (9800000, 9800003, 9800000, 9800006))
     return {"definition.json": json.dumps(definition), "mechanics.json": json.dumps(rules)}
 
 
@@ -66,6 +69,20 @@ def verify(js):
     ids = [c["skillId"] for c in hand]
     assert 9800009 in ids and 9800010 in ids and not {9800011, 9800012}.intersection(ids)
     assert js(battle + ".entities.some(e=>e.team==='enemy' && e.currentHp<10000000000)")
+    if "--merge" in sys.argv:
+        start = next(i for i in range(len(ids)) if ids[i:i+3] == [9800000, 9800003, 9800000])
+        ui = "__re1999Test.getState()"
+        click(f'#battle-hand [data-card-id="local-card-{start+1}"]:not(:disabled)')
+        wait(f"{ui}.localHand.length==={len(ids)-2} && !{ui}.localPending")
+        merged = js(f"{ui}.localHand[{start}]")
+        click(f'#battle-hand [data-card-id="{merged}"]:not(:disabled)')
+        wait(f"{ui}.localDraftActions[1]?.skill===9800001")
+        assert js(battle + ".hand") == hand
+        click(".btl-slot.filled")
+        wait(f"{ui}.localOpers.length===0 && {ui}.localHand.length==={len(ids)}")
+        assert js(ui + ".localHand") == [f"local-card-{i}" for i in range(len(ids))]
+        print("ABA merge, rank-two play and complete undo passed.")
+        return
     ordinary = next(i for i, c in enumerate(hand) if c["uid"] == "ally-1")
     base = ids.index(9800010)
     has_art = Path("app/resources/card-ui/index.json").is_file()
