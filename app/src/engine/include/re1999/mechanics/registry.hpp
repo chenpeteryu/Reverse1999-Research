@@ -37,7 +37,7 @@ inline void RefreshSources(World& w,Events& events,const Roster& roster)
     Modules::Refresh({w,events},sources);
 }
 
-inline void StartTeam(World& w,Events& events,const Roster& roster)
+inline void EnterTeam(World& w,Events& events,const Roster& roster)
 {
     RefreshSources(w,events,roster);
     auto& entered=w.mechanics["entered"];
@@ -50,8 +50,13 @@ inline void StartTeam(World& w,Events& events,const Roster& roster)
             entered[u.entityId]=true;
             Modules::Enter({w,events},u,p);
         }
-        Modules::RoundUnit({w,events},u,p);
     }
+}
+
+inline void StartTeam(World& w,Events& events,const Roster& roster)
+{
+    for (auto& u:w.battle.entities)
+        if (Active(u) && u.team=="ally") Modules::RoundUnit({w,events},u,roster.at(u.characterId));
     Modules::Round({w,events});
 }
 }

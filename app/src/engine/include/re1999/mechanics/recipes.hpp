@@ -43,7 +43,7 @@ public:
 
     void Bind(const std::string& key,const Json& rows,const Passives& passives)
     {
-        static const std::set<std::string> signals={"afterDamage","receivedDamage","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction"};
+        static const std::set<std::string> signals={"initialize","afterDamage","receivedDamage","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction"};
         static const std::set<std::string> ops={"provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","burn"};
         for (const auto& row:rows)
         {

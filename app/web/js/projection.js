@@ -26,9 +26,27 @@
   }
 
   // Actor bounds and Spine world coordinates mirror SpineStage.drawActor.
-  function attachment(binding,actor,shot,aspect) {
+  function attachment(binding,actor,shot,aspect,stage,anchorKey) {
     if (!binding) return null;
     if (binding.space==="screen") return {x:binding.x,y:binding.y};
+    if (binding.space==="side") {
+      if (!stage || !Array.isArray(stage.actors)) return null;
+      const team=stage.field?.get(anchorKey ?? actor?.key)?.team;
+      if (team!=="ally" && team!=="enemy") return null;
+      const wanted=binding.side==="opposite" ? (team==="ally"?"enemy":"ally") : team;
+      const members=[];
+      for (const [key,entity] of stage.field) {
+        if (entity.team!==wanted) continue;
+        const rig=stage.actors.find(item=>item.key===key);
+        const placement=rig?.shotPlacement || entity.placement;
+        if (placement) members.push(placement);
+      }
+      if (!members.length) return null;
+      const xs=members.map(p=>p.x), ys=members.map(p=>p.baseline), hs=members.map(p=>p.height);
+      return {x:(Math.min(...xs)+Math.max(...xs))/2,
+              y:ys.reduce((a,b)=>a+b,0)/ys.length,
+              height:hs.reduce((a,b)=>a+b,0)/hs.length};
+    }
     if (!shot) return null;
     if (binding.space==="root") return {x:shot.x,y:shot.baseline};
     const bone=actor?.skeleton?.findBone?.(binding.bone);
@@ -44,7 +62,8 @@
     const width=row.widthVh;
     if (width!==undefined && !(Number.isFinite(width) && width>0 && width<=500)) return null;
     if (row.space==="screen" && width && Number.isFinite(row.x) && Number.isFinite(row.y)) return row;
-    if (row.space==="root" || (row.space==="bone" && typeof row.bone==="string" && row.bone)) return row;
+    if (row.space==="root" || (row.space==="bone" && typeof row.bone==="string" && row.bone) ||
+        (row.space==="side" && (row.side==="caster" || row.side==="opposite"))) return row;
     return null;
   }
 

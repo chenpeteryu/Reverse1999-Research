@@ -30,6 +30,7 @@ struct World
     int allyCapacity = 0;
     int enemyCapacity = 0;
     int limit = 0; // effective limit supplied by stage/rule adapter
+    bool initialized = false;
     Json mechanics = Json::object(); // mutable extension data must live here, not in callbacks
     std::mt19937 random;
     std::vector<CardState> nextHand;
@@ -78,6 +79,15 @@ struct Amount
 struct Rules
 {
     virtual ~Rules() = default;
+    // Initialization is part of the first transactional step, before round ticks.
+    void Initialize(World& world,Events& events) const
+    {
+        if (world.initialized) return;
+        InitializeBattle(world,events);
+        world.initialized=true;
+    }
+    virtual void InitializeBattle(World&, Events&) const {}
+    virtual void Reinforcements(World&, Events&) const;
     virtual void Begin(World&, Events&) const = 0;
     virtual void BeforeAction(World&,const Action&,Events&) const {}
     virtual void Killed(World&,const std::string&,const std::string&,std::int64_t,Events&) const {}

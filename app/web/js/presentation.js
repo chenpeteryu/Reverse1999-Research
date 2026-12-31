@@ -15,7 +15,10 @@
     const end = Math.max(...tracks.map(e => e.startMs+e.durationMs));
     const actionStart = tracks.find(e => e.type === 9)?.startMs ?? 0;
     const actors = stage.actors.slice();
-    const sides = new Map(hud.map(h => [h.entityId,h.element.classList.contains("ally")]));
+    const field=stage.field;
+    const team=field?.get(caster)?.team;
+    const sameTeam=key=>Boolean(team && field.get(key)?.team===team);
+    const opponent=key=>Boolean(team && field.get(key)?.team && !sameTeam(key));
     const owner = actors.find(a => a.key === caster);
     const start = performance.now();
     const running = new Map();
@@ -57,7 +60,8 @@
       }
       if (type === 13) {
         for (const actor of actors) {
-          const ally = sides.get(actor.key) === sides.get(caster);
+          if (!field?.has(actor.key) || !team) continue;
+          const ally = sameTeam(actor.key);
           const mode = Number(p[ally ? 0 : 1]);
           const selected = ally ? actor.key === caster : defenders.has(actor.key);
           const visible = mode === 2 ? selected : mode === 3 ? !selected :
@@ -67,7 +71,7 @@
       }
       if (type === 21) {
         for (const a of actors) {
-          const order = a === owner ? Number(p[0]) : sides.get(a.key)!==sides.get(caster) ? Number(p[1]) : -1;
+          const order = a === owner ? Number(p[0]) : opponent(a.key) ? Number(p[1]) : -1;
           if (order >= 0) a.shotOrder = order;
         }
         return {exit: () => actors.forEach(a => delete a.shotOrder)};

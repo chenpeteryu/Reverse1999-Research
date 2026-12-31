@@ -410,7 +410,7 @@ public:
         mental_[2240002]=true;
     }
 
-    void Begin(World& w, Events& events) const override
+    void InitializeBattle(World& w, Events& events) const override
     {
         auto& b = w.battle;
         auto& data = w.mechanics;
@@ -420,10 +420,33 @@ public:
             data["moxieLimits"][u.entityId]=units_.at(u.characterId).limit;
             if (stats.contains("modifiers")) data["attributes"][u.entityId]=stats.at("modifiers");
         }
-        for (auto& u:b.entities)
-            if (Active(u) && !data["entered"].contains(u.entityId))
-                recipes_.Run("entry",{w,events},u,{u.entityId,0},Effects(w,u.entityId).Stat(units_.at(u.characterId).stats,"attack"));
-        for (auto& unit:b.entities) mechanics::Moxie::Enter({w,events},unit);
+        if (!data.contains("timed")) data["timed"]=Json::array();
+        for (auto& unit:b.entities)
+            if (Active(unit))
+                recipes_.Run("initialize",{w,events},unit,{unit.entityId,0},
+                    Effects(w,unit.entityId).Stat(units_.at(unit.characterId).stats,"attack"));
+        Reinforcements(w,events);
+    }
+
+    void Reinforcements(World& w, Events& events) const override
+    {
+        auto& entered=w.mechanics["entryRulesApplied"];
+        for (auto& unit:w.battle.entities)
+        {
+            if (!Active(unit) || entered.contains(unit.entityId)) continue;
+            entered[unit.entityId]=true;
+            recipes_.Run("entry",{w,events},unit,{unit.entityId,0},
+                Effects(w,unit.entityId).Stat(units_.at(unit.characterId).stats,"attack"));
+        }
+        Rules::Reinforcements(w,events);
+        mechanics::EnterTeam(w,events,passive_);
+    }
+
+    void Begin(World& w, Events& events) const override
+    {
+        Initialize(w,events); // Direct rule simulations can also start here.
+        auto& b=w.battle;
+        auto& data=w.mechanics;
         mechanics::StartTeam(w,events,passive_);
         // Snapshot order is insertion order. Check the turn limit in Session before ticking.
         if (!data.contains("timed")) data["timed"] = Json::array();

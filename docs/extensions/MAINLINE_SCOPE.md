@@ -111,3 +111,15 @@ R114 的 P-01 已有新证据。本机 work/card-markers/source/configs__card_en
 
 - 示例中的编号和资源均为测试值。status 默认查询 owner，target 读取本次行动目标。按 group 或 category 筛选，mine 为真时仅计入被动持有者施加的实例。min 默认 1，统计匹配的状态实例数，单个实例的剩余次数不算层数。charges 仅读取持有者资源，消耗另配 spend。
 - perRound 必须为正整数。默认按持有实体和规则序号分别计次。声明 resource 的规则沿用同资源共享额度，可用 counter 明确指定共享组，或设为空字符串强制独立。条件未满足不占次数。新回合第一次匹配时重置。
+
+## 建局与入场事件
+
+battle-rules-v1 的 on 支持 initialize、entry 和 roundStart。三者沿用同一套 passive、when、op 和目标规则。
+
+| 时机 | 触发范围 | 用途 |
+| --- | --- | --- |
+| initialize | 首次有效回合前，首发在场实体各一次 | 只在建局时启用的规则 |
+| entry | 每个实体首次上场，含替补实际补位 | 入场护盾、被动、储能等 |
+| roundStart | 每回合开始，持续效果扣时后 | 每轮重置或获得资源 |
+
+初始化先建立所有属性和上限，再执行 initialize，随后是 entry、全局我方入场激情和队伍入场机制。请勿把同一效果在两个事件中重复登记。补位时仅执行新单位的入场逻辑。以战斗实体 team 选择阵营，禁止通过角色编号、横坐标、朝向或 HUD 样式推断阵营。特效 side.caster 与 side.opposite 均以施法者为参照。详见 [战斗流程图](../CURRENT_BATTLE_FLOW.md)。

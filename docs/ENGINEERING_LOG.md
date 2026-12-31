@@ -1,3 +1,10 @@
+## 战斗初始化与阵营数据统一
+
+- app/src/engine/include/re1999/battle_session.hpp、app/src/engine/src/battle_session.cpp、local_match.cpp 在首次有效 Start 事务中调用一次 Initialize，向界面公开 initialized。同批替补就位后分发入场。app/src/engine/src/stage10805.cpp、mechanics/recipes.hpp、registry.hpp 分离 initialize、entry、roundStart。首发先准备双方属性，替补不重复建局。初始护盾按 R114 PART2 首轮 4→3。
+- app/web/js/app.js 通过 entityId 登记在场实体和占位单位，projection.js 按施法者 team 选 side 成员后计算位置，presentation.js 消除从 HUD 样式推断阵营。纳入 R117 side 绑定必要代码，其他并行演出修改未提交。审查本地建局、目标、队伍来源与补位，未发现其他以屏幕坐标或编号前缀判断敌我的路径。
+- app/src/tests/main.cpp、scripts/test_branch_copy_ui.py、scripts/test_vfx_bindings.cjs 覆盖初始化不重入、首轮护盾、次回合、镜头越线、同阵营占位和分身排除。Release、session-only、完整引擎内容与工作区独立窗口通过。单独校验暂存 JS 语法与绑定测试通过，未逐角色验收全部演出。
+- docs/CURRENT_BATTLE_FLOW.md 和 docs/extensions/MAINLINE_SCOPE.md 同步流程、入口和扩展规则。
+
 ## 当前战斗流程核对
 
 - docs/CURRENT_BATTLE_FLOW.md 整理建局与回合循环、整牌和行动区、阵营与特效定位三张图。核对主线 94928cd 与本机 R117 交接工作区，区分已实现流程和阵营定位建议。未改运行逻辑。

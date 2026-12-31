@@ -137,6 +137,7 @@ Json LocalMatch::ToJson() const
                 {"schemaVersion", "1.0"},
                 {"matchId", matchId_},
                 {"phase", PhaseName(frame.phase)},
+                {"initialized",frame.world.initialized},
                 {"revision", frame.revision},
                 {"reason", frame.reason},
                 {"limit", frame.world.limit},

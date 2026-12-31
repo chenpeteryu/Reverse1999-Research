@@ -57,7 +57,7 @@ void Finish(Frame& frame, Events& events, const char* reason)
 }
 
 // Called only after the action and its reactions have settled.
-bool Settle(Frame& frame, Events& events)
+bool Settle(Frame& frame, const Rules& rules, Events& events)
 {
     auto& units = frame.world.battle.entities;
     std::vector<EntityRuntime*> vacancies;
@@ -67,6 +67,7 @@ bool Settle(Frame& frame, Events& events)
         return a->position < b->position;
     });
     bool unfilled = false;
+    bool arrivals=false;
     for (auto* slot : vacancies)
     {
         auto& lost = *slot;
@@ -80,8 +81,9 @@ bool Settle(Frame& frame, Events& events)
         next->listType = "normal";
         events.push_back({{"type", "replacement"}, {"out", lost.entityId}, {"in", next->entityId},
                           {"position", next->position}});
-        mechanics::Moxie::Enter({frame.world,events},*next);
+        arrivals=true;
     }
+    if (arrivals) rules.Reinforcements(frame.world,events);
     return unfilled;
 }
 
@@ -281,7 +283,7 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
         ++frame.cursor;
         frame.segment = 0;
         area["pending"].erase(area["pending"].begin());
-        if (Settle(frame, events))
+        if (Settle(frame, rules, events))
         {
             frame.pendingFollowUps = resolved;
             return;
@@ -311,7 +313,7 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
             RecordDamage(frame,events,first,0);
             ReportKills(world,rules,events);
         }
-        Settle(frame,events);
+        Settle(frame,rules,events);
     }
     frame.phase = ally ? Phase::Enemies : Phase::End;
 }
@@ -331,10 +333,11 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
         }
         frame.insertedThisRound=0;
         ResetLedger(world);
+        rules.Initialize(world,events);
         rules.Begin(world, events);
         RecordDamage(frame,events,0,0);
         ReportKills(world,rules,events);
-        Settle(frame, events);
+        Settle(frame, rules, events);
         if (CheckElimination(frame, events)) return;
         Require(world.reactions.size()<=64,"ACTION_CHAIN_LIMIT");
         for (auto& action:world.reactions)
@@ -372,7 +375,7 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
         rules.End(world, events);
         RecordDamage(frame,events,0,0);
         ReportKills(world,rules,events);
-        Settle(frame, events);
+        Settle(frame, rules, events);
         if (CheckElimination(frame, events)) return;
         Require(world.battle.round < INT_MAX, "ROUND_OVERFLOW");
         ++world.battle.round;
@@ -385,6 +388,11 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
     case Phase::Finished: break;
     }
 }
+}
+
+void Rules::Reinforcements(World& world,Events& events) const
+{
+    for (auto& unit:world.battle.entities) mechanics::Moxie::Enter({world,events},unit);
 }
 
 void Amount::Emit(Events& events) const

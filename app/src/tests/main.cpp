@@ -291,7 +291,9 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 Check(strike.rate==2.6 && strike.bonus==.4,"modules: shared rate and additive field");
                 auto eye=world;
                 roster.at("character.37")={31550140};
+                mechanics::EnterTeam(eye,log,roster);
                 mechanics::StartTeam(eye,log,roster);
+                mechanics::EnterTeam(eye,log,roster);
                 mechanics::StartTeam(eye,log,roster);
                 Check(eye.mechanics.value("eye",0)==4,"modules: entry once per match");
             }
@@ -933,7 +935,18 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     if (!shieldRules) return;
                     auto& arena=shielded.world;
                     Events log;
+                    shieldRules->Initialize(arena,log);
+                    const auto shieldLeft=[&]() {
+                        for (const auto& mark:arena.mechanics.at("timed"))
+                            if (mark.at("id")==31270501) return mark.at("left").get<int>();
+                        return -1;
+                    };
+                    const auto firstEvents=log.size();
+                    shieldRules->Initialize(arena,log);
+                    Check(arena.initialized && firstEvents==log.size() && shieldLeft()==4 &&
+                          arena.battle.entities.front().shieldValue>0,"initial shield precedes round one and fires once");
                     shieldRules->Begin(arena,log);
+                    Check(shieldLeft()==3,"entry shield ticks at first round start");
                     auto& medic=arena.battle.entities.front();
                     Check(medic.shieldValue>0 && mechanics::Buffs::Has(arena,medic,"ControlImmune"),"medic entry shield and immunity");
                     for (int attempt=0;attempt<2;++attempt)

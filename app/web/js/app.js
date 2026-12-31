@@ -464,7 +464,10 @@
       }
     }
 
-    async setActors(specs) {
+    async setActors(specs, field=specs) {
+      // Field membership is independent of asynchronous rig loading, facing
+      // and camera projection. Placeholder units have a placement but no rig.
+      this.field=new Map(field.map(({key,team,placement})=>[key,{team,placement}]));
       const token = ++this.loadToken;
       const prepared = await Promise.all(specs.map(async (spec) => {
         const cached = await this.loadSpine(spec.assetId);
@@ -512,6 +515,7 @@
     }
 
     clear() {
+      this.field=new Map();
       ++this.loadToken;
       this.actors = [];
     }
@@ -653,9 +657,9 @@
     ].slice(0, count);
   }
 
-  function makeActorSpec(character, key, placement, flipX = false) {
+  function makeActorSpec(character, key, placement, flipX = false, team=character.team) {
     return {
-      key,
+      key, team,
       characterId: character.id,
       assetId: character.battleAssetId,
       displayName: character.name,
@@ -1068,7 +1072,7 @@
       // Allies stand on the RIGHT and face left. The supplied 37 skeleton is
       // natively authored facing left, so it must NOT be flipped here (flipping
       // would make her face and cast away from the enemies).
-      specs.push(makeActorSpec(character, actor.entityId, placement, false));
+      specs.push(makeActorSpec(character, actor.entityId, placement, false, actor.team || "ally"));
     });
     const frontEnemies = (msg.enemies || []).filter((enemy) => enemy.frontlinePreview);
     const enemiesForStage = frontEnemies.length ? frontEnemies : (msg.enemies || []).slice(0, Math.max(1, Number(msg.stage?.monsterMax) || 3));
@@ -1081,7 +1085,7 @@
       // Enemies stand on the LEFT and face right. The supplied 河盗 skeleton is
       // natively authored facing left, so flip it horizontally to face the
       // player side (matches the original footage: enemies left face right).
-      specs.push(makeActorSpec(character, actor.entityId, placement, true));
+      specs.push(makeActorSpec(character, actor.entityId, placement, true, actor.team || "enemy"));
     });
     state.actorPlacements = placements;
     try {
@@ -1392,8 +1396,8 @@
   function localInFieldEntities(localState = state.local.state) {
     const entities = Array.isArray(localState?.battle?.entities) ? localState.battle.entities : [];
     return entities.filter((entity) => entity
-      && !entity.isSub
-      && entity.listType !== "sub"
+      && entity.inList!==false && !entity.dead && !entity.isSub
+      && (!entity.listType || entity.listType==="normal")
       && Number(entity.position) > 0);
   }
 
@@ -1903,7 +1907,7 @@
       }
       const character = characterById(entity.characterId);
       if (descriptor.hasSpine && character) {
-        specs.push(makeActorSpec(character, entity.entityId, placement, !ally));
+        specs.push(makeActorSpec(character, entity.entityId, placement, !ally, entity.team));
       } else {
         placeholders.push({ ...item, label, descriptor });
       }
@@ -1920,8 +1924,9 @@
         </div>`).join("");
     }
     if (spineStage) {
-      if (specs.length) {
-        spineStage.setActors(specs).catch((error) => {
+      if (items.length) {
+        const field=items.map(({entity,placement})=>({key:entity.entityId,team:entity.team,placement}));
+        spineStage.setActors(specs,field).catch((error) => {
           console.error(error);
           localLog(`Spine 场景载入失败，保持占位降级：${error.message || error}`);
         });
@@ -3736,7 +3741,7 @@
         const binding = !fx.flightMs && calibration?.binding;
         const screen = binding?.space==="screen";
         if (binding) img.dataset.space=binding.space;
-        const bakedScale = place && calibration?.ortho ? calibration.ortho*(2.5/.87) : Number(fx.scale)||1;
+        const bakedScale = calibration?.ortho ? calibration.ortho*(2.5/.87) : Number(fx.scale)||1;
         const scale = bakedScale*(Number(layer.scale)||1);
         const x = Number(asset.anchor?.x ?? .5), y = Number(asset.anchor?.y ?? .5);
         Object.assign(img.style,{
@@ -3755,22 +3760,24 @@
         let last = -1;
         const update = now => {
           if (!img.isConnected) return;
-          const anchor = place && spineStage?.actors.find(a => a.key === key);
+          const anchor = spineStage?.actors.find(a => a.key === key) || null;
           const shot = anchor?.shotPlacement || place;
+          const point = binding && window.BattleProjection.attachment(binding, anchor, shot,
+            spineStage?.width/spineStage?.height, spineStage, binding.space==="side" ? actorKey : key);
           // Scene effects retain their viewport-relative framing. Actor effects
           // use the same projected height as Spine, including camera motion.
           if (screen) img.style.width=(binding.widthVh/bakedScale)+"vh";
-          else if (shot && asset.type==="vfx") {
-            const worldHeight = shot.worldHeight || calibration?.worldHeight || legacyWorldHeight;
+          else if ((shot || point?.height) && asset.type==="vfx") {
+            const worldHeight = shot?.worldHeight || calibration?.worldHeight || legacyWorldHeight;
             const fixed = binding?.widthVh || calibration?.rootWidth;
+            const effectiveHeight = point?.height || shot?.height || 0;
             const width = fixed ? fixed/bakedScale
-              : shot.height * 200 / ((2.5/.87)*worldHeight);
+              : effectiveHeight * 200 / ((2.5/.87)*worldHeight);
             img.style.width = width+"vh";
           }
-          img.style.opacity = !screen && anchor?.shotClipped ? "0" : "1";
+          img.style.opacity = binding?.space==="side" ? (point ? "1" : "0") :
+            !screen && anchor?.shotClipped ? "0" : "1";
           const age = now-start;
-          const point=binding && window.BattleProjection.attachment(binding,anchor,shot,
-            spineStage?.width/spineStage?.height);
           if (binding) img.dataset.attached=String(Boolean(point));
           if (point) {
             img.style.left=(point.x*100)+"%";
@@ -4674,6 +4681,7 @@
     // Debug-only rig inspection (used by the facing-direction verification).
     getRigs: () => (spineStage?.actors || []).map((actor) => ({
       key: actor.key,
+      team: spineStage.field?.get(actor.key)?.team,
       characterId: actor.characterId,
       flipX: actor.flipX,
       skeletonScaleX: actor.skeleton.scaleX,
