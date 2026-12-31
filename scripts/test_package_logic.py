@@ -56,13 +56,17 @@ config["rules"].extend([{"on":"entry","op":"provider","passive":30660141,"mode":
                          for name in ("ext_curve","ext_blocked","ext_off","ext_cycle1","ext_fault","ext_wrong")])
 config["rules"].extend([
     {"on":"afterAction","op":"invoke","method":"offer","perRound":1,"when":{"extra":False,"round":1}},
-    {"on":"afterAction","op":"react","cast":30660111,"sameTarget":True,"when":{"extra":False},"perRound":1}
+    # Keep the single synthetic tester alive regardless of random enemy crits.
+    {"on":"entry","op":"shield","id":88112,"group":88112,"rate":100,"ceiling":100,"turns":3},
+    {"on":"beforeAction","op":"tag","tag":"probe"},
+    {"on":"beforeAction","op":"temporary","modifiers":{"attack":0.01},"when":{"tag":"probe"}},
+    {"on":"entry","op":"resource","resource":"ticket","amount":1,"cap":2},
+    {"on":"afterAction","op":"react","cast":30660111,"fee":"ticket","sameTarget":True,"when":{"extra":False},"perRound":1}
 ])
 rules.write_text(json.dumps(config),encoding="utf8")
 
-def run():
-    port=9761
-    n=0
+def run(n=0):
+    port=9761+n
     env=dict(os.environ,RE1999_DEBUG_PORT=str(port),RE1999_WEBVIEW_USER_DATA=str(root/f"profile{n}"),
              RE1999_APP_ROOT=str(root))
     env.pop("RE1999_LOCAL_FIXTURE",None)
@@ -94,6 +98,15 @@ def run():
         state=lambda:js("__re1999Test.getLocalState()")
         before=state()
         m=before["mechanics"]
+        if n:
+            assert any(entry["skill"]==ritual for entry in m["history"]),m.get("history")
+            assert not any(card["skillId"]==ritual for card in before["battle"]["hand"])
+            assert "actionTags" not in m and "actionAttributes" not in m
+            assert m["charges"]["ally-1"]["versionProbe"]==1
+            assert m["charges"]["ally-1"]["removedProbe"]==1
+            assert not any(mark["id"]==77123 for mark in m["timed"])
+            print("automatic ritual, version selection and feature removal passed",flush=True)
+            return
         print("modules",m.get("moduleOrder"),m.get("scriptFaults"),flush=True)
         assert "ext_base" in m["moduleOrder"] and "ext_curve" in m["moduleOrder"]
         assert not ({"ext_cycle1","ext_cycle2","ext_off","ext_blocked"} & set(m["moduleOrder"]))
@@ -112,6 +125,8 @@ end
         wait("__re1999Test.getLocalState().mechanics.extraSelection && __re1999Test.getState().localPhase==='select'")
         second=state()
         m=second["mechanics"]
+        assert m["charges"]["ally-1"]["ticket"]==0
+        assert not {"actionAttributes","actionTags"} & set(m)
         assert m["packageState"]["entity/ally-1"]["called"]
         assert m["packageState"]["shared/ext_curve"]["follow"]
         assert m["packageState"]["shared/ext_curve"]["count"]==3
@@ -130,3 +145,24 @@ end
 
 
 run()
+
+ritual=next(s["id"] for s in json.loads((folder/"definition.json").read_text(encoding="utf-8-sig"))["skills"] if s.get("isBigSkill"))
+config["rules"].extend([
+    {"skill":ritual,"versions":{str(ritual):{"on":"cast","op":"resource","resource":"versionProbe","cap":2,"amount":1}}},
+    {"on":"cast","skill":ritual,"minPortrait":1,"op":"resource","resource":"versionProbe","cap":2,"amount":1},
+    {"on":"entry","op":"grant","buff":{"id":77123,"group":77123,"negative":False,"turns":3,"modifiers":{},"featureIds":[77124]}},
+    {"on":"beforeAction","op":"consume","skill":ritual,"buffId":77123},
+    {"on":"buffRemoved","op":"resource","resource":"removedProbe","cap":2,"amount":1,"when":{"eventFeature":77124,"origin":"consumed"}}
+])
+config["gauge"]={"initial":2,"rituals":[{"skill":ritual,"threshold":2,"cost":1,"reset":True,"deal":"auto"}]}
+rules.write_text(json.dumps(config),encoding="utf8")
+run(1)
+# WebView2 releases its profile asynchronously after the host exits.
+for attempt in range(40):
+    try:
+        shutil.rmtree(root)
+        break
+    except PermissionError:
+        if attempt==39:
+            raise
+        time.sleep(.5)

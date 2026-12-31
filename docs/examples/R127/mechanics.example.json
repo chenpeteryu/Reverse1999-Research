@@ -1,0 +1,104 @@
+{
+  "format": "battle-rules-v1",
+  "rules": [
+    {
+      "on": "beforeAction",
+      "op": "tag",
+      "tag": "counter",
+      "skill": 101
+    },
+    {
+      "on": "beforeAction",
+      "op": "temporary",
+      "when": {
+        "tag": "counter"
+      },
+      "modifiers": {
+        "crit": 0.1
+      }
+    },
+    {
+      "on": "hit",
+      "op": "modifyHit",
+      "part": "primary",
+      "factor": 1.2,
+      "when": {
+        "targetCount": 1
+      }
+    },
+    {
+      "on": "allyAction",
+      "op": "resource",
+      "resource": "progress",
+      "cap": 5,
+      "amount": 1,
+      "when": {
+        "extra": true
+      }
+    },
+    {
+      "on": "resourceChanged",
+      "op": "react",
+      "cast": 102,
+      "fee": "progress",
+      "feeAmount": 5,
+      "perRound": 1,
+      "when": {
+        "eventResource": "progress",
+        "compare": {
+          "field": "resource",
+          "resource": "progress",
+          "test": "ge",
+          "value": 5
+        }
+      }
+    },
+    {
+      "on": "cast",
+      "op": "convert",
+      "skill": 103,
+      "from": "input",
+      "cost": 3,
+      "resource": "output",
+      "amount": 1,
+      "cap": 5
+    },
+    {
+      "on": "cast",
+      "op": "pool",
+      "skill": 104,
+      "target": "target",
+      "count": 1,
+      "excludeActive": true,
+      "candidates": [
+        {
+          "weight": 2,
+          "buff": {
+            "id": 9001,
+            "group": 9001,
+            "turns": 2,
+            "negative": false,
+            "modifiers": {
+              "attack": 0.1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "skill": 105,
+      "versions": {
+        "105": {
+          "on": "cast",
+          "op": "gain",
+          "limit": 5
+        },
+        "205": {
+          "on": "cast",
+          "op": "gain",
+          "limit": 6
+        }
+      }
+    }
+  ]
+}

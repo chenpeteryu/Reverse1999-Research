@@ -18,14 +18,19 @@ struct Glow : Module
     static void Apply(World& w,const Action& action,const EntityRuntime& target,double panel,int layers,bool halo)
     {
         auto& d=w.mechanics;
-        if (!layers || target.team!="enemy") return;
+        if (layers<=0 || target.team!="enemy") return;
         auto& status=d[halo?"halo":"burn"][target.entityId];
         const int old=status.is_null()?0:status.value("layers",0);
         const auto count=std::count_if(w.battle.entities.begin(),w.battle.entities.end(),
             [](const auto& u){return Active(u)&&u.team=="enemy";});
         if (halo && old>=20 && count>1) return;
         if (!old) status={{"source",action.actor},{"attack",panel},{"skill",action.skill}};
-        status["layers"]=std::min(30,old+layers);
+        // Only effective layers acquire ownership. Attempts still feed the team resource below.
+        if (old && !status.contains("sources"))
+            status["sources"]=Json::array({status});
+        const int added=std::min(layers,30-old);
+        if (added>0) status["sources"].push_back({{"source",action.actor},{"attack",panel},{"skill",action.skill},{"layers",added}});
+        status["layers"]=old+added;
         if (d.value("mode","")=="glow" && count>0)
             d["glow"]=d.value("glow",0.0)+5.0*layers/static_cast<double>(count);
     }

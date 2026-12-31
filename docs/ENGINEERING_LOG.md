@@ -1,3 +1,12 @@
+## R127 方案 1 通用机制增量
+
+按 work/R120-Mechanisms/R125-classification/方案1通用机制.csv 的 20 类复核。R126 SDK 保留，方案 2、3 的包和角色内容留给角色 Agent。
+
+- app/src/engine/include/re1999/mechanics/recipes.hpp 增加比较、事件筛选、状态消耗、可重放池、转换、位移、对象槽、行动标签、附加行动费用与分支复制，修正不同信号计数互相占用。
+- app/src/engine/src/stage10805.cpp 接入分段倍率、临时属性清理、仪式准入、队友通知、均分、塑造版本、退场清理和统一施法。避免特殊仪式绕开 cast。与 app/src/engine/include/re1999/mechanics/glow.hpp 一同按有效新增层保留持续伤害归属。余晖累计公式不变。
+- app/src/tests/main.cpp 和 scripts/test_package_logic.py 负责核心回归与后台隔离对局。额外测试护盾仅存在于测试副本。
+- 项目说明.md、docs/接口说明.md、docs/角色机制开发入口.md 链接 docs/R127_方案1通用机制增量.md 及 docs/examples/R127/ 示例。正式目录仅发布 exe 与新说明，角色包、共享包及美术不变。
+
 ## R126 共享扩展和按需角色脚本
 
 - app/src/engine/include/re1999 下 engine.hpp、extensions.hpp、mechanics/registry.hpp、mechanics/recipes.hpp 与 src/engine.cpp 负责目录发现、入场依赖互斥、脚本分发和操作校验。

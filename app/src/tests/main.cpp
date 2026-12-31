@@ -448,6 +448,37 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     ])"),{});
                     Events emitted;
                     {
+                        auto sandbox=trial;
+                        auto& host=sandbox.battle.entities.front();
+                        mechanics::Recipes common;
+                        common.Bind(host.characterId,re1999::Json::parse(R"([
+                            {"on":"beforeAction","op":"tag","tag":"counter"},
+                            {"on":"beforeAction","op":"temporary","modifiers":{"attack":0.25},"when":{"tag":"counter"}},
+                            {"on":"cast","op":"resource","resource":"first","amount":5,"cap":5},
+                            {"on":"cast","op":"convert","from":"first","cost":3,"resource":"second","amount":2,"cap":2,
+                             "when":{"compare":{"field":"resource","resource":"first","test":"ge","value":3}}},
+                            {"on":"cast","op":"convert","from":"first","cost":1,"resource":"second","amount":1,"cap":2},
+                            {"on":"cast","op":"pool","count":3,"candidates":[
+                              {"weight":2,"buff":{"id":911,"group":911,"negative":false,"turns":2,"modifiers":{"attack":0.1}}},
+                              {"weight":1,"buff":{"id":912,"group":912,"negative":false,"turns":2,"modifiers":{"attack":0.2}}}]},
+                            {"on":"afterAction","op":"consume","buffId":911}
+                        ])"),{});
+                        sandbox.mechanics["timed"]=re1999::Json::array();
+                        common.Run("beforeAction",{sandbox,emitted},host,{host.entityId,202});
+                        auto replay=sandbox;
+                        auto& peer=replay.battle.entities.front();
+                        Events repeated;
+                        common.Run("cast",{sandbox,emitted},host,{host.entityId,202});
+                        common.Run("cast",{replay,repeated},peer,{peer.entityId,202});
+                        auto& m=sandbox.mechanics;
+                        Check(m.at("timed")==replay.mechanics.at("timed") && m.at("timed").size()==2,"seeded pool without replacement");
+                        const auto& bank=m.at("charges").at(host.entityId);
+                        Check(bank.at("first")==2 && bank.at("second")==2 && m.at("actionAttributes").at(host.entityId).at("attack")==0.25,"conditional conversion and action modifier");
+                        common.Run("afterAction",{sandbox,emitted},host,{host.entityId,202});
+                        Check(m.at("timed").size()==1 && m.at("timed").front().at("id")==912,"consume matching layer");
+                        emitted.clear();
+                    }
+                    {
                         auto shieldWorld=trial;
                         auto twin=shieldWorld.battle.entities.front();
                         twin.entityId="test-shield-peer";
@@ -1090,7 +1121,15 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     for(int j=0;j<2;++j) renamed.Run("teamAttacked",{reacted,log},model,{"enemy-1",1});
                     Check(reacted.reactions.size()==1 && reacted.reactions.front().skill==701,"rule reused under different character, passive, skill and charge IDs");
                     arena.mechanics["halo"]["enemy-1"]={{"source","ally-1"},{"attack",100},{"layers",2}};
+                    auto& victim=mechanics::Unit(arena,"enemy-1");
+                    mechanics::Glow::Apply(arena,{"ally-1",901},victim,200,2,true);
                     shieldRules->End(arena,log);
+                    const auto& residual=arena.mechanics.at("halo").at("enemy-1");
+                    Check(residual.at("layers")==2 && residual.at("sources").size()==1 &&
+                          residual.at("sources").front().at("attack")==100,"decay keeps oldest source snapshot");
+                    Check(std::any_of(log.begin(),log.end(),[](const auto& ev){
+                        return ev.value("periodic",false) && ev.value("skill",0)==901 && ev.value("rawAmount",0.0)==24;
+                    }),"separate periodic snapshots");
                     bool tick=false;
                     for (const auto& event:log)
                         if (event.value("periodic",false) && event.contains("rawAmount") && event.at("rawAmount")==12) tick=true;
