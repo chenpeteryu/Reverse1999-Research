@@ -1,3 +1,9 @@
+## R117 美术接入与全屏适配
+
+- scripts/install_r117_calibration.py 从项目根目录运行，核对 work/R117-All-VFX-Handoff-v1.zip 的 9792 个 runtime 文件（JSON 按内容、PNG 按字节）。app/resources/interfaces/characters/character_{3053,3066,3079,3083,3127,3134,3139,3158}/camera.json 前四份补装，全部补入 vfxOrthoSize 标定，共 40 项。保留原 runtime.fragment.json 和帧。资源仅本地。
+- app/web/js/projection.js 按绑定读取标定并传递投影点高度，presentation.js 保存世界高度，app.js 按投影高度和烘焙正交尺寸计算宽度。vfxRootWidthVh 可选固定宽度并对齐角色脚底。未配置镜头的包沿用旧标定。
+- 三份 JS 语法检查通过。work/vfx-scale-audit/r117/probe-log.json 独立窗口 1280×720 验证 37 unique.01，2170ms 原审计 298.46vh，原始镜头实测约 428.5vh，适配后 149.72vh。矩阵在该帧投影约 71.93%，与审计 25.50% 不符。固定宽度为临时措施，非完整动态还原。special1 跟随、其余角色逐帧验收和 4 个阻塞素材仍待处理。
+
 ## R114 通用被动条件和次数隔离
 
 - app/src/engine/include/re1999/mechanics/recipes.hpp 增加组合条件、状态实例与来源筛选、资源门槛和绑定校验，修复无资源名的规则误共享回合额度，保留显式共享。

@@ -3568,7 +3568,7 @@
   }
 
   // Bake calibration: clip.scale = ortho * (2.5 / .87), visible span = 2 * ortho.
-  const vfxWidthPerActor = 2 / ((2.5 / .87) * 1.2591644196221103);
+  const legacyWorldHeight = 1.2591644196221103;
   function playSkillEffect(skill, actorKey, trigger = "cast", targetKey = null, epoch = performance.now(), recipients = null) {
     if (!dom.battleEffectLayer) return false;
     let played = false;
@@ -3606,7 +3606,9 @@
           img.style.visibility = "visible";
         };
         source.onerror = () => { pending = false; };
-        const scale = (Number(fx.scale)||1)*(Number(layer.scale)||1);
+        const calibration = place && asset.type==="vfx" && window.BattleProjection.calibration(fx);
+        const bakedScale = calibration?.ortho ? calibration.ortho*(2.5/.87) : Number(fx.scale)||1;
+        const scale = bakedScale*(Number(layer.scale)||1);
         const x = Number(asset.anchor?.x ?? .5), y = Number(asset.anchor?.y ?? .5);
         Object.assign(img.style,{
           left: `${(place?.x ?? .5)*100}%`,
@@ -3629,7 +3631,10 @@
           // Scene effects retain their viewport-relative framing. Actor effects
           // use the same projected height as Spine, including camera motion.
           if (shot && asset.type==="vfx") {
-            img.style.width = (shot.height * vfxWidthPerActor * 100)+"vh";
+            const worldHeight = shot.worldHeight || calibration?.worldHeight || legacyWorldHeight;
+            const width = calibration?.rootWidth ? calibration.rootWidth/bakedScale
+              : shot.height * 200 / ((2.5/.87)*worldHeight);
+            img.style.width = width+"vh";
           }
           img.style.opacity = anchor?.shotClipped ? "0" : "1";
           const age = now-start;
@@ -3639,7 +3644,8 @@
             const t = origin ? Math.max(0,Math.min(1,age/fx.flightMs)) : 1;
             const from = origin || shot;
             img.style.left = ((from.x*(1-t)+shot.x*t)*100)+"%";
-            img.style.top = (((from.baseline-from.height/2)*(1-t)+(shot.baseline-shot.height/2)*t)*100)+"%";
+            const offset = calibration?.rootWidth ? 0 : .5;
+            img.style.top = (((from.baseline-from.height*offset)*(1-t)+(shot.baseline-shot.height*offset)*t)*100)+"%";
           }
           if (age>=ttl) { img.remove(); return; }
           if (age>=0) {

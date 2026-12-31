@@ -29,10 +29,10 @@
       el.style[key] = value;
       restore.push(() => { el.style[key] = old; });
     }
-    function position(key, x, baseline, height) {
+    function position(key, x, baseline, height, worldHeight) {
       const actor = stage.actors.find(a => a.key === key);
       if (actor && [x,baseline,height].every(Number.isFinite) && height > 0)
-        actor.shotPlacement = {x, baseline, height};
+        actor.shotPlacement = {x, baseline, height, worldHeight};
     }
     function camera(x, y, zoom) {
       if (![x,y,zoom].every(Number.isFinite) || zoom <= 0) return;

@@ -1,5 +1,6 @@
 // Row-major world-to-clip matrices, column vectors, positive w in front.
 (() => {
+  const calibration = new WeakMap();
   const tracks = new WeakMap();
   const vector = (v,n) => Array.isArray(v) && v.length===n && v.every(Number.isFinite);
   function project(m, point, aspect, viewport) {
@@ -30,7 +31,15 @@
     if (!response.ok) throw Error("camera file "+response.status);
     const data = await response.json();
     if (data.format!=="world-camera-v1") throw Error("camera format");
+    const worldHeight=Object.values(data.tracks)[0]?.frames?.[0]?.points?.caster?.[3];
     for (const skill of character.skills || []) {
+      for (const fx of skill.effectAssets || []) {
+        const width=data.vfxRootWidthVh?.[fx.assetId];
+        const rootWidth=Number.isFinite(width) && width>0 && width<=500 ? width : null;
+        const ortho=data.vfxOrthoSize?.[fx.assetId];
+        if (Number.isFinite(worldHeight) && worldHeight>0)
+          calibration.set(fx,{worldHeight,rootWidth,ortho:Number.isFinite(ortho) && ortho>0 ? ortho : null});
+      }
       for (const e of skill.presentationEvents || []) {
         if (e.type!==30 || !Object.hasOwn(data.tracks,e.params[0])) continue;
         tracks.set(e,validate(data.tracks[e.params[0]],e.durationMs));
@@ -70,12 +79,12 @@
           const head=project(m,[p[0],p[1]+p[3],p[2]],aspect,viewport);
           const height=feet && head && feet[1]-head[1];
           actor.shotClipped=!(height>0 && Number.isFinite(height));
-          if (!actor.shotClipped) position(key,feet[0],feet[1],height);
+          if (!actor.shotClipped) position(key,feet[0],feet[1],height,p[3]);
         }
       },
       exit(){touched.forEach(clear);}
     };
   }
-  window.BattleProjection={load,project,validate,has:event=>tracks.has(event)};
+  window.BattleProjection={calibration:fx=>calibration.get(fx),load,project,validate,has:event=>tracks.has(event)};
   window.BattlePresentation.register(30,begin);
 })();
