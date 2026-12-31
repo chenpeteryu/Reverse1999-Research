@@ -991,26 +991,52 @@
     state.hudEntries = [];
   }
 
+  // The right segment fills exactly the remaining space while a shield is active.
+  function renderVitality(element,hp,maxHp,shield=0,guard=0,dead=false) {
+    const health=Math.max(0,Number(hp)||0);
+    const barrier=dead?0:Math.max(0,Number(shield)||0);
+    const capacity=barrier>0 ? health+barrier : Math.max(0,Number(maxHp)||0);
+    const fraction=capacity>0 ? Math.min(1,health/capacity) : 0;
+    const track=element.querySelector(".hp-track");
+    const before=Number(track.dataset.shield)||0;
+    track.dataset.shield=String(barrier);
+    track.querySelector(".hp-fill").style.width=(fraction*100)+"%";
+    track.setAttribute("aria-label",`生命 ${health} / ${maxHp}，护盾 ${barrier}`);
+    element.classList.toggle("shielded",barrier>0);
+    element.classList.toggle("dead",Boolean(dead));
+    element.querySelector(".hp-num").textContent=
+      `${health}${barrier>0 ? " +"+barrier+"盾" : ""}${guard ? " · G"+guard : ""}`;
+    if (before!==barrier && !dead && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const ward=element.querySelector(".shield-ward");
+      for (const motion of ward.getAnimations()) motion.cancel();
+      const broken=barrier===0;
+      ward.animate([
+        {opacity:0.95,transform:"translateX(-50%) scale("+ (barrier>before?0.88:0.98) +")"},
+        {opacity:broken?0:0.46,transform:"translateX(-50%) scale("+(broken?1.14:1)+")"}
+      ],{duration:broken?340:470,easing:"ease-out"});
+    }
+  }
+
   function addActorHud(actor, placement, ally) {
     const element = document.createElement("div");
     element.className = `actor-hud ${ally ? "ally" : "enemy"}`;
     element.dataset.entityId = actor.entityId || "";
     const maxHp = Number(actor.maxHp) || 0;
     const hp = Number.isFinite(Number(actor.hp)) ? Number(actor.hp) : maxHp;
-    const pct = maxHp > 0 ? Math.max(0, Math.min(100, (hp / maxHp) * 100)) : 0;
     element.title = `${actor.name}：HP ${hp} / ${maxHp}（接口静态数值，非战斗状态；菱形为激情点布局位，权威 BattleState 到达后点亮）`;
     element.innerHTML = `
       <div class="actor-name">${esc(actor.name)}</div>
-      <div class="hp-track" role="img" aria-label="HP ${esc(hp)} / ${esc(maxHp)}"><div class="hp-fill" style="width:${pct.toFixed(1)}%"></div></div>
+      <div class="hp-track" role="img"><div class="hp-fill"></div><div class="shield-fill"></div></div>
+      <div class="shield-ward" aria-hidden="true"></div>
       <div class="hp-line">
         <span class="pips" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
         <span class="hp-num">${esc(hp)}</span>
       </div>
     `;
     dom.actorHudLayer.appendChild(element);
-    // 42px ≈ HUD block height + a small gap, so the pips row sits just above
-    // the head (bounds top = placement.baseline - placement.height).
-    state.hudEntries.push({ element, placement, offset: 42, entityId: actor.entityId });
+    renderVitality(element,hp,maxHp,actor.shieldValue,actor.guard,actor.dead);
+    // Anchor the entire label above the actor even when status badges wrap.
+    state.hudEntries.push({ element, placement, offset: 4, entityId: actor.entityId });
   }
 
   function positionHudEntries() {
@@ -1019,6 +1045,11 @@
     for (const entry of state.hudEntries) {
       const { placement, element, offset } = entry;
       const topFraction = placement.baseline - placement.height;
+      const height=Math.round(placement.height*viewportHeight);
+      if (entry.wardHeight!==height) {
+        entry.wardHeight=height;
+        element.style.setProperty("--ward-height",height+"px");
+      }
       element.style.left = `${(placement.x * 100).toFixed(3)}%`;
       element.style.top = `${(topFraction * viewportHeight - layerRect.top - offset).toFixed(1)}px`;
     }
@@ -1830,14 +1861,7 @@
       const exPoint = Math.max(0, Math.floor(Number(entity.exPoint) || 0));
       const shield = Number(entity.shieldValue) || 0;
       const guard = Number(entity.guard) || 0;
-      const pct = maxHp > 0 ? Math.max(0, Math.min(100, (hp / maxHp) * 100)) : 0;
-      const fill = element.querySelector(".hp-fill");
-      if (fill) fill.style.width = `${pct.toFixed(1)}%`;
-      const num = element.querySelector(".hp-num");
-      if (num) num.textContent = `${hp}${shield > 0 ? ` +${shield}盾` : ""}${guard !== 0 ? ` · G${guard}` : ""}`;
-      element.classList.toggle("dead", Boolean(entity.dead));
-      const track = element.querySelector(".hp-track");
-      if (track) track.setAttribute("aria-label", `HP ${hp} / ${maxHp}`);
+      renderVitality(element,hp,maxHp,shield,guard,entity.dead);
       const m=localState.mechanics || {};
       const limit=m.moxieLimits?.[entity.entityId] || 5;
       const meter=element.querySelector(".pips");
@@ -3700,16 +3724,7 @@
       const exPoint = Math.max(0, Math.floor(Number(entity.exPoint) || 0));
       const shield = Number(entity.shieldValue) || 0;
       const guard = Number(entity.guard) || 0;
-      const pct = maxHp > 0 ? Math.max(0, Math.min(100, (hp / maxHp) * 100)) : 0;
-      const fill = element.querySelector(".hp-fill");
-      if (fill) fill.style.width = `${pct.toFixed(1)}%`;
-      const num = element.querySelector(".hp-num");
-      if (num) {
-        num.textContent = `${hp}${shield > 0 ? ` +${shield}盾` : ""}${guard !== 0 ? ` · G${guard}` : ""}`;
-      }
-      element.classList.toggle("dead", Boolean(entity.dead));
-      const track = element.querySelector(".hp-track");
-      if (track) track.setAttribute("aria-label", `HP ${hp} / ${maxHp}`);
+      renderVitality(element,hp,maxHp,shield,guard,entity.dead);
       const pips = element.querySelectorAll(".pips i");
       pips.forEach((pip, index) => pip.classList.toggle("lit", index < exPoint));
       element.title = `${entity.entityId} · ${entity.characterId}：HP ${hp} / ${maxHp} · 激情点 ${exPoint}/5${shield > 0 ? `，护盾 ${shield}` : ""}${guard !== 0 ? `，Guard ${guard}` : ""}${entity.dead ? "（已死亡）" : ""}（权威回放 BattleState）`;

@@ -1,3 +1,7 @@
+## R123 护盾显示
+
+app/web/js/app.js 统一初始、实战和回放的生命与护盾比例，使用战斗实体的 shieldValue。app/web/css/style.css 绘制绿色生命、白色护盾和随角色移动的护盾光效，按实际高度向上排列信息。scripts/test_shield_hud.py 通过隔离包验证实战、极值与破盾状态，未改战斗结算或角色包。
+
 ## R122 后台自动化启动
 
 win_host/main.cpp 和 startup.hpp 让加载与主窗口首次显示时置底且不激活，重复启动不唤起已有实例。statistics_window.hpp 避免后台统计页抢焦点。app/tools 下两个 UI 回归入口及 scripts/test_character_filter.py、test_saved_formations.py 默认传 --background。test_background_launch.py 检查焦点、尺寸、重复启动、定向抓图，test_extension_panels.py 改截取统计 WebView。AGENTS.md、项目说明.md 和正式版使用说明记录默认流程。正式版仅更新 exe 和使用说明。未模拟用户真实点击任务栏。
