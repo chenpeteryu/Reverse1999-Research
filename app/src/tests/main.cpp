@@ -195,6 +195,17 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
         Events log;
         rules->Begin(world,log);
         Check(world.battle.actPoint==size,"one AP per training ally");
+        for (const std::string feature:{"Disarm","Forbid","Seal"})
+        {
+            auto controlled=world;
+            controlled.mechanics["timed"].push_back({{"target","ally-1"},{"left",1},{"featureTypes",{feature}}});
+            Check(rules->Controlled(controlled,{"ally-1",30660111})==(feature=="Disarm") &&
+                  rules->Controlled(controlled,{"ally-1",30660131,"",true})==(feature=="Seal"),
+                  "attack and ultimate use different lock categories");
+            controlled.mechanics["timed"].back()["target"]="ally-4";
+            Check(rules->Controlled(controlled,{"ally-4",30530121})==(feature=="Forbid"),
+                  "healing spell respects silence only");
+        }
         auto next=world;
         next.battle.round=2;
         next.battle.hand.clear();

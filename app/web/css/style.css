@@ -822,3 +822,28 @@ button { font: inherit; color: inherit; }
 @keyframes eureka-close {
   from { background:#b8d5f1; box-shadow:0 0 4px #9fcffc; }
 }
+
+/* Local card packs share the same face in the hand and action queue. */
+.hand-card .hc-frame.illustrated { isolation:isolate; padding:4px 4px 0; background:#131211; }
+.hc-shell,.hc-icon,.hc-tag { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.hc-shell { z-index:-1; }
+.hand-card .illustrated .hc-art { border:0; background:#191813; }
+.hand-card .illustrated .hc-art::before { display:none; }
+.hc-icon { object-fit:cover; z-index:2; }
+.hc-marks { position:absolute; inset:3px 2px auto auto; z-index:3; display:grid; justify-items:end; gap:2px; pointer-events:none; }
+.hc-marks span { background:rgba(18,28,36,.94); color:#ffe6aa; font:bold clamp(9px,.73vw,12px)/1.3 sans-serif; padding:1px 4px; border-left:2px solid #ecc16a; }
+.sealed .hc-icon { filter:grayscale(1) brightness(.5); }
+.sealed .hc-marks span:first-child { background:#822d37; color:white; }
+.hand-card .illustrated .hc-name { margin:1px 0; }
+.hand-card .illustrated .hc-banner { position:relative; isolation:isolate; margin:0 -4px; padding:3px 0; text-align:center; background:#34343b; color:#fff4d9; font-style:normal; letter-spacing:.08em; }
+.illustrated .hc-banner[data-type="1"],.illustrated .hc-banner[data-type="2"] { background:#942435; }
+.illustrated .hc-banner[data-type="3"] { background:#66447f; }
+.illustrated .hc-banner[data-type="4"] { background:#345b83; }
+.illustrated .hc-banner[data-type="6"] { background:#246c63; }
+.hc-tag { z-index:-1; opacity:.75; }
+.card-choice-icon { width:31px; height:40px; object-fit:cover; margin-right:10px; vertical-align:middle; }
+
+.hc-ultimate { position:absolute; right:5px; top:3px; font:bold 10px/1.3 var(--serif); color:#ffde90; }
+.hc-marks { max-width:96%; }
+.hc-marks span { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#skill-variant-choice button:disabled { opacity:.55; }

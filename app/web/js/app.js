@@ -1109,8 +1109,72 @@
     return ({ active_1: "神秘术 I", active_2: "神秘术 II", unique: "至终仪式" })[group] || "技能";
   }
 
+  const cardBase = ASSET_BASE+"card-ui/";
+  let cardArt = {};
+  const cardReady = fetch(cardBase+"index.json").then(r=>r.json()).then(data=>{
+    cardArt=data;
+  }).catch(()=>console.warn("Local card art unavailable"));
+  const typeLabels = {1:"现实",2:"精神",3:"减益",4:"增益",5:"反制",6:"治疗",9:"吟诵/特殊",13:"选择"};
+  function cardImage(file,cls) {
+    return /^[0-9]+[.]png$/.test(file) ?
+      `<img class="${cls}" src="${cardBase}${file}" draggable="false" alt="">` : "";
+  }
+  document.addEventListener("error",event=>{
+    if (event.target?.matches?.(".hc-frame img,.card-choice-icon")) event.target.remove();
+  },true);
+
+  function controlLabel(unit,skill,mechanics) {
+    const big=skill?.group==="unique" || skill?.group?.startsWith("unique_");
+    const tag=skill?.effectTag;
+    const priorities={CastChannel:4,Dizzy:3,Charm:3,Frozen:2,Freeze:2,Petrified:2,Sleep:1,
+      Seal:big?0:-1,Disarm:!big && [1,2].includes(tag)?0:-1,Forbid:!big && tag>=3 && tag<=6?0:-1};
+    const names={CastChannel:"吟诵",Dizzy:"眩晕",Charm:"魅惑",Frozen:"冰冻",Freeze:"冰冻",
+      Petrified:"石化",Sleep:"睡眠",Seal:"封印",Disarm:"缴械",Forbid:"缄默"};
+    let priority=-1, text="";
+    for (const mark of mechanics?.timed || []) {
+      if (mark.target!==unit) continue;
+      for (const key of mark.featureTypes || []) {
+        if (priorities[key]>priority) {
+          priority=priorities[key];
+          text=mark.name || names[key];
+        }
+      }
+    }
+    return text;
+  }
+
+  function cardFlags(card,control="") {
+    const enchants = new Set((card.enchants || []).map(e=>e.enchantId ?? e));
+    const extra = new Set((card.extraInfos || []).map(e=>e.key ?? e));
+    const lock = control || (enchants.has(10001) ? "冻结" :
+      card.unnamedLocked || extra.has(5) ? "禁用" : "");
+    const marks=[];
+    if (card.tempCard) marks.push("预备");
+    if (enchants.has(10010)) marks.push("分维 · 0 AP");
+    else if (extra.has(8) || card.showNoCostTips) marks.push("简化");
+    else if (card.cardType===6) marks.push("0 AP");
+    for (const id of enchants) {
+      if (![10001,10005,10010].includes(id)) marks.push(cardArt.enchants?.[id] || "附魔");
+    }
+    if (card.energy>0) marks.push("启示 ×"+card.energy);
+    if (card.preDelete) marks.push("待移除");
+    if (lock) marks.unshift(lock);
+    return {marks,lock,blockade:enchants.has(10005),frozen:enchants.has(10001),
+      noMove:extra.has(4) || enchants.has(10001) || card.cardType===6,freeCopy:enchants.has(10010)};
+  }
+
+  function handPosition(card,index,hand) {
+    if (!card.blockade || card.lock) return card;
+    const lock=index>0 && index<hand.length-1 ? "封锁" : "";
+    return {...card,lock,marks:[lock || "封锁 · 可用",...card.marks]};
+  }
+
   function cardVisualHtml(card) {
-    const banner = card.freeCopy ? "分维 · 0 AP" : battleGroupBanner(card.group);
+    const art=cardArt[card.skillId];
+    const banner = art ? typeLabels[art.type] || art.label :
+      typeLabels[card.effectTag] || battleGroupBanner(card.group);
+    const flags=card.marks || [];
+    const marks=flags.map(label=>`<span title="${esc(label)}">${esc(label)}</span>`).join("");
     let stars = "";
     if (card.group === "unique" || card.group?.startsWith("unique_")) {
       stars = `<span class="hc-star lit">✦</span><span class="hc-star lit">✦</span><span class="hc-star lit">✦</span>`;
@@ -1120,11 +1184,14 @@
         stars += `<span class="hc-star${i < rank ? " lit" : ""}">★</span>`;
       }
     }
-    return `<span class="hc-frame">
+    return `<span class="hc-frame${art?" illustrated":""}${card.lock?" sealed":""}" data-skill="${esc(String(card.skillId))}">
+      ${cardImage(art?.frame,"hc-shell")}
+      ${art && card.group?.startsWith("unique") ? '<span class="hc-ultimate">仪式</span>' : ""}
       <span class="hc-stars" aria-hidden="true">${stars}</span>
-      <span class="hc-art"><span class="hc-glyph" aria-hidden="true">${esc(card.glyph)}</span></span>
+      <span class="hc-art"><span class="hc-glyph" aria-hidden="true">${esc(card.glyph)}</span>${cardImage(art?.icon,"hc-icon")}
+      <span class="hc-marks">${marks}</span></span>
       <span class="hc-name">${esc(card.name)}</span>
-      <span class="hc-banner">${esc(banner)}</span>
+      <span class="hc-banner" data-type="${esc(String(art?.type || ""))}" title="${esc(art?.label || banner)}">${cardImage(art?.tag,"hc-tag")}<span>${esc(banner)}</span></span>
     </span>`;
   }
 
@@ -1357,15 +1424,18 @@
         id: `local-card-${index}`,
         index,
         skillId: card.skillId,
+        effectTag: skill?.effectTag,
         selfTarget: skill?.selfTarget,
         variants: skill?.variants || [],
         selectOrdinary: Boolean(skill?.selectOrdinary),
-        freeCopy: (card.enchants || []).some(item => item.enchantId === 10010),
+        ...cardFlags(card,skill?.variants?.length ?
+          (skill.variants.map(id=>controlLabel(card.uid,findSkillAnywhere(id)?.skill,localState.mechanics)).every(Boolean) ? "分支禁用" : "") :
+          controlLabel(card.uid,skill,localState.mechanics)),
         allyTarget: skill?.allyTarget,
         uid: card.uid || `hand-${index}`,
         cardType: card.cardType,
         name,
-        group: skill?.group || (card.cardType === 6 ? "unique" : "active_1"),
+        group: skill?.group || (card.cardType === 6 ? "active_3" : "active_1"),
         rank: Number(skill?.rank) || 0,
         description: skill?.description || "",
         anim: skill?.presentationAnimation || "",
@@ -1510,16 +1580,16 @@
     const locked = localCardBlocked();
     dom.battleHand.innerHTML = cards.map((card) => {
       const currentIndex = (local.handOrder || []).indexOf(card.id);
-      const tip = `本地手牌 #${currentIndex + 1} · 拥有者 ${card.uid} · ${card.name}（技能 ${card.skillId}）\n${card.description}\n手动选入出牌槽；每次编辑发送完整 opers 预览。AP 以 draft.remaining 为准，不在页面自行计算返还。${locked ? "\n当前阶段已锁定" : ""}`;
+      const tip = `类型 · ${cardArt[card.skillId]?.label || battleGroupBanner(card.group)} ${card.marks.join(" · ")}\n本地手牌 #${currentIndex + 1} · 拥有者 ${card.uid} · ${card.name}（技能 ${card.skillId}）\n${card.description}\n手动选入出牌槽；每次编辑发送完整 opers 预览。AP 以 draft.remaining 为准，不在页面自行计算返还。${locked ? "\n当前阶段已锁定" : ""}`;
       const moveTools = `<span class="hand-move-tools" role="group" aria-label="移动 ${esc(card.name)}">${[-1, 1].map((direction) => {
         const label = direction < 0 ? "◀" : "▶";
         const action = direction < 0 ? "左移一位" : "右移一位";
         return `<button class="hand-move-btn" type="button" data-move-card="${esc(card.id)}" data-move-dir="${direction}"
-          title="${esc(action)}（本地重排，发送完整 opers）" aria-label="${esc(card.name)} ${action}"${locked || cards.length < 2 ? " disabled" : ""}>${label}</button>`;
+          title="${esc(action)}（本地重排，发送完整 opers）" aria-label="${esc(card.name)} ${action}"${locked || card.noMove || cards.length < 2 ? " disabled" : ""}>${label}</button>`;
       }).join("")}</span>`;
-      return `<span class="hand-card-wrap"${locked ? "" : ' draggable="true"'}><button class="hand-card local" type="button" data-card-id="${esc(card.id)}"
+      return `<span class="hand-card-wrap"${locked || card.noMove ? "" : ' draggable="true"'}><button class="hand-card local" type="button" data-card-id="${esc(card.id)}"
         data-anim="${esc(card.anim)}" title="${esc(tip)}"
-        aria-label="${esc(card.name)}，${locked ? "当前不可选" : "点击选入出牌槽"}"${locked ? " disabled" : ""}>${cardVisualHtml(card)}</button>${moveTools}</span>`;
+        aria-label="${esc(card.name)}，${esc(card.lock || (locked ? "当前不可选" : "点击选入出牌槽"))}"${locked || card.lock ? " disabled" : ""}>${cardVisualHtml(card)}</button>${moveTools}</span>`;
     }).join("");
     dom.battleHand.classList.toggle("is-empty", cards.length === 0);
   }
@@ -2257,6 +2327,7 @@
     if (local.submitLocked || local.inFlight?.type === "local_submit" || local.presenting) return "当前行动序列已锁定";
     if (!local.slots.includes(null)) return "行动槽已满";
     if (!card) return "手牌不存在";
+    if (card.noMove) return "当前牌不可移动";
     if ((local.handOrder || []).indexOf(card.id) < 0) return "只能重排尚未选入出牌槽的手牌";
     if ((local.handOrder || []).length < 2) return "手牌不足，无需重排";
     return "";
@@ -2313,7 +2384,7 @@
     if (!card || !variant) return card;
     const skill = findSkillAnywhere(variant)?.skill;
     if (!skill || !card.variants?.includes(variant)) throw new Error("当前卡牌没有这个技能分支");
-    return {...card, skillId:variant, name:skill.name, description:skill.description,
+    return {...card, skillId:variant, effectTag:skill.effectTag, name:skill.name, description:skill.description,
       glyph:Array.from(skill.name)[0], selfTarget:skill.selfTarget, allyTarget:skill.allyTarget,
       selectOrdinary:skill.selectOrdinary};
   }
@@ -2330,12 +2401,19 @@
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.variant = id;
+      const reason=controlLabel(card.uid,findSkillAnywhere(id)?.skill,state.local.state?.mechanics);
+      button.disabled=Boolean(reason);
       button.style.cssText = "display:grid;gap:6px;width:100%;margin:10px 0;padding:14px;color:#f4e9cf;background:#304144;border:1px solid #728484;text-align:left;cursor:pointer";
       const label = document.createElement("strong");
-      label.textContent = choice.name + " · " + choice.rank + "阶";
+      label.textContent = choice.name + " · " + choice.rank + "阶" + (reason ? " · "+reason : "");
       const detail = document.createElement("span");
       detail.textContent = choice.description;
       button.append(label,detail);
+      const art=cardArt[choice.skillId];
+      if (art) {
+        label.insertAdjacentHTML("afterbegin",cardImage(art.icon,"card-choice-icon"));
+        label.append(" · "+art.label);
+      }
       button.onclick = () => { dialog.close(); selectLocalCard(card.id,null,id); };
       dialog.append(button);
     }
@@ -2363,6 +2441,11 @@
       button.dataset.copyId = choice.id;
       button.style.cssText = "display:block;width:100%;margin:7px 0;padding:10px 16px;color:#f4e9cf;background:#304144;border:1px solid #728484;text-align:left;cursor:pointer";
       button.textContent = (state.local.handOrder.indexOf(choice.id)+1) + " · " + choice.name + " · " + choice.rank + "阶";
+      const art=cardArt[choice.skillId];
+      if (art) {
+        button.insertAdjacentHTML("afterbegin",cardImage(art.icon,"card-choice-icon"));
+        button.append(" · "+art.label);
+      }
       button.onclick = () => {
         modal.close();
         selectLocalCard(card.id,choice.id,variant);
@@ -2381,6 +2464,8 @@
   function selectLocalCard(cardId,copyCard=null,variant=null) {
     const local = state.local;
     if (localCardBlocked()) throw new Error("当前阶段或请求在途，不能编辑选牌");
+    const lock=visibleHandCards().find(item=>item.id===cardId)?.lock;
+    if (lock) throw new Error(lock);
     const card = chosenBranch(localCardById(cardId),variant);
     if (!card) throw new Error(`card not in hand: ${cardId}`);
     if ((local.handOrder || []).indexOf(card.id) < 0) throw new Error(`card already selected: ${cardId}`);
@@ -2958,11 +3043,14 @@
       const rule = state.cardRules?.hand?.[index] || null;
       return {
         id: `auth-${index}`,
+        energy:card.energy,
+        effectTag:skill?.effectTag,
+        ...cardFlags(card),
         index,
         skillId: card.skillId,
         uid: card.uid,
         name,
-        group: skill?.group || (card.cardType === 6 ? "unique" : "active_1"),
+        group: skill?.group || (card.cardType === 6 ? "active_3" : "active_1"),
         rank: Number(skill?.rank) || 0,
         description: skill?.description || "",
         anim: skill?.presentationAnimation || "",
@@ -2987,13 +3075,13 @@
   function visibleHandCards() {
     if (state.local.active) {
       const byId = new Map((state.local.baseCards || []).map((card) => [card.id, card]));
-      return (state.local.handOrder || []).map((id) => byId.get(id)).filter(Boolean);
+      return (state.local.handOrder || []).map((id) => byId.get(id)).filter(Boolean).map(handPosition);
     }
     const ui = state.battleUi;
     const byId = new Map(ui.all.map((card) => [card.id, card]));
     const order = state.battleState ? (ui.handOrder || []) : ui.all.map((card) => card.id);
     const selected = new Set(ui.slots.filter(Boolean));
-    return order.map((id) => byId.get(id)).filter((card) => card && !selected.has(card.id));
+    return order.map((id) => byId.get(id)).filter((card) => card && !selected.has(card.id)).map(handPosition);
   }
 
   // MoveCard costs follow the original isCardOpEnd accounting: the first
@@ -3053,8 +3141,11 @@
     if (!upgrade) return false;
     const tail = card.rule.upgrades.slice(1);
     card.skillId = upgrade.skillId;
+    card.marks=(card.marks || []).filter(label=>label!=="预备" && !label.startsWith("启示 ×"));
+    if (card.energy>0) card.marks.push("启示 ×"+card.energy);
     const found = findSkillAnywhere(upgrade.skillId);
     if (found?.skill) {
+      card.effectTag = found.skill.effectTag;
       card.name = found.skill.name || `技能 #${upgrade.skillId}`;
       card.group = found.skill.group || card.group;
       card.rank = Number(found.skill.rank) || 0;
@@ -3089,7 +3180,7 @@
         const first = byId.get(hand[index]);
         const second = byId.get(hand[index + 1]);
         if (!first || !second || first.uid !== second.uid || first.skillId !== second.skillId) continue;
-        if (isUniversalHandCard(first) || isUniversalHandCard(second)) continue;
+        if (first.freeCopy || second.freeCopy || isUniversalHandCard(first) || isUniversalHandCard(second)) continue;
         if (!first.rule || !Array.isArray(first.rule.upgrades) || !first.rule.upgrades.length) continue;
         if (!Number(first.rule.nextSkillId)) continue;
         first.energy = (Number(first.energy) || 0) + (Number(second.energy) || 0);
@@ -4003,6 +4094,7 @@
   }
 
   async function onCatalog(message) {
+    await cardReady;
     state.catalog = message;
     panels.mount(message,{state,dom,localEntityLabel,send,localLog,refreshLocalChrome,reportState,selectedStage,esc,openModal});
     for (const character of message.characters || []) {

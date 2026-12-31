@@ -1,3 +1,10 @@
+## R117 手牌图案、技能类型与控制标识
+
+- scripts/install_card_art.py 从 R116 本地 ZIP 生成 app/resources/card-ui/index.json 与 418 张 PNG（406 图标、4 框、8 个引用标签），覆盖 946 个技能，缺图保留文字。仅本地安装。
+- app/web/js/app.js、app/web/css/style.css 接入手牌与行动区、分支与复制选择，按技能和牌实例显示类型、阶级、附魔、预备、费用及控制。修复封锁首尾例外、分维预览合并及升阶预备标记。
+- app/src/engine/include/re1999/battle_rules.hpp、app/src/engine/src/battle_rules.cpp 和 engine.cpp 传递 effectTag。mechanics/buffs.hpp 和 local_rules.cpp 启用缴械、缄默、封印，按技能类型拦截，不再因普通牌遇到封印抛错。
+- app/src/tests/battle_session_tests.cpp、main.cpp 和 scripts/test_branch_copy_ui.py 增加规则与窗口断言。Release、session-only、全量引擎与内容、分支复制窗口回归通过。正式角色截图 work/vfx-scale-audit/hand/01_action.png。docs/R117_VFX_AGENT_HANDOFF.md 追加未覆盖卡牌、类型变体、未命名附魔和动画交接，未逐张实机验收。
+
 ## R117 入场属性去重、通用特效接口和手牌资源核验
 
 - app/src/engine/src/engine.cpp 统一角色规则读取并登记基础包被动。stage10805.cpp 将 37 暴击和暴伤、6 伤害的旧值改为按被动和属性缺项兼容，攻击时只另算塑造差额。仅在本地 app/resources/interfaces/characters/character_3066 和 character_3079 的 mechanics.json 安装三项永久不可驱散规则，未批量合并。

@@ -527,6 +527,7 @@ CardRuleTable CardRuleTableFromCharacterJson(const Json& characterDefinition)
         info.playable = group.starts_with("active_") || group == "unique" || group.starts_with("unique_") || group=="alternate";
         if (const auto effectIt = skill.find("effect"); effectIt != skill.end() && effectIt->is_object())
         {
+            info.effectTag = effectIt->value("effectTag", 0);
             info.targetLimit = effectIt->value("targetLimit", 0);
             info.logicTarget = effectIt->value("logicTarget", std::string());
             for (int behaviorIndex = 1; behaviorIndex <= 9; ++behaviorIndex)

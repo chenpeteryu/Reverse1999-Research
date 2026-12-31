@@ -44,19 +44,11 @@ bool LocalRulesBase::Controlled(const World& world, const Action& action) const
             return true;
         }
     }
-    if (mechanics::Buffs::Has(world,*actor, "Seal"))
-    {
-        if (action.ultimate)
-        {
-            return true;
-        }
-        throw std::runtime_error("UNSUPPORTED_CONTROL_FEATURE_SEAL");
-    }
-    if (mechanics::Buffs::Has(world,*actor, "Disarm") || mechanics::Buffs::Has(world,*actor, "Forbid"))
-    {
-        throw std::runtime_error("UNSUPPORTED_CONTROL_FEATURE");
-    }
-    return false;
+    if (action.ultimate) return mechanics::Buffs::Has(world,*actor,"Seal");
+    const auto* skill=cards_.Find(static_cast<int>(action.skill));
+    const int tag=skill ? skill->effectTag : 0;
+    return ((tag==1 || tag==2) && mechanics::Buffs::Has(world,*actor,"Disarm")) ||
+           (tag>=3 && tag<=6 && mechanics::Buffs::Has(world,*actor,"Forbid"));
 }
 
 std::vector<std::string> LocalRulesBase::Targets(const World& world, const Action& action) const

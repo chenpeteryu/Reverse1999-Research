@@ -641,7 +641,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                     skill.raw={{"id",skill.id},{"rank",skill.rank},{"group",skill.group},
                         {"isBigSkill",skill.group=="unique" || skill.group.starts_with("unique_")},{"nextSkillId",GetInt64Or(src,"nextSkillId")},
                         {"bigSkillPoint",GetInt64Or(src,"bigSkillPoint")},
-                        {"effect",{{"damageRate",hit ? GetInt64Or(effect,"damageRate") : 0},
+                        {"effect",{{"effectTag",GetInt64Or(effect,"effectTag")},{"damageRate",hit ? GetInt64Or(effect,"damageRate") : 0},
                             {"targetLimit",GetInt64Or(effect,"targetLimit")},{"logicTarget",target},
                             {"damageType",mental ? "mental" : "reality"}}}};
                     if (src.contains("presentationEvents")) skill.raw["presentationEvents"]=src.at("presentationEvents");
@@ -1682,6 +1682,8 @@ Json Engine::BuildCatalogMessage() const
                 return rule.value("skill",std::int64_t{})==skill.id && rule.value("select","")=="ordinary";
             });
             skills.push_back({
+                {"effectTag",skill.raw.contains("effect") && skill.raw.at("effect").is_object() ?
+                    GetInt64Or(skill.raw.at("effect"),"effectTag") : 0},
                 {"selectOrdinary",selection},{"variants",skill.raw.value("variants",Json::array())},
                 {"id", skill.id},
                 {"name", skill.name},

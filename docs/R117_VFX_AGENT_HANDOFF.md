@@ -39,4 +39,11 @@
 
 R117 特效包和 R114 四角色美术包没有找到独立的手牌图案与类型标识目录。对应资源在 `work/R116-Card-Art-Markers-Handoff-v1.zip`，已展开于 `work/card-markers/handoff/R116-Card-Art-Markers-Handoff-v1/`。索引说明见 docs/R116_CARD_ART_MARKERS_HANDOFF.md。
 
-按 catalog/card_skills.json 的 character_id 和 skill_id 查询 icon_file、frame_file_default_672800、tag_candidates。默认卡框固定 672800。946 条记录覆盖 137 名角色，406 个不同图标、4 个卡框、8 个被引用的候选类型图案。catalog/tag_sprites.json 列有 18 张含变体的标识，勿将候选列表全部叠画。以上引用已读取 ZIP 并核对 PNG 文件头。9998、3103、3111、3116、3124、3149、3999、3162 无卡牌记录，需核对是否可出牌，勿自行补图。本次只盘点，未接入手牌 UI。
+按 catalog/card_skills.json 的 character_id 和 skill_id 查询 icon_file、frame_file_default_672800、tag_candidates。默认卡框固定 672800。946 条记录覆盖 137 名角色，406 个不同图标、4 个卡框、8 个被引用的候选类型图案。catalog/tag_sprites.json 列有 18 张含变体的标识，勿将候选列表全部叠画。以上引用已读取 ZIP 并核对 PNG 文件头。9998、3103、3111、3116、3124、3149、3999、3162 无卡牌记录，需核对是否可出牌，勿自行补图。手牌静态资源现已按下方约定接入。
+
+## 手牌 UI 后续交付给特效 Agent
+
+- 主线已用 scripts/install_card_art.py 从 R116 原包生成本地 app/resources/card-ui/index.json 与 418 张 PNG，按 skillId 读取正面、默认框、类型图和附魔名称。索引使用安装时生成的文件名，不要直接修改数字文件。重新安装命令为 python scripts/install_card_art.py。主线负责状态与操作判定，不由动画决定能否出牌。
+- 请核对 8 个缺行角色中实际可出牌的技能，以及分支、特殊生成牌和即兴咒语。按 R116 的 card_skills.json 字段交增量清单与源 PNG，附角色 ID、技能 ID、卡阶、showTag、icon_file、frame_file_default_672800、tag_candidates。无可出牌技能请标注原因。不要给合成测试角色配图。已覆盖行无缺图。
+- 目前类型图配中文短标签，动态状态为文字标记。请核查默认 672800 的 attribute_14、attribute_skill3 同名变体及即兴咒语专用层。附魔 10008、10009 名称为空，核实前保持通用“附魔”。针对冻结、封锁、预备、简化、附魔、预删除、升降阶提供可播放的透明帧序列或已有图素的动画参数，并说明触发、循环、退场、相对卡框的锚点、层级及混合方式。已有静态图或 prefab 不代表运行时动画已经就绪。不得将缺失的效果判定逻辑写入美术包。
+- 请交付 ZIP 到 work，带索引和逐项缺口。主线后续负责载入动态效果，音频忽略。

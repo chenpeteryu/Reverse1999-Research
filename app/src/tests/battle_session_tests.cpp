@@ -431,6 +431,7 @@ void TestBattleSession(void (*check)(bool, const std::string&), bool exportTrace
 
     CardRuleTable cards;
     SkillRuleInfo normal;
+    normal.effectTag=1;
     normal.skillId = 1;
     normal.playable = true;
     normal.targetLimit = 1;
@@ -474,25 +475,10 @@ void TestBattleSession(void (*check)(bool, const std::string&), bool exportTrace
     actor.buffs["b1"] = Json{{"uid", "b1"}, {"featureTypes", Json::array({"Seal"})}};
     check(baseRules.Controlled(rulesWorld, ultimateAction),
           "local rules base treats Seal as blocking ultimate actions");
-    bool sealNonBigRejected = false;
-    try
-    {
-        (void)baseRules.Controlled(rulesWorld, normalAction);
-    }
-    catch (const std::runtime_error&)
-    {
-        sealNonBigRejected = true;
-    }
-    check(sealNonBigRejected, "local rules base fails closed for unresolved Seal non-big control");
-    actor.buffs["b1"] = Json{{"uid", "b1"}, {"featureTypes", Json::array({"Disarm"})}};
-    bool disarmRejected = false;
-    try
-    {
-        (void)baseRules.Controlled(rulesWorld, normalAction);
-    }
-    catch (const std::runtime_error&)
-    {
-        disarmRejected = true;
-    }
-    check(disarmRejected, "local rules base fails closed for unresolved Disarm control");
+    check(!baseRules.Controlled(rulesWorld,normalAction),"Seal permits ordinary attacks");
+    actor.buffs["b1"]["featureTypes"]=Json::array({"Disarm"});
+    check(baseRules.Controlled(rulesWorld,normalAction) && !baseRules.Controlled(rulesWorld,ultimateAction),
+          "Disarm blocks ordinary attacks only");
+    actor.buffs["b1"]["featureTypes"]=Json::array({"Forbid"});
+    check(!baseRules.Controlled(rulesWorld,normalAction),"Forbid permits ordinary attacks");
 }

@@ -62,6 +62,10 @@ def verify(js):
     assert js(battle + ".entities.some(e=>e.entityId.startsWith('enemy-') && e.currentHp<10000000000)")
     ordinary = next(i for i, c in enumerate(hand) if c["uid"] == "ally-1")
     base = ids.index(9800010)
+    has_art = Path("app/resources/card-ui/index.json").is_file()
+    if has_art:
+        wait("document.querySelectorAll('#battle-hand .hc-icon').length>0 && [...document.querySelectorAll('#battle-hand .hc-icon,#battle-hand .hc-tag,#battle-hand .hc-shell')].every(i=>i.naturalWidth>0)")
+        assert js("document.querySelector('#battle-hand .illustrated .hc-banner').dataset.type")
     click(f'#battle-hand [data-card-id="local-card-{base}"]:not(:disabled)')
     wait("document.querySelectorAll('#skill-variant-choice [data-variant]').length===2")
     click('#skill-variant-choice [data-variant="9800011"]')
@@ -74,6 +78,9 @@ def verify(js):
     assert js(battle + ".operate.actPoint===3")
     copies = [c for c in js(battle + ".hand") if {"enchantId": 10010} in c["enchants"]]
     assert len(copies) == 3 and all(c["skillId"] == ids[ordinary] for c in copies)
+    wait("[...document.querySelectorAll('#battle-hand .hc-marks')].filter(el=>el.textContent.includes('分维')).length===3")
+    if has_art:
+        wait("document.querySelectorAll('#battle-hand .illustrated .hc-marks').length>=3")
     print("Opening, variant, selection, copy, cost and AP passed.")
 
 

@@ -52,7 +52,7 @@ struct BuffTable
                 if (row.value("category",Json())!="control" ||
                     (feature!="Dizzy" && feature!="Charm" && feature!="Petrified" &&
                      feature!="Sleep" && feature!="Frozen" && feature!="Freeze" &&
-                     feature!="CastChannel")) return false;
+                     feature!="CastChannel" && feature!="Disarm" && feature!="Forbid" && feature!="Seal")) return false;
             }
         }
         for (auto key:{"group","turns"})
