@@ -23,8 +23,8 @@ def check_error(args, fragment):
     assert result.returncode != 0 and fragment in stderr
 
 
-def check_roster(args, expected):
-    port = 9520 + len(args)
+def check_roster(args, expected, port=None):
+    port = port or (9520 + len(args))
     profile = tempfile.mkdtemp(dir=Path("work").resolve())
     start = time.monotonic()
     proc = subprocess.Popen([str(exe), *args], cwd=root, stderr=subprocess.PIPE,

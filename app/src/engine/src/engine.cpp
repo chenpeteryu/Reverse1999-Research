@@ -562,6 +562,7 @@ void AttachRules(const std::filesystem::path& file,Json& definition,Diagnostics&
         if (!config || config->at("format")!="battle-rules-v1" || !config->at("rules").is_array())
             throw std::runtime_error("invalid mechanics.json");
         definition["battleRules"]=config->at("rules");
+        if (config->contains("gauge")) definition["gauge"]=config->at("gauge");
         if (config->contains("variants")) definition["variants"]=config->at("variants");
     }
 }
@@ -623,13 +624,22 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                 c.definition["statProfileSelection"]={{"defaultLevel",cap},
                     {"notes",cap==180?"洞悉三 · 60 级（满级）":cap==120?"洞悉二 · 50 级（满级）":"使用角色包最高可用面板"}};
                 const auto point=d.at("identity").at("uniqueSkillPoint");
-                bool eligible = (point=="0#5" || point=="1#8") &&
+                const auto spec=point.get<std::string>();
+                const bool gauge=spec.size()>=3 && spec.size()<=7 && spec[1]=='#' &&
+                    spec[0]>='0' && spec[0]<='9' && spec.find_first_not_of("0123456789",2)==std::string::npos &&
+                    std::stoi(spec.substr(2))>0;
+                bool eligible = gauge &&
                     d.at("identity").value("isOnline","1")=="1";
                 c.definition["passives"]=Json::array();
+                if (d.contains("gauge")) c.definition["gauge"]=d.at("gauge");
                 c.definition["battleRules"]=d.value("battleRules",Json::array());
-                bool hasDamage = false;
+
                 std::set<std::string> groups;
                 std::set<int> ids;
+                std::set<std::int64_t> successors;
+                for (const auto& src:d.at("skills"))
+                    if (GetStringOr(src,"group").starts_with("active_"))
+                        successors.insert(GetInt64Or(src,"nextSkillId"));
                 for (const auto& src : d.at("skills"))
                 {
                     CharacterSkill skill;
@@ -644,8 +654,10 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                     skill.skillEffect=GetInt64Or(src,"skillEffect");
                     const auto& effect=src.at("effect");
                     const auto target=GetStringOr(effect,"logicTarget");
-                    const bool mental=skill.description.find("精神创伤")!=std::string::npos;
-                    const bool physical=skill.description.find("现实创伤")!=std::string::npos;
+                    const auto type=effect.value("damageType",std::string{});
+                    const auto family=d.at("identity").value("dmgType",0);
+                    const bool mental=type.empty()?family==2:type=="mental";
+                    const bool physical=type.empty()?family==1:type=="reality";
                     const bool hit=GetInt64Or(effect,"targetLimit")==1 && GetInt64Or(effect,"damageRate")>0 &&
                         (target=="1" || target=="201" || target=="202") && mental!=physical;
                     const auto support = battle::local::SupportFor(skill.id);
@@ -658,11 +670,13 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                     const auto field=GetStringOr(effect,"behavior1");
                     const int circle=field=="50019#10002" ? 10002 : field=="50019#10004" ? 10004 :
                         field=="50019#22100003" ? 22100003 : field=="50019#10006" ? 10006 : 0;
-                    hasDamage |= hit || extra || circle;
+
                     if (skill.id<=0 || skill.id>2000000000 || !ids.insert(static_cast<int>(skill.id)).second)
                         throw std::runtime_error("invalid skill id");
-                    if (skill.rank==1 && skill.group.starts_with("active_")) groups.insert(skill.group);
-                    skill.raw={{"id",skill.id},{"rank",skill.rank},{"group",skill.group},
+                    const bool drawRoot=skill.group.starts_with("active_") &&
+                        (skill.rank==1 || (skill.rank==0 && !successors.contains(skill.id)));
+                    if (drawRoot) groups.insert(skill.group);
+                    skill.raw={{"id",skill.id},{"rank",skill.rank},{"group",skill.group},{"drawRoot",drawRoot},
                         {"isBigSkill",skill.group=="unique" || skill.group.starts_with("unique_")},{"nextSkillId",GetInt64Or(src,"nextSkillId")},
                         {"bigSkillPoint",GetInt64Or(src,"bigSkillPoint")},
                         {"effect",{{"effectTag",GetInt64Or(effect,"effectTag")},{"damageRate",hit ? GetInt64Or(effect,"damageRate") : 0},
@@ -682,7 +696,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                     c.definition["skills"].push_back(skill.raw);
                 }
                 BindVariants(c,d);
-                eligible=eligible && !groups.empty() && hasDamage;
+                eligible=eligible && !groups.empty();
                 if (eligible)
                 {
                     for (int id : ids) if (used.contains(id)) throw std::runtime_error("duplicate skill id");

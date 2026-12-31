@@ -31,7 +31,11 @@ struct BuffTable
     static bool Valid(const Json& row)
     {
         if (!row.is_object() || !row.contains("modifiers") || !row.at("modifiers").is_object() ||
-            (row.at("modifiers").empty() && !row.contains("featureTypes") && !row.contains("rebound"))) return false;
+            (row.at("modifiers").empty() && !row.contains("featureTypes") && !row.contains("featureIds") &&
+             !row.contains("typeId") && !row.contains("rebound"))) return false;
+        if (row.contains("featureIds") && (!row.at("featureIds").is_array() || row.at("featureIds").empty() ||
+            !std::all_of(row.at("featureIds").begin(),row.at("featureIds").end(),
+                [](const Json& v){return v.is_number_integer();}))) return false;
         if (row.contains("rebound") && (!row.at("rebound").is_number() || row.at("rebound")<=0 ||
             row.value("category","")!="counter" || row.value("trigger","")!="attacked")) return false;
         if (row.contains("dispellable") && !row.at("dispellable").is_boolean()) return false;
@@ -248,7 +252,10 @@ struct Buffs
         for (auto it=marks.begin();it!=marks.end();)
         {
             if (it->value("buffGroup",0)!=group || it->at("target")!=target.entityId) { ++it; continue; }
-            if (mode=="replace") { it=marks.erase(it); continue; }
+            if (mode=="replace") {
+                ctx.events.push_back({{"type","replaced"},{"mark",*it}});
+                it=marks.erase(it); continue;
+            }
             if (mode=="extend")
             {
                 if (turns==0)
@@ -259,7 +266,10 @@ struct Buffs
                 else Adjust(ctx,it->at("instance").get<std::int64_t>(),turns);
                 return;
             }
-            if (mode=="refresh" && it->at("left")!=0) (*it)["left"]=turns;
+            if (mode=="refresh" && it->at("left")!=0) {
+                (*it)["left"]=turns;
+                ctx.events.push_back({{"type","refreshed"},{"mark",*it}});
+            }
             ++count;
             ++it;
         }
@@ -275,7 +285,7 @@ struct Buffs
             {"instance",instance},{"name",row.value("name","")},{"stacking",mode},
             {"target",target.entityId},{"left",turns},{"count",row.value("count",0)},{"trigger",row.value("trigger","")},{"positive",!negative},
             {"category",category},{"dispellable",row.value("dispellable",true)},
-            {"featureTypes",row.value("featureTypes",Json::array())},{"typeId",row.value("typeId",Json())},{"rebound",row.value("rebound",0.0)},
+            {"featureIds",row.value("featureIds",Json::array())},{"featureTypes",row.value("featureTypes",Json::array())},{"typeId",row.value("typeId",Json())},{"rebound",row.value("rebound",0.0)},
             {"negative",negative},{"modifiers",row.at("modifiers")}});
         ctx.events.push_back({{"type","status"},{"mark",marks.back()}});
     }

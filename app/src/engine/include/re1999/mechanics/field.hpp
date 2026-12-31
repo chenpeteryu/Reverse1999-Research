@@ -19,7 +19,11 @@ struct Field : Module
         const auto team=field.value("team","");
         if (team==strike.actor.team)
         {
-            if (id==10002) hit.bonus+=strike.mental ? .2 : .4;
+            if (id==10002) {
+                const auto& data=strike.data;
+                const int family=data.contains("damageFamilies")?data.at("damageFamilies").value(strike.actor.entityId,0):0;
+                hit.bonus+=family==1?.4:.2;
+            }
             if (id==10004) hit.bonus+=std::min(8.0,std::floor(strike.missingFraction*10))*.05;
         }
         if (team==strike.victim.team && id==10004) hit.bonus-=.2;
@@ -39,6 +43,15 @@ struct Field : Module
     {
         auto& data=ctx.world.mechanics;
         auto& events=ctx.events;
+        if (data.contains("objects"))
+        {
+            auto& objects=data.at("objects");
+            for (auto it=objects.begin();it!=objects.end();) {
+                if (it->at("kind")!="field") { ++it; continue; }
+                events.push_back({{"type","objectRemoved"},{"actor",it->at("owner")},{"resource",it->at("key")}});
+                it=objects.erase(it);
+            }
+        }
         if (data.contains("circle")) events.push_back({{"type","fieldReplaced"},{"field",data.at("circle")}});
         data["circle"]={{"id",circle},{"source",a.actor},{"team",actor.team},{"left",3}};
         events.push_back({{"type","field"},{"field",data.at("circle")}});

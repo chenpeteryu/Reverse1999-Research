@@ -1,3 +1,10 @@
+## R121 主程序通用扩展
+
+- engine.cpp、stage10805.cpp、battle_session.hpp/.cpp 处理结构化伤害、零阶起始牌、独立槽、资源、投影、事件及效果队列，web/js/app.js 展示独立槽和相同长度的锁牌预览。
+- mechanics/recipes.hpp、buffs.hpp、resources.hpp、field.hpp 管理规则、特征、共享盾和对象。bindings.hpp、eureka.hpp、inspiration.hpp 与 extensions/combat-bindings.json 把分阶值交给表配置。
+- app/src/tests/main.cpp 添加合成角色和生命周期回归。scripts/test_saved_formations.py、test_character_filter.py、test_extension_roster.py 覆盖锁牌、撤销与逐包入场，使用独立端口。项目说明.md、docs/接口说明.md、docs/角色机制开发入口.md 指向 docs/R121_接口说明.md 和 docs/R121_待补资料.md。
+- 未安装候选包，未改角色资源。正式发布只同步 Release 主程序、公共绑定、主界面脚本及两份 R121 说明。角色专属配置与样本由用户分派。
+
 ## 满级面板、扩展入场和编队存档
 
 统一角色载入，按敌我站位顺序处理被动请求和互斥。编队独立存盘，等级固定为角色上限。文件、原因、验收入口与本机包边界见 docs/主线接入记录.md。角色制作先读 docs/角色机制开发入口.md。

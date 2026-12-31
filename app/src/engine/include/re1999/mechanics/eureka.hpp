@@ -74,7 +74,7 @@ struct Power : Module
         const auto group=skill/10;
         const bool hero=w.mechanics.contains("geometryActors") && w.mechanics.at("geometryActors").contains(actor.entityId);
         if (traits::Has("debuffRitual",skill)) ChangeEureka(w,actor,-SixCost(level),events,"ritual");
-        if (traits::Has("powerSkill2",skill) || traits::Has("powerGroup2",group)) ChangeEureka(w,actor,2,events,"skill");
+        if (traits::Has("powerSkill2",skill) || traits::Has("powerGroup2",group)) ChangeEureka(w,actor,static_cast<int>(traits::Ranked("powerGain",skill,2)),events,"skill");
         if (traits::Has("powerRitual3",skill)) ChangeEureka(w,actor,3,events,"ritual");
         if (traits::Has("powerShare",skill))
         {

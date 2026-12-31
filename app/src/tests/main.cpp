@@ -322,6 +322,10 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 Hit strike;
                 mechanics::Modules::Modify({sample.mechanics,unit,unit,note,0,true,true},strike);
                 Check(strike.rate==2.6 && strike.bonus==.4,"modules: shared rate and additive field");
+                sample.mechanics["damageFamilies"][unit.entityId]=1;
+                Hit physical;
+                mechanics::Field::Modify({sample.mechanics,unit,unit,note,0,true,true},physical);
+                Check(physical.bonus==.4,"field follows character family, not attack type");
                 auto eye=world;
                 roster.at("character.37")={31550140};
                 eye.mechanics["teamProviders"]["ally-1"]["eye"]={{"entryAmount",4}};
@@ -430,6 +434,41 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 original.enchants={8,9};
                 original.extraInfos={4};
                 snapshot.actionCards={original,std::nullopt,std::nullopt};
+                {
+                    auto trial=snapshot;
+                    auto& unit=trial.battle.entities.front();
+                    mechanics::Recipes extensions;
+                    extensions.Bind(unit.characterId,re1999::Json::parse(R"([
+                        {"on":"cast","op":"lock","skill":202,"scope":"team"},
+                        {"on":"cast","op":"resource","resource":"sync","scope":"team","cap":8,"amount":10},
+                        {"on":"cast","op":"device","resource":"probe","turns":2},
+                        {"on":"cast","op":"copy","select":"area","index":0},
+                        {"on":"cast","op":"directUse","cast":303,"origin":"counter"},
+                        {"on":"cast","op":"nextAP","amount":1,"when":{"object":"probe","charges":{"scope":"team","resource":"sync","min":8}}}
+                    ])"),{});
+                    Events emitted;
+                    {
+                        auto shieldWorld=trial;
+                        auto twin=shieldWorld.battle.entities.front();
+                        twin.entityId="test-shield-peer";
+                        shieldWorld.battle.entities.push_back(twin);
+                        auto& first=shieldWorld.battle.entities.front();
+                        auto& second=shieldWorld.battle.entities.back();
+                        mechanics::Shields::Shared({shieldWorld,emitted},{first.entityId,1},first,
+                            {{"id",81},{"group",81},{"turns",2},{"poolCap",120}},100);
+                        mechanics::Shields::Absorb(shieldWorld,first,30);
+                        Check(second.shieldValue==70,"shared shield tracks other allies");
+                        mechanics::Shields::Absorb(shieldWorld,second,40);
+                        Check(first.shieldValue==30,"shared shield drains once per hit");
+                        emitted.clear();
+                    }
+                    extensions.Run("cast",{trial,emitted},unit,{unit.entityId,202});
+                    Check(extensions.Locked(trial,unit.entityId) && trial.mechanics.at("nextAP").at(unit.entityId)==1 &&
+                        emitted.front().at("overflow")==2 && trial.reactions.back().payload.at("origin")=="counter" &&
+                        trial.nextHand.back().skillId==original.skillId,"extension resource, object, lock and queue");
+                    ++trial.battle.round;
+                    Check(!extensions.Locked(trial,unit.entityId),"lock ends at next round");
+                }
                 mechanics::Recipes recipe;
                 recipe.Bind(caster.characterId,re1999::Json::array({
                     {{"on","beforeAction"},{"op","copy"},{"offset",-1},{"temporary",true},{"keepEnergy",false},
@@ -913,6 +952,47 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     Check(rejected,"cannot double spend across different rituals");
                     poolRules->Resolve(state,{"ally-1",9910004,"enemy-1",true},0,events);
                     Check(owner.exPoint==1,"ritual spends its own cost");
+                    catalog.characters.at(model.id).definition["battleRules"]=re1999::Json::parse(R"([
+                      {"on":"entry","op":"tool","resource":"tool","turns":2},
+                      {"on":"entry","op":"grant","buff":{"id":84,"typeId":85,"featureIds":[86],"group":84,"negative":false,"turns":2,"modifiers":{}}},
+                      {"on":"buffAdded","when":{"eventTypeId":85,"status":{"featureId":86,"buffId":84,"layers":1}},"op":"resource","resource":"seen","amount":1,"cap":2},
+                      {"on":"buffRemoved","when":{"eventBuff":84},"op":"resource","resource":"expired","amount":1,"cap":2},
+                      {"on":"entry","op":"field","resource":"aura","turns":2},
+                      {"on":"entry","op":"summon","resource":"pet","turns":1,"cast":9910001},
+                      {"on":"objectTick","op":"resource","resource":"energy","amount":4,"cap":5,"when":{"eventResource":"tool"}},
+                      {"on":"cast","skill":9910003,"op":"lock","scope":"team"},
+                      {"on":"afterAction","op":"hpLoss","flat":40},
+                      {"on":"afterAction","op":"heal","formula":{"missing":0.5}},
+                      {"on":"death","op":"resource","amount":1,"cap":2,"resource":"fallen"}
+                    ])");
+                    catalog.characters.at(model.id).definition["gauge"]={{"initial",7},{"label","test"},
+                        {"rituals",re1999::Json::array({{{"skill",9910003},{"cost",2},{"threshold",7}}})}};
+                    auto custom=BuildWorldFromContent(catalog,"stage.10805",{model.id});
+                    auto ext=CreateStage10805(custom,catalog);
+                    Check(ext!=nullptr,"extension factory");
+                    if (!ext) return;
+                    auto& scene=custom.world;
+                    auto& who=scene.battle.entities.front();
+                    who.exPoint=0;
+                    ext->Begin(scene,events);
+                    Check(scene.mechanics.at("charges").at("ally-1").at("seen")==1 &&
+                        !scene.mechanics.at("charges").at("ally-1").contains("expired"),"status lifecycle events");
+                    Check(scene.mechanics.at("objects").size()==3,"extension objects on entry");
+                    scene.battle.actPoint=2;
+                    auto preview=scene;
+                    const auto chosen=ext->Plan(preview,re1999::Json::array({play}));
+                    Check(chosen.canSubmit && chosen.locked.size()==1 && chosen.locked.front() &&
+                        !scene.mechanics.contains("cardLocks"),"preview locks remaining hand without mutating session");
+                    ext->Resolve(scene,{"ally-1",9910003,"enemy-1",true},0,events);
+                    Check(ext->Controlled(scene,{"ally-1",9910001}) && who.currentHp==who.maxHp-20 && who.exPoint==5,
+                        "resolved lock and missing health recovery");
+                    ++scene.battle.round;
+                    ext->Begin(scene,events);
+                    Check(scene.mechanics.at("objects").size()==2 && scene.reactions.size()==1 &&
+                        scene.mechanics.at("charges").at("ally-1").at("energy")==4,"tool tick and summon expiry");
+                    Check(scene.mechanics.at("charges").at("ally-1").at("expired")==1,"status expiry dispatched once");
+                    ext->Depart(scene,who,events);
+                    Check(scene.mechanics.at("charges").at("ally-1").at("fallen")==1,"departure trigger");
                     catalog.characters.erase(model.id);
                 }
                 for (auto id:{"character.3030","character.3024"})

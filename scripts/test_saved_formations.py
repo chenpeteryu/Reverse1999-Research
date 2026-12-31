@@ -29,7 +29,7 @@ def run(n):
              RE1999_APP_ROOT=str(root))
     env.pop("RE1999_LOCAL_FIXTURE",None)
     args=[root/"re1999_win.exe"]
-    args.extend(["--characters","3120,3134" if n>=4 else "3053" if n==2 else "3066,3053"])
+    args.extend(["--characters","3066,3053" if n==6 else "3120,3134" if n>=4 else "3053" if n==2 else "3066,3053"])
     proc=subprocess.Popen(args,env=env,stderr=subprocess.PIPE)
     try:
         time.sleep(1)
@@ -50,6 +50,17 @@ def run(n):
         wait("!!window.__re1999Test && !!document.querySelector('#stage-picker option')")
         click("#nav-formation")
         wait("__re1999Test.getState().screen==='formation'")
+        if n==6:
+            click('[data-roster-id="character.3053"]:enabled')
+            click("#btn-start-battle")
+            wait("__re1999Test.getState().localPhase==='select'")
+            click(".hand-card.local:enabled:has([data-skill^='3066'])")
+            wait("document.querySelector('.hand-card.local:disabled .sealed') && !document.querySelector('.hand-card.local:enabled')")
+            wait("!document.querySelector('#btn-battle-submit').disabled")
+            click(".btl-slot.filled.local")
+            wait("!!document.querySelector('.hand-card.local:enabled') && !document.querySelector('.hand-card.local .sealed')")
+            print("passed projected locks and rollback",flush=True)
+            return
         if n>=4:
             order=[3120,3134] if n==4 else [3134,3120]
             click(".roster-card.deployed")
@@ -106,3 +117,13 @@ for index in (4,5,0,1,2):
     run(index)
 db.write_text("bad")
 run(3)
+
+# Synthetic lock on every possible opening card in the isolated copy only.
+folder=root/"resources/interfaces/characters/character_3066"
+rules=folder/"mechanics.json"
+config=json.loads(rules.read_text(encoding="utf-8-sig"))
+definition=json.loads((folder/"definition.json").read_text(encoding="utf-8-sig"))
+config["rules"].extend({"on":"cast","op":"lock","scope":"team","skill":skill["id"]}
+                       for skill in definition["skills"] if skill["group"].startswith("active_"))
+rules.write_text(json.dumps(config),encoding="utf-8")
+run(6)

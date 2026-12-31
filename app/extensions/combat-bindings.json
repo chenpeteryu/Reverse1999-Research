@@ -1,5 +1,9 @@
 {
   "version": 1,
+  "byRank": {
+    "powerGain": {"3084012": [2, 3, 5]},
+    "improvBonus": {"3141012": [0.20, 0.25, 0.30]}
+  },
   "tags": {
     "refundNotes": [
       31130143

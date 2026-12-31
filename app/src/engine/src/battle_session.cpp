@@ -76,6 +76,7 @@ bool Settle(Frame& frame, const Rules& rules, Events& events)
             return unit.team == lost.team && unit.inList && !unit.dead && unit.listType == "sub";
         });
         lost.inList = false;
+        rules.Depart(frame.world,lost,events);
         if (next == units.end()) { unfilled = true; continue; }
         next->position = lost.position;
         next->isSub = false;
@@ -457,6 +458,8 @@ Draft Session::Preview(const Rules& rules, const Json& operations) const
     auto work = frame_.world;
     auto draft = BuildDraft(work, rules, operations);
     draft.previewHand = BattleStateToJson(work.battle).at("hand");
+    for (std::size_t i=0;i<draft.locked.size() && i<draft.previewHand.size();++i)
+        if (draft.locked[i]) draft.previewHand.at(i)["unnamedLocked"]=true;
     return draft;
 }
 

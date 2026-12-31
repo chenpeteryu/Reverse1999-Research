@@ -1867,7 +1867,7 @@
       row.textContent=badges.join(" ");
       element.classList.toggle("heal-selectable",entity.team==="ally" && !entity.dead);
       const label = localEntityLabel(entity);
-      element.title = `${label}（${entity.entityId}）：HP ${hp} / ${maxHp} · 激情点 ${exPoint}/${limit}${shield > 0 ? `，护盾 ${shield}` : ""}${guard !== 0 ? `，Guard ${guard}` : ""}${entity.dead ? "（已阵亡）" : ""}（local_result 状态）`;
+      element.title = `${label}（${entity.entityId}）：HP ${hp} / ${maxHp} · ${m.gaugeLabels?.[entity.entityId] || (m.alternateGauge?.[entity.entityId]?"独立资源":"激情点")} ${exPoint}/${limit}${shield > 0 ? `，护盾 ${shield}` : ""}${guard !== 0 ? `，Guard ${guard}` : ""}${entity.dead ? "（已阵亡）" : ""}（local_result 状态）`;
       element.title += renderEureka(element,power);
     }
     updateLocalForecasts(localState);
@@ -2687,7 +2687,7 @@
         // Keep each merged prefix so later plays use the engine's post-merge indices.
         const last = local.actions.at(-1);
         const hand = message.draft.hand;
-        if (last && Array.isArray(hand) && hand.length !== local.handOrder.length) {
+        if (last && Array.isArray(hand) && (hand.length !== local.handOrder.length || hand.some(card=>card.unnamedLocked))) {
           last.afterHand = buildLocalCardsFromState({...local.state, battle: {hand}})
             .map(card => ({...card, id: "local-card-r" + local.actions.length + "-" + card.index}));
           rebuildLocalFromActions();

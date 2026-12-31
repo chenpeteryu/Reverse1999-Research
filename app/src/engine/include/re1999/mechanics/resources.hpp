@@ -8,21 +8,54 @@ struct Shields
     static double Absorb(World& w, EntityRuntime& u, double damage)
     {
         double best=0, remaining=0;
+        std::set<std::string> shared;
         auto& marks=w.mechanics["timed"];
         for (auto it=marks.begin();it!=marks.end();)
         {
             if (!it->value("shield",false) || it->at("target")!=u.entityId) { ++it; continue; }
             const double value=it->at("value").get<double>();
             best=std::max(best,value);
+            if (damage>0 && it->contains("pool")) shared.insert(it->at("pool").get<std::string>());
             if (value<=damage) { it=marks.erase(it); continue; }
             (*it)["value"]=value-damage;
             remaining=std::max(remaining,value-damage);
             ++it;
         }
+        if (!shared.empty()) {
+            for (auto it=marks.begin();it!=marks.end();) {
+                if (it->at("target")==u.entityId || !shared.contains(it->value("pool",""))) { ++it; continue; }
+                const double left=it->at("value").get<double>()-damage;
+                if (left<=0) it=marks.erase(it);
+                else { (*it)["value"]=left; ++it; }
+            }
+            for (auto& other:w.battle.entities) if (other.entityId!=u.entityId) Absorb(w,other,0);
+        }
         u.shieldValue=static_cast<std::int64_t>(std::floor(remaining));
         return std::min(best,damage);
     }
 
+    static void Shared(Context ctx,const Action& action,const EntityRuntime& owner,const Json& row,double amount)
+    {
+        auto& w=ctx.world;
+        auto& marks=w.mechanics["timed"];
+        const int group=row.at("group").get<int>();
+        const auto pool=owner.team+"/"+std::to_string(group);
+        for (const auto& mark:marks) if (mark.value("pool","")==pool) {
+            amount+=mark.at("value").get<double>();
+            break;
+        }
+        for (auto& unit:w.battle.entities) {
+            if (!Active(unit) || unit.team!=owner.team) continue;
+            Buffs::Apply(ctx,action,unit,{{"id",row.at("id")},{"group",group},{"turns",row.at("turns")},
+                {"category","benefit"},{"negative",false},{"modifiers",{{"reduction",row.value("reduction",0.0)}}}});
+            auto& mark=marks.back();
+            mark["shield"]=true;
+            mark["pool"]=pool;
+            mark["value"]=std::min(amount,row.at("poolCap").get<double>());
+            ctx.events.back()["mark"]=mark;
+            Absorb(w,unit,0);
+        }
+    }
     static void Grant(Context ctx,const Action& action,EntityRuntime& target,int id,int group,int turns,
                       double amount,double ceiling,double reduction)
     {

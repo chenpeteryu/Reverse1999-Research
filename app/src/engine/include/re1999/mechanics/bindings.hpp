@@ -12,7 +12,7 @@ struct Bindings
 {
     Table tags;
     std::map<std::string,std::set<std::string>> excludes;
-    Json support=Json::object(),defaults=Json::array(),entry=Json::array();
+    Json byRank=Json::object(),support=Json::object(),defaults=Json::array(),entry=Json::array();
 };
 inline const Bindings& Rules(const std::filesystem::path& path={})
 {
@@ -24,6 +24,12 @@ inline const Bindings& Rules(const std::filesystem::path& path={})
             auto doc=Json::parse(stream);
             if (doc.at("version")!=1) throw std::runtime_error("bindings version");
             Bindings next;
+            next.byRank=doc.value("byRank",Json::object());
+            for (const auto& family:next.byRank)
+                for (const auto& ranks:family)
+                    if (!ranks.is_array() || ranks.size()!=3 ||
+                        !std::all_of(ranks.begin(),ranks.end(),[](const Json& n){return n.is_number();}))
+                        throw std::runtime_error("invalid rank table");
             for (const auto& [key,ids]:doc.at("tags").items())
             {
                 if (!ids.is_array()) throw std::runtime_error(key);
@@ -53,6 +59,13 @@ inline const Bindings& Rules(const std::filesystem::path& path={})
             rules=std::move(next);
         });
     return rules;
+}
+inline double Ranked(const char* name,std::int64_t skill,double fallback)
+{
+    const auto& byRank=Rules().byRank;
+    const auto key=std::to_string(skill/10);
+    if (!byRank.contains(name) || !byRank.at(name).contains(key) || skill%10<1 || skill%10>3) return fallback;
+    return byRank.at(name).at(key).at(static_cast<std::size_t>(skill%10-1)).get<double>();
 }
 inline bool Has(std::string_view tag,std::int64_t id)
 {

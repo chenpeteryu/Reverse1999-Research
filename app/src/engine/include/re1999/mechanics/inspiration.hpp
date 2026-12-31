@@ -55,7 +55,7 @@ struct Inspiration : Module
         if ((plusHit || plusDamage || traits::Has("noteSpend",group)) && ChangeEureka(w,actor,-2,events,"skill"))
         {
             if (plusHit) data["extraNotes"]=data.value("extraNotes",0)+1;
-            if (plusDamage) data["improvBonus"]=data.value("improvBonus",0.0)+.20;
+            if (plusDamage) data["improvBonus"]=data.value("improvBonus",0.0)+traits::Ranked("improvBonus",a.skill,.20);
             if (traits::Match("refundNotes",p) && Pick(w,4)==0)
                 ChangeEureka(w,actor,1,events,"refund");
         }
