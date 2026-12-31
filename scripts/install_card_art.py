@@ -34,7 +34,9 @@ with zipfile.ZipFile(root / "work" / (name + ".zip")) as archive:
     cards["shell"] = {name: image(f"assets/card_shell/default_672800/{name}.png")
                       for name in ("xx1", "xx2", "card001")}
     dest.mkdir(parents=True, exist_ok=True)
+    # The frame's lower trim has a raised left edge and a transparent upper half.
+    (dest / "bg_sx.png").write_bytes(read("assets/card_shell/default_672800/bg_sx.png"))
     for index, data in enumerate(images.values()):
         (dest / f"{index}.png").write_bytes(data)
     (dest / "index.json").write_text(json.dumps(cards, ensure_ascii=False), encoding="utf8")
-    print(count, "skills,", len(images), "images")
+    print(count, "skills,", len(images)+1, "images")

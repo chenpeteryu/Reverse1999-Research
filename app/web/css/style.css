@@ -863,7 +863,10 @@ button { font: inherit; color: inherit; }
 .illustrated img.hc-star { width:46%; height:auto; flex:none; margin:0 -6.5%; }
 .hand-card .illustrated .hc-name,.hand-card .illustrated .hc-banner:has(img) span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 .hand-card .illustrated .hc-banner:has(img) { position:absolute; inset:auto -2.5% 0 auto; width:105%; height:22.4%; padding:0; margin:0; border:0; background:none; z-index:3; }
-.illustrated .hc-tag { opacity:1; background:#000; }
+.illustrated .hc-tag {
+  opacity:1;
+  background:transparent url("/resources/card-ui/bg_sx.png") center / 100% 100% no-repeat;
+}
 .battle:has(#battle-action-queue:not([hidden])) .btl-submit-wrap,
 .btl-hand-area:has(#battle-action-queue:not([hidden])) ~ .btl-submit-wrap { display:none; }
 .btl-submit-wrap { bottom:29vh; }

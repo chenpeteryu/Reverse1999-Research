@@ -1,3 +1,8 @@
+## R117 卡面类型底纹修正
+
+- scripts/install_card_art.py 增装默认 672800 的 bg_sx.png，app/web/css/style.css 用原图透明轮廓代替矩形黑底。依据 R116 prefab-trees/fightcarditem.json 的 lv1/image 和用户露西截图。仅本地安装图片。
+- 1280×580 独立窗口验证手牌、选牌槽和结算队列，类型图底色透明并载入底纹，队列 3→2→1→0。截图见 work/vfx-scale-audit/hand/01_action.png。
+
 ## R117 手牌组合与结算队列
 
 - app/src/engine/src/battle_session.cpp 在提交、分段结算和追加后同步 mechanics.actionArea。actions 保留当前一方的行动记录，pending 为按结算顺序排列的未完成索引，包含当前牌。移动在提交时结算，不占执行队列。app/src/tests/battle_session_tests.cpp 验证首段不移除和受控只移除当前牌。
