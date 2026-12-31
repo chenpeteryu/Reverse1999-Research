@@ -1,3 +1,9 @@
+## 命令行只按角色包编号选择
+
+- app/src/win_host/main.cpp 删除 37 到 3066 的映射，修正示例。docs/正式版使用说明.md 和正式版使用说明同步。仅更新正式版程序和说明。
+- scripts/test_character_filter.py 验证 37、6、character.37 都返回错误，3066 与 3053 组合可开战，默认 145 人。全量引擎测试通过。
+- docs/正式版硬编码检查.md 区分通用流程特例、专属技能和协议常量，其余运行逻辑未改。
+
 ## 正式版按编号加载角色
 
 - app/src/engine/include/re1999/engine.hpp 和 app/src/engine/src/engine.cpp 在读取角色包前筛选，保留敌人与关卡。app/src/win_host/main.cpp 解析 --characters 并将带参数启动的错误写入 stderr，返回非零退出码。

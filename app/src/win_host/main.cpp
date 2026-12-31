@@ -502,7 +502,7 @@ public:
                     value=(i+1<__argc) ? __wargv[++i] : L"";
                 else if (value.starts_with(L"--characters=")) value.erase(0,13);
                 else if (value.starts_with(L"--character"))
-                    throw std::runtime_error("Invalid option. Use --characters 37,3053");
+                    throw std::runtime_error("Invalid option. Use --characters 3066,3053");
                 else continue;
                 for (size_t start=0;;)
                 {
@@ -510,8 +510,8 @@ public:
                     auto id=value.substr(start,end-start);
                     if (id.starts_with(L"character.") || id.starts_with(L"character_")) id.erase(0,10);
                     if (id.empty() || id.front()==L'0' || id.find_first_not_of(L"0123456789")!=std::wstring::npos)
-                        throw std::runtime_error("--characters 参数错误，请使用 --characters 37,3053");
-                    selected.insert(id==L"37" ? "3066" : WideToUtf8(id));
+                        throw std::runtime_error("--characters 参数错误，请使用 --characters 3066,3053");
+                    selected.insert(WideToUtf8(id));
                     if (end==std::wstring::npos) break;
                     start=end+1;
                 }

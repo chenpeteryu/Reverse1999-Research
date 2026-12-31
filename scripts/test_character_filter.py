@@ -1,4 +1,4 @@
-"""Run against a closed local publication with 37 and 3053 installed."""
+"""Run against a closed local publication with 3066 and 3053 installed."""
 import os
 from pathlib import Path
 import subprocess
@@ -60,8 +60,10 @@ def check_roster(args, expected):
 
 
 if __name__ == "__main__":
-    check_error(["--characters", "37,,3053"], "--characters")
+    check_error(["--characters", "3066,,3053"], "--characters")
     check_error(["--characters", "999999999"], "CHARACTER_NOT_FOUND")
+    for name in ("37","6","character.37"):
+        check_error(["--characters",name],"CHARACTER_NOT_FOUND")
     check_roster(["--characters", "3053"], {"character.3053"})
-    check_roster(["--characters=37,3053", "--characters", "3066"], {"character.37","character.3053"})
+    check_roster(["--characters=3066,3053", "--characters", "3066"], {"character.37","character.3053"})
     check_roster([], None)
