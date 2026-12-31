@@ -4,6 +4,7 @@
 #include "re1999/mechanics/buffs.hpp"
 #include "re1999/mechanics/registry.hpp"
 #include "re1999/mechanics/recipes.hpp"
+#include "re1999/mechanics/tuning.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -414,6 +415,7 @@ public:
     {
         auto& b = w.battle;
         auto& data = w.mechanics;
+        data["tuning"]=tuning::FirstMelody();
         for (const auto& u:b.entities)
         {
             const auto& stats=units_.at(u.characterId).stats;
@@ -447,6 +449,7 @@ public:
         Initialize(w,events); // Direct rule simulations can also start here.
         auto& b=w.battle;
         auto& data=w.mechanics;
+        tuning::Gain(data.at("tuning"),0,0,0,true);
         mechanics::StartTeam(w,events,passive_);
         // Snapshot order is insertion order. Check the turn limit in Session before ticking.
         if (!data.contains("timed")) data["timed"] = Json::array();
@@ -557,6 +560,7 @@ public:
         while (b.hand.size() < cap) b.hand.push_back(pool[Pick(w, pool.size())]);
         std::vector<std::string> owners;
         CombineAdjacentCards(b.hand, Cards(), &owners);
+        tuning::Gain(data.at("tuning"),0,0,static_cast<int>(owners.size()));
         for (const auto& id : owners) Gain(w,Unit(w, id));
         mechanics::RefreshSources(w,events,passive_);
         Modules::Deal(w,[&](const CardState& card) {
@@ -564,12 +568,67 @@ public:
         });
     }
 
+    void Tune(World& w,const Json& request,Events& events) const override
+    {
+        auto& b=w.battle;
+        auto& t=w.mechanics.at("tuning");
+        const int id=request.at("id").get<int>();
+        const auto& skill=tuning::Spend(t,id,static_cast<int>(b.round));
+        if (skill.at("effect")=="upgrade")
+        {
+            CardState joker;
+            joker.skillId=enum_value::kUniversalCard1;
+            auto& card=b.hand.at(request.at("index").get<size_t>());
+            if (!CanCombineWithUniversalCard(joker,card,Cards()))
+                throw std::runtime_error("INVALID_UNIVERSAL_TARGET");
+            CombineUniversalIntoCard(card,joker,Cards());
+        }
+        else if (skill.at("effect")=="reroll")
+        {
+            std::map<int,std::vector<CardState>> pool;
+            for (const auto& u:b.entities) if (u.team=="ally" && Active(u))
+                for (int first:units_.at(u.characterId).ordinary)
+                {
+                    int next=first;
+                    for (int rank=1;rank<=3 && next;++rank)
+                    {
+                        const auto* info=Cards().Find(next);
+                        if (!info || info->isBigSkill || !info->playable) break;
+                        CardState c;
+                        c.uid=u.entityId;
+                        c.skillId=next;
+                        pool[info->skillLevel].push_back(c);
+                        next=info->nextSkillId;
+                    }
+                }
+            bool eligible=false;
+            for (auto& c:b.hand)
+            {
+                const auto* info=Cards().Find(c.skillId);
+                if (!info || info->isBigSkill || IsUniversalCard(c.skillId) ||
+                    IsSpecialCardById(c.uid,c.skillId) || c.tempCard || c.energy || !c.enchants.empty() ||
+                    !c.extraInfos.empty()) continue;
+                const auto& choices=pool[info->skillLevel];
+                if (choices.empty()) continue;
+                c=choices[Pick(w,choices.size())];
+                eligible=true;
+            }
+            if (!eligible) throw std::runtime_error("NO_REROLL_TARGET");
+        }
+        else throw std::runtime_error("UNKNOWN_TUNING_EFFECT");
+        std::vector<std::string> owners;
+        CombineAdjacentCards(b.hand,Cards(),&owners);
+        for (const auto& owner:owners) Gain(w,Unit(w,owner));
+        tuning::Gain(t,0,0,static_cast<int>(owners.size()));
+        events.push_back({{"type","tuning"},{"skill",id},{"power",t.at("power")}});
+    }
+
     Draft Plan(World& w, const Json& ops) const override
     {
         if (!ops.is_array()) throw std::runtime_error("INVALID_OPERATIONS");
         for (const auto& op : ops)
         {
-            if (op.contains("param3") || op.contains("cardParam1") ||
+            if (op.contains("tuning") || op.contains("param3") || op.contains("cardParam1") ||
                 (op.contains("operType") && op.at("operType") == 2 && op.contains("param2")))
                 throw std::runtime_error("UNSUPPORTED_STAGE_PAYLOAD");
         }

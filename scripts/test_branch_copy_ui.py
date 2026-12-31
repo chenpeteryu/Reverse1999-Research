@@ -31,6 +31,11 @@ def fixture():
             {"on": "cast", "skill": 9800011, "op": "nextAP", "amount": 1}
         ]
     }
+    if "--tuning" in sys.argv or "--reroll" in sys.argv:
+        definition["skills"] = definition["skills"][:3]
+        rules = {"format":"battle-rules-v1","rules":[
+            {"on":"roundStart","op":"create","card":i}
+            for i in (9800000,9800003,9800006)]}
     if "--merge" in sys.argv:
         rules["rules"].extend({"on": "roundStart", "op": "create", "card": skill}
                               for skill in (9800000, 9800003, 9800000, 9800006))
@@ -63,6 +68,50 @@ def verify(js):
     assert js("__re1999Test.getLocalState().initialized")
     wait("__re1999Test.getRigs().length>=3")
     assert js("__re1999Test.getRigs().every(r=>__re1999Test.getLocalState().battle.entities.some(e=>e.entityId===r.key && e.team===r.team))")
+    if "--tuning" in sys.argv or "--reroll" in sys.argv:
+        ui = "__re1999Test.getState()"
+        tune = "__re1999Test.getLocalState().mechanics.tuning"
+        assert 20 <= js(tune + ".power") <= 26
+        for turn in range(1, 8):
+            power = js(tune + ".power")
+            if "--reroll" in sys.argv and power>=25:
+                before=js(battle)
+                click("[data-tuning=reroll]:enabled")
+                wait(tune+".skills[1].uses===1")
+                assert js(battle+".operate.actPoint")==before["operate"]["actPoint"]
+                assert js(tune+".power")==power-25+2*(len(before["hand"])-len(js(battle+".hand")))
+                print("Reroll, merge income and AP passed.")
+                return
+            if power >= 40 and js("!!document.querySelector('[data-tuning=upgrade]:enabled')"):
+                break
+            for i in range(2):
+                choice = js("[...document.querySelectorAll('#battle-hand [data-card-id]:enabled')].find(c=>!c.ariaLabel.includes('Test6'))?.dataset.cardId")
+                if choice:
+                    click(f'#battle-hand [data-card-id="{choice}"]')
+                else:
+                    click('#battle-hand [data-move-card]:enabled')
+                wait(f"{ui}.localOpers.length==={i+1} && !{ui}.localPending")
+                assert js(tune + ".power") == power
+                assert js("document.querySelector('#tuning strong').textContent.includes('+')")
+                assert not js("!!document.querySelector('[data-tuning]:enabled')")
+            click("#btn-battle-submit:not(:disabled)")
+            wait(f"{battle}.round==={turn+1} && {ui}.localPhase==='select'")
+        else:
+            raise AssertionError("No upgrade")
+        before = js(battle)
+        click("[data-tuning=upgrade]:enabled")
+        click("#tuning button:nth-of-type(2)")
+        wait(f"{tune}.skills[0].uses===1")
+        assert js(battle + ".operate.actPoint") == before["operate"]["actPoint"]
+        after = js(battle)
+        merges = len(before["hand"])-len(after["hand"])
+        assert js(tune+".power") == power-40+2*merges
+        if not merges:
+            assert [c["exPoint"] for c in before["entities"]] == [c["exPoint"] for c in after["entities"]]
+        assert js(battle+".hand") != before["hand"]
+        assert js("document.querySelector('[data-tuning=upgrade]').disabled")
+        print("Tuning preview, spend, upgrade and cooldown passed.")
+        return
     assert js(battle + ".entities.find(e=>e.entityId==='ally-1').exPoint===2")
     assert js(battle + ".entities.find(e=>e.entityId==='ally-2').exPoint===7")
     hand = js(battle + ".hand")
@@ -118,6 +167,9 @@ def main():
     root = Path("app/resources/interfaces/characters").resolve()
     folder = root / "character_990098"
     exe = Path("app/build/bin/Release/x64/re1999_win.exe").resolve()
+    if "--published" in sys.argv:
+        exe = Path("../Reverse1999-App/re1999_win.exe").resolve()
+        folder = exe.parent / "resources/interfaces/characters/character_990098"
     files = fixture()
     proc = None
     folder.mkdir()  # Never merge with an existing package.

@@ -1,5 +1,6 @@
 #include "re1999/battle_session.hpp"
 #include "re1999/mechanics/resources.hpp"
+#include "re1999/mechanics/tuning.hpp"
 #include <algorithm>
 #include <climits>
 #include <stdexcept>
@@ -433,6 +434,9 @@ Draft PlanCards(World& world, const Json& operations, const CardRuleTable& cards
             if (op.inspiration>0) result.actions.back().payload["inspiration"]=op.inspiration;
         }
     }
+    if (world.mechanics.contains("tuning"))
+        result.tuningPower=tuning::Gain(world.mechanics.at("tuning"),static_cast<int>(result.actions.size()),
+            static_cast<int>(checked.effectiveCost-checked.playCost),static_cast<int>(checked.mergeOwners.size()));
     world.battle.hand = std::move(checked.finalHand);
     world.battle.actPoint -= checked.effectiveCost;
     result.remaining = world.battle.actPoint;
@@ -463,7 +467,12 @@ Result Session::Advance(const Rules& rules, std::uint64_t expectedRevision, cons
     {
         auto work = frame_;
         Events events;
-        Step(work, rules, operations, events);
+        if (operations && operations->is_array() && operations->size()==1 && operations->at(0).contains("tuning"))
+        {
+            Require(work.phase==Phase::Select && operations->at(0).size()==1,"INVALID_TUNING_PHASE");
+            rules.Tune(work.world,operations->at(0).at("tuning"),events);
+        }
+        else Step(work, rules, operations, events);
         if (work.phase==Phase::Allies || work.phase==Phase::Enemies)
             PublishActionArea(work);
         else if (work.world.mechanics.contains("actionArea"))

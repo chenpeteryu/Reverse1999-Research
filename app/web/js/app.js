@@ -1638,7 +1638,52 @@
     dom.battleHand.classList.toggle("is-empty", cards.length === 0);
   }
 
+  function renderTuning(local) {
+    const panel = document.getElementById("tuning");
+    const t = local.state?.mechanics?.tuning;
+    panel.hidden = !local.active || !t || local.phase !== "select";
+    if (panel.hidden) return;
+    const projected = local.draft?.tuningPower;
+    const bonus = projected > t.power ? " +" + (projected-t.power) : "";
+    panel.innerHTML = `<header>最初的刻度<strong>${t.power}${bonus}</strong></header>
+      <progress max="${t.cap}" value="${t.power}"></progress><small>司辰激情 · 上限 ${t.cap}</small>`;
+    const busy = local.inFlight || local.submitLocked || local.presenting || local.opers.length;
+    function button(label, cost, disabled, click) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      const price = document.createElement("strong");
+      price.textContent = cost;
+      b.append(price);
+      b.disabled = Boolean(busy || disabled);
+      b.onclick = click;
+      panel.append(b);
+      return b;
+    }
+    function use(id,index) {
+      if (local.inFlight || local.opers.length || localCardBlocked()) return;
+      local.submitLocked = true;
+      if (!sendLocalRequest("local_submit",{opers:[{tuning:{id,index}}]})) local.submitLocked=false;
+    }
+    for (const skill of t.skills) {
+      const cost = skill.costs[Math.min(skill.uses,skill.costs.length-1)];
+      const cooling = skill.ready > local.state.battle.round;
+      const upgrade = skill.effect === "upgrade";
+      const eligible = local.baseCards.filter(c => c.rank===1 && c.cardType!==6);
+      const b = button(upgrade ? "万能牌" : "秘术转换",cooling ? "冷却" : "−"+cost,
+        cooling || t.power<cost || (upgrade && !eligible.length), () => {
+          if (!upgrade) return use(skill.id);
+          panel.replaceChildren();
+          button("选择一阶牌","取消",false,()=>renderTuning(local));
+          for (const card of eligible) button(card.name,"#"+(card.index+1),false,()=>use(skill.id,card.index));
+        });
+      b.dataset.tuning = skill.effect;
+      b.title = local.opers.length ? "请先撤销本轮选牌" : upgrade ? "选择一阶普通牌升阶，不消耗行动点" : "随机转换普通牌，保留阶次";
+    }
+  }
+
   function refreshLocalChrome() {
+    renderTuning(state.local);
     const local = state.local;
     const phase = local.phase || "idle";
     const selectedCount = (local.slots || []).filter(Boolean).length;
@@ -2642,6 +2687,7 @@
         }
         local.draft = {
           canSubmit: message.draft.canSubmit !== false,
+          tuningPower: message.draft.tuningPower,
           remaining: Number(message.draft.remaining),
           actions: Array.isArray(message.draft.actions) ? localCopy(message.draft.actions) : [],
           revision: local.revision,
@@ -2728,6 +2774,11 @@
       return;
     }
     panels.publish(nextState,message.events);
+    if (flight.opers?.[0]?.tuning) {
+      local.submitLocked=false;
+      applyLocalState(nextState);
+      return;
+    }
     local.lastSubmittedOpers = (flight.opers || []).map((op) => ({ ...op }));
     local.submitLocked = false;
     local.previousState = local.state;

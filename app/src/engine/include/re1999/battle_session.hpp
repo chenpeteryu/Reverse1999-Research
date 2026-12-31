@@ -22,6 +22,7 @@ struct Draft
     std::vector<Action> actions;
     std::int64_t remaining = 0;
     bool canSubmit = true;
+    int tuningPower = -1;
     Json previewHand = Json::array();
 };
 
@@ -93,6 +94,7 @@ struct Rules
     virtual void BeforeAction(World&,const Action&,Events&) const {}
     virtual void Killed(World&,const std::string&,const std::string&,std::int64_t,Events&) const {}
     virtual std::vector<Action> EnemyChoices(const World&, const std::vector<Action>& planned) const = 0;
+    virtual void Tune(World&,const Json&,Events&) const { throw std::runtime_error("NO_TUNING"); }
     virtual Draft Plan(World&, const Json& operations) const = 0;
     virtual bool Controlled(const World&, const Action&) const = 0;
     virtual std::vector<std::string> Targets(const World&, const Action&) const = 0;

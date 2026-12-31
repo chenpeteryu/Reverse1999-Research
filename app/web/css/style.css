@@ -879,3 +879,13 @@ button { font: inherit; color: inherit; }
 #battle-action-queue { pointer-events:none; }
 #battle-action-queue .queue-card { cursor:default; width:min(15.5vh,calc(76vw / var(--queue-size))); height:auto; aspect-ratio:160/250; }
 #battle-action-queue .queue-card[aria-current=false] { filter:brightness(.72); }
+
+#tuning {position:absolute;bottom:2%;left:2%;z-index:15;width:clamp(128px,13vw,190px);color:#f5edd6;background:linear-gradient(110deg,#0b1114f5,#172125ee);padding:10px;border-left:2px solid #d5b677;box-shadow:0 4px 20px #0005;pointer-events:auto;font-size:clamp(12px,1vw,16px)}
+#tuning header,#tuning button {display:flex;align-items:center;justify-content:space-between;gap:5px}
+#tuning progress {width:100%;height:5px;accent-color:#ebcc88;margin:6px 0}
+#tuning button {font:inherit;width:100%;padding:5px;background:#ffffff0b;border:0;border-top:1px solid #fff2;color:inherit;cursor:pointer}
+#tuning button:disabled {opacity:.55;cursor:default}
+#tuning button:hover:enabled {background:#d8b97732}
+#tuning strong {color:#ecd093}
+#tuning small {display:block;color:#b2bec2;margin:4px 0}
+.btl-deck-area:has(+ #tuning:not([hidden])) {visibility:hidden}

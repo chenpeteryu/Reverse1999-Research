@@ -1,3 +1,9 @@
+## 律的调校与独立运行版
+
+- [项目说明](../项目说明.md) · [接口说明](接口说明.md) · [调校证据与约定](TUNING.md)。正式运行目录 D:/Codex Programes/Reverse1999-App。研发目录保留。
+- app/src/engine/include/re1999/ 下 mechanics/tuning.hpp 与 battle_session.hpp 定义独立司辰余额、技能和规则入口。app/src/engine/src/ 下 battle_session.cpp 负责预览和原子提交，local_match.cpp 返回预览值，stage10805.cpp 处理初始化、回合恢复、万能升阶与同阶转换。
+- app/web/index.html、css/style.css、js/app.js 接入选牌阶段控制面板。scripts/publish_local_app.py 独立发布，scripts/test_branch_copy_ui.py 增加正式版测试。Release 全量引擎测试及独立窗口两种调校测试通过。原服特殊牌和时序仍待核验。
+
 ## 未提交手牌合并预览
 
 - app/src/engine/include/re1999/battle_session.hpp、app/src/engine/src/battle_session.cpp、app/src/engine/src/local_match.cpp 将草稿副本的合并结果通过 local_preview 的 draft.hand 返回。正式战斗状态保持原样。
