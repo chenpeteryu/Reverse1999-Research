@@ -1,3 +1,7 @@
+## 当前战斗流程核对
+
+- docs/CURRENT_BATTLE_FLOW.md 整理建局与回合循环、整牌和行动区、阵营与特效定位三张图。核对主线 94928cd 与本机 R117 交接工作区，区分已实现流程和阵营定位建议。未改运行逻辑。
+
 ## R117 全局我方入场激情与特效绑定审查
 
 - app/src/engine/include/re1999/mechanics/resources.hpp 的 Moxie::allyEntryBonus 设置为 2，按实体记录，沿用 Gain 的上限及溢出规则。app/src/engine/src/stage10805.cpp 在首轮发牌前叠加角色被动，battle_session.cpp 在替补实际补位时即时发放，后续回合不重复。仅本地模拟，不改回放。
