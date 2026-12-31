@@ -499,7 +499,7 @@ struct InterfaceFiles
                     diagnostics.Add("INTERFACE_ROOT",label,"art.resources.root must point to its own package");
                     continue;
                 }
-                if (simple || (category=="characters" && number!=3066)) extensions.push_back(file);
+                if (simple || category=="characters") extensions.push_back(file);
                 else if (category=="stages") stages.push_back(file);
                 else actors.push_back(file);
             }
@@ -577,7 +577,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
             if (const auto table=ReadJsonFile(path,diagnostics,std::string("data/modifiers/")+file))
                 buffs.Merge(*table);
     }
-    std::set<int> used{30660181};
+    std::set<int> used;
     for (const auto& [key, c] : catalog.characters)
         for (const auto& skill : c.skills) used.insert(static_cast<int>(skill.id));
     std::vector<std::pair<std::string, Json>> stages;
@@ -595,19 +595,36 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
             {
                 CharacterDef c;
                 c.numericId = GetInt64Or(d,"numericId");
-                c.id = "character." + std::to_string(c.numericId);
+                c.id = GetStringOr(d,"id");
                 c.name = d.at("name").get<std::string>();
                 c.nameEn = GetStringOr(d,"nameEn");
                 c.team = "ally";
-                if (d.at("team")!="ally" || d.at("schemaVersion")!="0.1" || d.at("id")!=c.id ||
-                    c.numericId<=0 || catalog.characters.contains(c.id) || c.numericId==3066)
-                    throw std::runtime_error("invalid or duplicate character (3066 already installed as 37)");
+                if (d.at("team")!="ally" || d.at("schemaVersion")!="0.1" || !c.id.starts_with("character.") || c.id.size()<=10 || c.id.find_first_not_of("0123456789",10)!=std::string::npos ||
+                    c.numericId<=0 || catalog.characters.contains(c.id) ||
+                    std::any_of(catalog.characters.begin(),catalog.characters.end(),[&](const auto& item){
+                        return item.second.team=="ally" && item.second.numericId==c.numericId; }))
+                    throw std::runtime_error("invalid or duplicate character id or package number");
                 c.stats = d.at("stats");
+                // Client rows use cumulative levels. A short table ends at that unit's own cap.
+                if (d.contains("levelTable") && d.at("levelTable").is_array() && !d.at("levelTable").empty())
+                {
+                    const auto& table=d.at("levelTable");
+                    const auto& top=*std::max_element(table.begin(),table.end(),[](const Json& a,const Json& b) {
+                        return a.at("level").get<int>()<b.at("level").get<int>();
+                    });
+                    c.stats.update(top);
+                }
                 for (auto key : {"maxHp","attack","defense","mdefense"})
                     if (GetInt64Or(c.stats,key,-1)<0 || GetInt64Or(c.stats,"maxHp")<=0) throw std::runtime_error("invalid stats");
-                c.definition = {{"identity",d.at("identity")},{"skills",Json::array()}};
-                bool eligible = d.at("identity").at("uniqueSkillPoint")=="0#5" &&
-                    d.at("identity").at("isOnline")=="1";
+                c.definition = {{"id",c.id},{"identity",d.at("identity")},{"skills",Json::array()}};
+                const int cap=c.stats.value("level",0);
+                if (cap==180 || cap==120)
+                    c.definition["identity"]["rank"]=cap==180 ? 4 : 3;
+                c.definition["statProfileSelection"]={{"defaultLevel",cap},
+                    {"notes",cap==180?"洞悉三 · 60 级（满级）":cap==120?"洞悉二 · 50 级（满级）":"使用角色包最高可用面板"}};
+                const auto point=d.at("identity").at("uniqueSkillPoint");
+                bool eligible = (point=="0#5" || point=="1#8") &&
+                    d.at("identity").value("isOnline","1")=="1";
                 c.definition["passives"]=Json::array();
                 c.definition["battleRules"]=d.value("battleRules",Json::array());
                 bool hasDamage = false;
@@ -623,6 +640,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                     skill.rank=GetInt64Or(src,"rank");
                     skill.name=GetStringOr(src,"name");
                     skill.description=GetStringOr(src,"description");
+                    skill.presentationAnimation=GetStringOr(src,"presentationAnimation");
                     skill.skillEffect=GetInt64Or(src,"skillEffect");
                     const auto& effect=src.at("effect");
                     const auto target=GetStringOr(effect,"logicTarget");
@@ -659,7 +677,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                             if (!hit && call.at("targetCode")=="0") skill.raw["selectAlly"]=true;
                     }
                     skill.raw["circle"]=circle;
-                    skill.description=(skill.id==30530131 ? "【直伤·暴击净化】" : circle ? "【术阵·部分效果】" : extra ? "【部分效果】" : hit ? "【仅直伤】" : "【效果未实现】")+skill.description;
+                    skill.description=(circle ? "【术阵·部分效果】" : extra ? "【部分效果】" : hit ? "【仅直伤】" : "【效果未实现】")+skill.description;
                     c.skills.push_back(skill);
                     c.definition["skills"].push_back(skill.raw);
                 }
@@ -1254,6 +1272,12 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
         return false;
     }
 
+    try { battle::local::traits::Rules(root_/"extensions/combat-bindings.json"); }
+    catch (const std::exception& e)
+    {
+        diagnostics.Add("INVALID_BINDINGS","extensions/combat-bindings.json",e.what());
+        return false;
+    }
     const InterfaceFiles files(root_,diagnostics,characterNumbers);
     const auto total=files.actors.size()+files.extensions.size()+files.stages.size();
     std::size_t index=0;
@@ -1396,6 +1420,7 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
         try
         {
             AttachRules(file,*document,diagnostics,label);
+            if (character.team=="enemy") character.battleLogicStatus="partial";
             auto& passives=(*document)["passives"];
             passives=Json::array();
             for (const auto& skill:document->at("skills"))
@@ -1737,7 +1762,7 @@ Json Engine::BuildCatalogMessage() const
             {"nativeFacing", character.nativeFacing},
             {"animationCatalog", character.animationCatalog},
             {"animations", character.animations},
-            {"battleLogicStatus", character.id=="character.37" ? "research-37" : character.battleLogicStatus},
+            {"battleLogicStatus", character.battleLogicStatus},
             {"addonIcon", (character.battleLogicStatus=="partial" || character.battleLogicStatus=="catalog-only" ||
                 character.battleLogicStatus=="local-v1") && std::filesystem::is_regular_file(root_ / "data" / "addons" / (character.id+".png"))},
             {"verification", character.verification},

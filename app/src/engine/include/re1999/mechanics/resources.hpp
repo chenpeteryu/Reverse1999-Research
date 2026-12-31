@@ -45,6 +45,7 @@ struct Moxie
 {
     static void Gain(World& w,EntityRuntime& u,int limit)
     {
+        if (w.mechanics.contains("alternateGauge") && w.mechanics.at("alternateGauge").contains(u.entityId)) return;
         if (u.exPoint<limit) { ++u.exPoint; return; }
         auto& d=w.mechanics;
         if (!d.contains("bankLimit") || !d.at("bankLimit").contains(u.entityId)) return;
@@ -57,6 +58,7 @@ struct Moxie
     {
         if (unit.team!="ally" || !Active(unit)) return;
         auto& data=ctx.world.mechanics;
+        if (data.contains("alternateGauge") && data.at("alternateGauge").contains(unit.entityId)) return;
         auto& awarded=data["entryMoxieGranted"];
         if (awarded.contains(unit.entityId)) return;
         const int limit=data.contains("moxieLimits") ? data.at("moxieLimits").value(unit.entityId,5) : 5;

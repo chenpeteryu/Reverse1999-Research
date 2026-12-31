@@ -11,46 +11,82 @@ namespace re1999::battle::local::mechanics
 {
 using Modules=Pipeline<Inspiration,Power,Eye,Glow,Blood,Field,Purification>;
 
-inline void RefreshSources(World& w,Events& events,const Roster& roster)
+inline std::vector<EntityRuntime*> EntryOrder(World& w)
+{
+    std::vector<EntityRuntime*> order;
+    for (auto& unit:w.battle.entities) if (Active(unit)) order.push_back(&unit);
+    std::stable_sort(order.begin(),order.end(),[](const auto* a,const auto* b) {
+        if (a->team!=b->team) return a->team=="enemy";
+        return a->position<b->position;
+    });
+    return order;
+}
+
+inline void RefreshSources(World& w,Events& events,const Roster&)
 {
     auto& d=w.mechanics;
-    Sources sources;
-    auto& modes=sources.modes;
-    const auto unlocked=d.value("mode","");
-    for (const auto& u:w.battle.entities)
+    auto& modules=d["teamModules"];
+    if (modules.is_null()) modules=Json::object();
+    if (!d.contains("mode")) d["mode"]="";
+    if (!d.contains("noteLimit")) d["noteLimit"]=5;
+    const auto& excludes=traits::Rules().excludes;
+    // Process only new requests. A replacement never reorders previous entries.
+    if (d.contains("moduleRequests"))
     {
-        if (!Active(u) || u.team!="ally") continue;
-        sources.teamMax+=static_cast<double>(u.maxHp);
-        Modules::Providers(d,sources,roster.at(u.characterId));
-        if (d.contains("teamProviders") && d.at("teamProviders").contains(u.entityId))
+        const auto& queue=d.at("moduleRequests");
+        for (size_t i=d.value("requestsHandled",size_t{0});i<queue.size();++i)
         {
-            const auto mode=d.at("teamProviders").at(u.entityId).get<std::string>();
-            if (Enabled(d,mode.c_str())) modes.insert(mode);
+            const auto actor=queue[i].at("actor").get<std::string>();
+            const auto key=queue[i].at("mode").get<std::string>();
+            if (d.contains("disabledModules") && d.at("disabledModules").contains(key)) continue;
+            const auto& spec=d.at("teamProviders").at(actor).at(key);
+            if (modules.contains(key))
+            {
+                if (key=="inspiration" && spec.value("noteLimit",5)==8) d["noteLimit"]=8;
+                continue;
+            }
+            std::string blocker;
+            for (const auto& active:d.value("moduleOrder",std::vector<std::string>{}))
+                if ((excludes.contains(active) && excludes.at(active).contains(key)) ||
+                    (excludes.contains(key) && excludes.at(key).contains(active)))
+                { blocker=active; break; }
+            if (!blocker.empty())
+            {
+                d["resourceConflict"]=true;
+                Json conflict={{"type","moduleBlocked"},{"actor",actor},{"module",key},{"kept",blocker}};
+                d["moduleConflicts"].push_back(conflict);
+                events.push_back(conflict);
+                continue;
+            }
+            modules[key]=true;
+            d["moduleOrder"].push_back(key);
+            if (key=="blood" || key=="glow" || key=="eye") d["mode"]=key;
+            if (key=="inspiration") d["noteLimit"]=spec.value("noteLimit",5);
+            events.push_back({{"type","moduleEnabled"},{"actor",actor},{"module",key}});
         }
+        d["requestsHandled"]=queue.size();
     }
-    if (!unlocked.empty()) modes.insert(unlocked);
-    const bool conflict=modes.size()>1;
-    if (conflict && !d.value("resourceConflict",false))
-        events.push_back({{"type","unverified"},{"reason","EXCLUSIVE_TEAM_RESOURCES"}});
-    d["resourceConflict"]=conflict;
-    if (unlocked.empty()) d["mode"]=modes.size()==1 ? *modes.begin() : "";
+    d["inspire"]=modules.contains("inspiration");
+    Sources sources;
+    for (const auto& u:w.battle.entities)
+        if (Active(u) && u.team=="ally") sources.teamMax+=static_cast<double>(u.maxHp);
+    if (modules.contains("inspiration")) sources.flags.insert("inspire");
+    if (d.at("noteLimit")==8) sources.flags.insert("extendedNotes");
     Modules::Refresh({w,events},sources);
+}
+
+inline void EnterUnit(World& w,Events& events,const Roster& roster,EntityRuntime& u)
+{
+    auto& entered=w.mechanics["entered"];
+    if (u.team!="ally" || entered.contains(u.entityId)) return;
+    entered[u.entityId]=true;
+    Modules::Enter({w,events},u,roster.at(u.characterId));
 }
 
 inline void EnterTeam(World& w,Events& events,const Roster& roster)
 {
     RefreshSources(w,events,roster);
-    auto& entered=w.mechanics["entered"];
-    for (auto& u:w.battle.entities)
-    {
-        if (!Active(u)||u.team!="ally") continue;
-        const auto& p=roster.at(u.characterId);
-        if (!entered.contains(u.entityId))
-        {
-            entered[u.entityId]=true;
-            Modules::Enter({w,events},u,p);
-        }
-    }
+    for (auto* u:EntryOrder(w)) EnterUnit(w,events,roster,*u);
 }
 
 inline void StartTeam(World& w,Events& events,const Roster& roster)

@@ -1,5 +1,6 @@
 #pragma once
 #include "re1999/combat_math.hpp"
+#include "bindings.hpp"
 #include <functional>
 #include <algorithm>
 #include <cmath>
@@ -51,7 +52,18 @@ inline std::size_t Pick(World& w, std::size_t count)
 // Modules have no mutable members. Match state belongs to World.
 inline bool Enabled(const Json& data,const char* key)
 {
-    return !data.contains("disabledModules") || !data.at("disabledModules").contains(key);
+    if (data.contains("disabledModules") && data.at("disabledModules").contains(key)) return false;
+    const std::string_view name(key);
+    if (data.contains("teamModules") && (name=="blood" || name=="glow" || name=="eye" || name=="inspiration" ||
+        name=="eureka" || name=="field" || name=="purification"))
+        return data.at("teamModules").contains(key);
+    return true;
+}
+inline int EntryAmount(const Json& data,const EntityRuntime& u,const char* key)
+{
+    if (!data.contains("teamProviders") || !data.at("teamProviders").contains(u.entityId)) return 0;
+    const auto& entries=data.at("teamProviders").at(u.entityId);
+    return entries.contains(key)?entries.at(key).value("entryAmount",0):0;
 }
 struct DamageResult
 {
@@ -72,7 +84,6 @@ struct Module
     static void AfterAllies(Context,const TeamCast&) {}
     static double Crit(const Json&,const EntityRuntime&) { return 0; }
     static void Modify(const Strike&,Hit&) {}
-    static void Providers(Sources&,const Passives&) {}
     static void Refresh(Context,const Sources&) {}
     static void Enter(Context,EntityRuntime&,const Passives&) {}
     static void RoundUnit(Context,EntityRuntime&,const Passives&) {}
@@ -114,10 +125,6 @@ struct Pipeline
     static void Modify(const Strike& strike,Hit& hit)
     {
         ((Enabled(strike.data,Rules::Id) ? Rules::Modify(strike,hit) : void()), ...);
-    }
-    static void Providers(const Json& data,Sources& sources,const Passives& p)
-    {
-        ((Enabled(data,Rules::Id) ? Rules::Providers(sources,p) : void()), ...);
     }
     static void Refresh(Context ctx,const Sources& sources)
     {

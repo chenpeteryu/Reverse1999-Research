@@ -6,11 +6,6 @@ namespace re1999::battle::local::mechanics
 struct Blood : Module
 {
     static constexpr const char* Id="blood";
-    static void Providers(Sources& sources,const Passives& p)
-    {
-        if (p.contains(31200142)||p.contains(31250141)||p.contains(31260141)||p.contains(31610140)||p.contains(31670140))
-            sources.modes.insert("blood");
-    }
     static void Refresh(Context ctx,const Sources& sources)
     {
         auto& d=ctx.world.mechanics;

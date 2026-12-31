@@ -119,6 +119,13 @@
     }
   }
 
+  function profileLabel(c) {
+    const level=c?.stats?.level;
+    if (c?.team==="ally" && level===180) return "洞悉三 · 60级";
+    if (c?.team==="ally" && level===120) return "洞悉二 · 50级";
+    return level ? "LV "+level : "—";
+  }
+
   function characterById(id) {
     return state.catalog?.characters?.find((item) => item.id === id) || null;
   }
@@ -133,9 +140,7 @@
       <strong>${esc(character.name)} · 塑造</strong>
       <p>所选等级包含此前各档。说明来自客户端，部分特殊机制尚未接入。</p>
       ${rows.map((row, level) => {
-        const note = character.id === "character.37" || !level ? "" :
-          character.id === "character.3079" && level !== 3 ? "已接入灵光或伤害结算" :
-          character.id === "character.3053" && level === 4 ? "已接入治疗" :
+        const note = !level ? "" :
           Object.keys(row.rates || {}).length ? "已读取直伤倍率，特殊效果待核对" : "特殊效果待接入";
         return `<button data-level="${level}" aria-pressed="${level === current}">
           <b>${level} 塑</b><span>${esc(row.description)}${note ? `<small>${note}</small>` : ""}</span></button>`;
@@ -892,7 +897,7 @@
         <span class="roster-avatar">${addonAvatar(character,true)}</span>
         <span class="roster-main">
           <span class="roster-name">${esc(character.name)} <small>${esc(character.nameEn || "")}</small></span>
-          <span class="roster-meta">HP ${esc(character.stats?.maxHp ?? "—")} · ATK ${esc(character.stats?.attack ?? "—")} · LV ${esc(character.stats?.level ?? "—")}</span>
+          <span class="roster-meta">HP ${esc(character.stats?.maxHp ?? "—")} · ATK ${esc(character.stats?.attack ?? "—")} · ${esc(profileLabel(character))}</span>
         </span>
         <span class="roster-state">${character.battleLogicStatus==="catalog-only" ? "仅展示" : character.battleLogicStatus==="partial" ? "部分机制 · " : ""}${character.battleLogicStatus==="catalog-only" ? "" : deployed ? `${reserve ? "替补" : "已上阵"} · SLOT ${String(slot + 1).padStart(2, "0")}` : "＋ 上阵"}</span>
       </button>`;
@@ -961,7 +966,7 @@
           <h2 class="char-name">${esc(character.name)}</h2>
           <div class="char-name-en">${esc(character.nameEn || "")}</div>
         </div>
-        <div class="panel-badge">LV ${esc(stats.level ?? "—")}</div>
+        <div class="panel-badge">${esc(profileLabel(character))}</div>
       </div>
       <div class="char-tags">
         <span class="char-tag gold">ALLY / 我方</span>
@@ -1493,7 +1498,7 @@
       } else if (action.kind === "play") {
         const from = hand.indexOf(card.id);
         if (from < 0) continue;
-        const target = card.allyTarget ? (local.allyTarget || card.uid) : (card.selfTarget || Number(card.skillId) === 30660131) ? card.uid : action.targetEntityId || fallbackTarget;
+        const target = card.allyTarget ? (local.allyTarget || card.uid) : card.selfTarget ? card.uid : action.targetEntityId || fallbackTarget;
         const oper = { operType: 2, param1: from + 1 };
         if (action.variant) oper.variant = action.variant;
         if (action.copyCard) {
@@ -1735,6 +1740,10 @@
       const m=local.state?.mechanics || {};
       const info=[];
       if (m.circle) info.push(({10002:"谶语之域",10004:"血红之域",10006:"坩埚军火库",22100003:"惊惧故事会"})[m.circle.id]+" ×"+m.circle.left);
+      for (const clash of m.moduleConflicts || []) {
+        const names={blood:"薪血",eye:"洞知",glow:"余辉",inspiration:"启示",eureka:"灵光",field:"术阵",purification:"净化"};
+        info.push("已保留"+(names[clash.kept] || clash.kept)+" · 未启用"+(names[clash.module] || clash.module));
+      }
       if (m.mode==="blood") info.push("薪血累计 "+(m.bloodEarned||0)+" · "+Math.floor(m.bloodRemainder||0)+"/3000");
       if (m.mode==="glow") info.push("余辉 "+Math.floor(m.glow||0));
       if (m.mode==="eye") info.push("洞知 "+(m.eye||0)+"/15");
@@ -1851,7 +1860,7 @@
       const power=entity.powerInfos?.find(p=>p.powerId===1);
       if (m.bank?.[entity.entityId]) badges.push("储存激情×"+m.bank[entity.entityId]);
       if (m.insight?.[entity.entityId]) badges.push("数维感知×"+m.insight[entity.entityId]);
-      if (entity.characterId==="character.37" && m.enlighten) badges.push("启迪×"+m.enlighten);
+      if (m.geometryActors?.[entity.entityId] && m.enlighten) badges.push("启迪×"+m.enlighten);
       for(const [name,n] of [["坚固",m.sturdy?.[entity.entityId]],["燃烧",m.burn?.[entity.entityId]?.layers],["光晕",m.halo?.[entity.entityId]?.layers]]) if(n) badges.push(name+"×"+n);
       let row=element.querySelector(".status-marks");
       if(!row) { row=document.createElement("small");row.className="status-marks";element.appendChild(row); }
@@ -4146,6 +4155,19 @@
     reportState();
   }
 
+  const formations = window.createFormations({send,characterById,showToast,
+    snapshot:()=>state.partySlots.map(id=>id ? {id,portray:state.portrays[id] || 0} : null),
+    restore(slots) {
+      state.partySlots=Array.from(state.partySlots,(_,i)=>slots[i]?.id || null);
+      for (const slot of slots) if (slot) state.portrays[slot.id]=slot.portray;
+      state.detailCharacterId=state.partySlots.find(Boolean);
+      document.getElementById("roster-search").value="";
+      renderFormationScreen();
+      void refreshMenuSpine("formation");
+      reportState();
+    }
+  });
+
   async function enterFormationScreen() {
     const stage = selectedStage();
     if (!stage) return;
@@ -4156,6 +4178,7 @@
     if (dom.battleResult) dom.battleResult.hidden = true;
     allocatePartySlots(stage);
     setScreenOnly("formation");
+    formations.refresh();
     renderFormationScreen();
     await applyStageBackdrop(stage);
     await refreshMenuSpine("formation");
@@ -4390,6 +4413,7 @@
       reportState();
       return;
     }
+    if (message.type === "formation_result") { formations.receive(message); return; }
     if (message.type === "catalog") {
       const overlay=document.getElementById("startup-progress");
       overlay.hidden=false;
@@ -4748,6 +4772,7 @@
     // Debug-only rig inspection (used by the facing-direction verification).
     getRigs: () => (spineStage?.actors || []).map((actor) => ({
       key: actor.key,
+      assetId: actor.assetId,
       team: spineStage.field?.get(actor.key)?.team,
       characterId: actor.characterId,
       flipX: actor.flipX,

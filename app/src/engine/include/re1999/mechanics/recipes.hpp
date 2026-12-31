@@ -8,7 +8,28 @@ namespace re1999::battle::local::mechanics
 class Recipes
 {
     std::map<std::string,std::vector<Json>> byOwner_;
+    std::map<std::string,Json> providers_;
+    std::map<std::string,std::vector<std::string>> requestOrder_;
 public:
+    void RequireFeature(const std::string& owner,const std::string& key)
+    {
+        if (!providers_[owner].contains(key))
+        {
+            requestOrder_[owner].push_back(key);
+            providers_[owner][key]=Json::object();
+        }
+    }
+    void RequestModules(World& w,const EntityRuntime& u) const
+    {
+        const auto found=providers_.find(u.characterId);
+        if (u.team!="ally" || !Active(u) || found==providers_.end()) return;
+        auto& d=w.mechanics;
+        if (d["teamProviders"].contains(u.entityId)) return;
+        d["teamProviders"][u.entityId]=found->second;
+        for (const auto& key:requestOrder_.at(u.characterId))
+            d["moduleRequests"].push_back({{"actor",u.entityId},{"mode",key}});
+    }
+
     static void ValidateWhen(const Json& condition,int depth=0)
     {
         if (!condition.is_object() || depth>12) throw std::runtime_error("INVALID_RULE_CONDITION");
@@ -56,6 +77,21 @@ public:
                 (row.contains("buff") && !BuffTable::Valid(row.at("buff"))) ||
                 (row.at("on")=="spent" && row.contains("spend")))
                 throw std::runtime_error("INVALID_BATTLE_RECIPE");
+            if (row.at("op")=="provider")
+            {
+                const auto mode=row.at("mode").get<std::string>();
+                if ((mode!="blood" && mode!="glow" && mode!="eye" && mode!="inspiration" &&
+                     mode!="eureka" && mode!="field" && mode!="purification") ||
+                    (row.at("on")!="entry" && row.at("on")!="initialize") || row.contains("when") ||
+                    row.contains("skill") || row.value("entryAmount",0)<0 || row.value("entryAmount",0)>10000 ||
+                    (row.contains("noteLimit") && (mode!="inspiration" || row.at("noteLimit")!=8)))
+                    throw std::runtime_error("INVALID_TEAM_PROVIDER");
+                auto& spec=providers_[key][mode];
+                if (!spec.is_null() && spec!=row) throw std::runtime_error("AMBIGUOUS_TEAM_PROVIDER");
+                if (spec.is_null()) requestOrder_[key].push_back(mode);
+                spec=row;
+                continue;
+            }
             byOwner_[key].push_back(row);
         }
     }
@@ -205,9 +241,7 @@ public:
             if (!spent && row.value("requireSpend",false)) continue;
             ran=true;
             const Action grant{id,row.value("passive",action.skill)};
-            if (op=="provider")
-                data["teamProviders"][id]=row.at("mode");
-            else if (op=="nextAP")
+            if (op=="nextAP")
             {
                 auto& pending=data["nextAP"][id];
                 pending=(pending.is_null()?0:pending.get<int>())+row.at("amount").get<int>();

@@ -52,6 +52,20 @@ void TestEngineLoadAndCatalog(const std::filesystem::path& appRoot)
         return;
     }
     Check(diagnostics.Empty(), "successful load has no diagnostics");
+    for (const auto& [key,character]:engine.Content().characters)
+    {
+        if (character.team!="ally" || !character.definition.contains("statProfileSelection")) continue;
+        const auto source=appRoot/"resources/interfaces/characters"/("character_"+std::to_string(character.numericId))/"definition.json";
+        if (!std::filesystem::is_regular_file(source)) continue;
+        std::ifstream input(source);
+        const auto raw=re1999::Json::parse(input);
+        if (!raw.contains("levelTable")) continue;
+        int cap=0;
+        for (const auto& row:raw.at("levelTable")) cap=std::max(cap,row.at("level").get<int>());
+        if (cap==180 || cap==120)
+            Check(character.definition.at("identity").at("rank")== (cap==180?4:3),"maximum insight: "+key);
+        Check(character.stats.at("level")==cap,"maximum available stats: "+key);
+    }
     Check(engine.Content().characters.size()>=2, "two character definitions loaded");
     Check(engine.Content().stages.size()>=1, "one stage definition loaded");
     Check(engine.Resources().Find("character.37.skin.306601.fight") != nullptr,
@@ -127,8 +141,8 @@ void TestReplaySetup(const std::filesystem::path& appRoot)
                "preview phase is awaiting logic");
     CheckEqual(preview.at("party").size(), std::size_t{1}, "one ally in preview");
     CheckEqual(preview.at("enemies").size(), std::size_t{5}, "all five enemy slots in preview");
-    CheckEqual(preview.at("party").at(0).at("maxHp").get<std::int64_t>(), std::int64_t{4380},
-               "character 37 level-120 displayed HP");
+    CheckEqual(preview.at("party").at(0).at("maxHp").get<std::int64_t>(), std::int64_t{5045},
+               "character 37 maximum level displayed HP");
     CheckEqual(preview.at("enemies").at(0).at("maxHp").get<std::int64_t>(), std::int64_t{11654},
                "enemy normal-template displayed HP");
     int frontLine = 0;
@@ -275,6 +289,19 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 Check(!sample.mechanics.contains("bloodEarned"),"modules: locked without source");
                 roster.at("character.37").insert(31250141);
                 mechanics::RefreshSources(sample,log,roster);
+                Check(!mechanics::Enabled(sample.mechanics,"blood"),"passive number alone cannot enable blood");
+                mechanics::Recipes providers;
+                providers.Bind("character.37",re1999::Json::array({
+                    {{"on","entry"},{"op","provider"},{"passive",91},{"mode","blood"}}}),{91});
+                providers.RequestModules(sample,sample.battle.entities.front());
+                auto conflict=sample;
+                conflict.mechanics["teamProviders"]["ally-1"]["eye"]=re1999::Json::object();
+                conflict.mechanics["moduleRequests"].push_back({{"actor","ally-1"},{"mode","eye"}});
+                mechanics::RefreshSources(conflict,log,roster);
+                Check(conflict.mechanics.at("resourceConflict")==true &&
+                      conflict.mechanics.at("teamModules").contains("blood") &&
+                      !conflict.mechanics.at("teamModules").contains("eye"),"first request wins");
+                mechanics::RefreshSources(sample,log,roster);
                 mechanics::Modules::Loss(sample,1000,true);
                 sample.battle.entities.front().dead=true;
                 mechanics::RefreshSources(sample,log,roster);
@@ -283,6 +310,12 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                       "modules: weighted loss and persistent unlock");
                 auto& unit=sample.battle.entities.front();
                 sample.mechanics["circle"]={{"id",10002},{"team","ally"}};
+                sample.mechanics["teamProviders"]["ally-1"]["field"]=re1999::Json::object();
+                sample.mechanics["teamProviders"]["ally-1"]["inspiration"]=re1999::Json::object();
+                mechanics::RefreshSources(sample,log,roster);
+                for (const auto* mode:{"inspiration","field"})
+                    sample.mechanics["moduleRequests"].push_back({{"actor","ally-1"},{"mode",mode}});
+                mechanics::RefreshSources(sample,log,roster);
                 sample.mechanics["used"]=4;
                 sample.mechanics["improvBonus"]=.2;
                 const Action note{"ally-1",2240002,"",false};
@@ -291,6 +324,8 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 Check(strike.rate==2.6 && strike.bonus==.4,"modules: shared rate and additive field");
                 auto eye=world;
                 roster.at("character.37")={31550140};
+                eye.mechanics["teamProviders"]["ally-1"]["eye"]={{"entryAmount",4}};
+                eye.mechanics["moduleRequests"].push_back({{"actor","ally-1"},{"mode","eye"}});
                 mechanics::EnterTeam(eye,log,roster);
                 mechanics::StartTeam(eye,log,roster);
                 mechanics::EnterTeam(eye,log,roster);
@@ -981,6 +1016,33 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                         if (event.value("periodic",false) && event.contains("rawAmount") && event.at("rawAmount")==12) tick=true;
                     Check(tick,"attributes: periodic multiplier and snapshot");
                 }
+                for (const bool reverse:{false,true})
+                {
+                    auto copy=catalog;
+                    auto& a=copy.characters.at("character.3030").definition;
+                    auto& b=copy.characters.at("character.3024").definition;
+                    a["passives"]={91};
+                    b["passives"]={92};
+                    a["battleRules"]=re1999::Json::array({{{"on","entry"},{"op","provider"},{"passive",91},{"mode","blood"}}});
+                    b["battleRules"]=re1999::Json::array({{{"on","entry"},{"op","provider"},{"passive",92},{"mode","glow"}}});
+                    std::vector<std::string> party{"character.3030","character.3024"};
+                    if (reverse) std::reverse(party.begin(),party.end());
+                    auto encounter=BuildWorldFromContent(copy,"stage.10805",party);
+                    auto entryRules=CreateStage10805(encounter,copy);
+                    auto& entryWorld=encounter.world;
+                    std::reverse(entryWorld.battle.entities.begin(),entryWorld.battle.entities.end());
+                    Events trace;
+                    entryRules->Initialize(entryWorld,trace);
+                    auto& m=entryWorld.mechanics;
+                    Check(m.at("entryOrder")==re1999::Json::array({"enemy-1","enemy-2","enemy-3","ally-1","ally-2"}),
+                          "enemy then ally slot order independent of storage order");
+                    Check(m.at("mode")==std::string(reverse?"glow":"blood") &&
+                          m.at("moduleConflicts").at(0).at("actor")=="ally-2","slot one wins both ways");
+                    mechanics::Unit(entryWorld,"ally-1").dead=true;
+                    mechanics::RefreshSources(entryWorld,trace,{});
+                    Check(m.at("mode")==std::string(reverse?"glow":"blood") && m.at("moduleConflicts").size()==1,
+                          "provider death keeps accepted modules without retrying the loser");
+                }
                 // Synthetic passive sets isolate the trigger from the character and card.
                 for (int passive:{0,31200142,31270141,31550140,31080141,31410141})
                 {
@@ -988,7 +1050,13 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     catalog.characters.at("character.3030").definition["passives"]=nlohmann::json::array({passive});
                     catalog.characters.at("character.3024").definition["passives"]=nlohmann::json::array({passive});
                     catalog.characters.at("character.3030").definition["battleRules"]=re1999::Json::array({
-                        {{"on","entry"},{"op","provider"},{"mode","glow"},{"passive",31270141}}});
+                        {{"on","entry"},{"op","provider"},{"mode","glow"},{"passive",31270141}},
+                        {{"on","entry"},{"op","provider"},{"mode","eye"},{"entryAmount",4},{"passive",31550140}},
+                        {{"on","entry"},{"op","provider"},{"mode","blood"},{"passive",31200142}},
+                        {{"on","entry"},{"op","provider"},{"mode","inspiration"},{"passive",31080141},{"entryAmount",3}},
+                        {{"on","entry"},{"op","provider"},{"mode","inspiration"},{"passive",31410141},{"noteLimit",8}}});
+                    catalog.characters.at("character.3024").definition["battleRules"]=
+                        catalog.characters.at("character.3030").definition.at("battleRules");
                     auto gated=BuildWorldFromContent(catalog,"stage.10805",{"character.3030","character.3024","character.3125"});
                     auto gatedRules=CreateStage10805(gated,catalog);
                     auto& state=gated.world;
@@ -1100,8 +1168,8 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
         const auto* enemy4 = find("enemy-4");
         const auto* enemy5 = find("enemy-5");
         Check(ally != nullptr && ally->team == "ally" && ally->listType == "normal" &&
-                  !ally->isSub && ally->inList && ally->position == 1 && ally->maxHp == 4380 &&
-                  ally->currentHp == 4380,
+                  !ally->isSub && ally->inList && ally->position == 1 && ally->maxHp == 5045 &&
+                  ally->currentHp == 5045,
               "local world: ally-1 is active with formal stats");
         Check(enemy1 != nullptr && enemy1->team == "enemy" && enemy1->listType == "normal" &&
                   enemy1->position == 1 && enemy1->maxHp == 11654,
@@ -1711,7 +1779,10 @@ void TestBattleReplay(const std::filesystem::path& appRoot)
         ++failures;
         return;
     }
-    const re1999::Json preview = engine.BuildReplaySetupMessage("stage.10805", {"character.37"});
+    re1999::Json preview = engine.BuildReplaySetupMessage("stage.10805", {"character.37"});
+    // Historical packet fixtures below start at 4380 HP, independent of today's live level cap.
+    preview["party"][0]["hp"]=4380;
+    preview["party"][0]["maxHp"]=4380;
     CardRuleTable rules;
     for (const auto& [characterId, character] : engine.Content().characters)
     {

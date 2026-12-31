@@ -6,11 +6,6 @@ namespace re1999::battle::local::mechanics
 struct Inspiration : Module
 {
     static constexpr const char* Id="inspiration";
-    static void Providers(Sources& sources,const Passives& p)
-    {
-        if (p.contains(31080141)||p.contains(31130141)||p.contains(31170141)||p.contains(31410141)) sources.flags.insert("inspire");
-        if (p.contains(31410141)) sources.flags.insert("extendedNotes");
-    }
     static void Refresh(Context ctx,const Sources& sources)
     {
         auto& d=ctx.world.mechanics;
@@ -27,10 +22,10 @@ struct Inspiration : Module
             d["extraNotes"]=0;
         }
     }
-    static void Enter(Context ctx,EntityRuntime&,const Passives& p)
+    static void Enter(Context ctx,EntityRuntime& u,const Passives&)
     {
         auto& d=ctx.world.mechanics;
-        if (p.contains(31080141)) d["pool"]=d.value("pool",0)+3;
+        if (d.value("inspire",false)) d["pool"]=d.value("pool",0)+EntryAmount(d,u,Id);
     }
     static void Round(Context ctx)
     {
@@ -55,13 +50,13 @@ struct Inspiration : Module
         auto& events=ctx.events;
         auto& data=w.mechanics;
         const auto group=a.skill/10;
-        const bool plusHit=group==3113011 || group==3108011 || group==3117011 || group==3141011;
-        const bool plusDamage=group==3108012 || group==3141012;
-        if ((plusHit || plusDamage || group==3113012) && ChangeEureka(w,actor,-2,events,"skill"))
+        const bool plusHit=traits::Has("noteHit",group);
+        const bool plusDamage=traits::Has("noteDamage",group);
+        if ((plusHit || plusDamage || traits::Has("noteSpend",group)) && ChangeEureka(w,actor,-2,events,"skill"))
         {
             if (plusHit) data["extraNotes"]=data.value("extraNotes",0)+1;
             if (plusDamage) data["improvBonus"]=data.value("improvBonus",0.0)+.20;
-            if (p.contains(31130143) && Pick(w,4)==0)
+            if (traits::Match("refundNotes",p) && Pick(w,4)==0)
                 ChangeEureka(w,actor,1,events,"refund");
         }
     }
@@ -71,7 +66,7 @@ struct Inspiration : Module
     }
     static void Modify(const Strike& strike,Hit& hit)
     {
-        if (!strike.shared || strike.action.skill!=2240002) return;
+        if (!strike.shared || strike.action.skill!=traits::One("improv")) return;
         hit.rate=2.0+.15*strike.data.value("used",0);
         hit.bonus+=strike.data.value("improvBonus",0.0);
     }
@@ -80,7 +75,7 @@ struct Inspiration : Module
         const auto& d=ctx.world.mechanics;
         const int points=d.value("used",0);
         if (!d.value("inspire",false) || !points) return;
-        cast({d.at("lastPlayer").get<std::string>(),2240002,"",false},
+        cast({d.at("lastPlayer").get<std::string>(),traits::One("improv"),"",false},
              points,Hits(points,d.value("extraNotes",0)));
     }
     static void Deal(World& w,const UltimateTest& ultimate)

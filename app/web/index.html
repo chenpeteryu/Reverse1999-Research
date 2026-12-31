@@ -18,6 +18,7 @@
   <script src="../extensions/debug/panel.js" defer></script>
   <script src="../extensions/statistics/panel.js" defer></script>
   <script src="../extensions/calculations/panel.js" defer></script>
+  <script src="./js/formations.js" defer></script>
   <script src="./js/app.js" defer></script>
 </head>
 <body>
@@ -131,7 +132,16 @@
               <span id="formation-enemy-summary"></span>
             </div>
 
-            <div class="section-label"><span>我方站位</span><small>PARTY SLOTS</small></div>
+            <div class="section-label"><span>我方站位</span><button type="button" id="team-library">保存 / 读取编队</button></div>
+            <dialog id="team-dialog" aria-labelledby="team-heading">
+              <header><h2 id="team-heading">我的编队</h2><button type="button" aria-label="关闭" id="team-close">×</button></header>
+              <section><small>当前编队</small><div id="team-current"></div>
+                <form id="team-form"><input id="team-name" required maxlength="32" aria-label="编队名称" placeholder="输入新编队名称"><button>保存为新编队</button></form>
+              </section>
+              <p id="team-status" role="status"></p>
+              <div class="section-label">已保存的编队<button type="button" id="team-refresh">重新读取</button></div>
+              <div id="team-list"></div>
+            </dialog>
             <div id="ally-slots" class="ally-slots"></div>
             <div class="slot-hint" id="slot-hint"></div>
 

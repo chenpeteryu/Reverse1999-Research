@@ -19,11 +19,12 @@ struct BuffTable
                 rows[std::to_string(id)]={{"group",group},{"turns",turns},{"negative",value<0},
                     {"modifiers",{{key,value}}}};
             };
-            add(30209000+rank,30209000,"defense",-amount);
-            add(30209003+rank,30209003,"reduction",-amount);
-            add(30239000+2*rank,30239000,"damage",amount);
-            add(30239001+2*rank,30239001,"reduction",amount);
-            add(30239006+rank,30239010,"penetration",.10);
+            for (const auto& row:traits::Rules().defaults)
+            {
+                const int sign=row.at(4).get<int>();
+                add(row.at(0).get<int>()+rank*row.at(1).get<int>(),row.at(2).get<int>(),
+                    row.at(3).get_ref<const std::string&>().c_str(),sign==0?.10:sign*amount);
+            }
         }
     }
 
@@ -96,14 +97,14 @@ struct BuffTable
     {
         Json calls=Json::array();
         const auto group=skill/10;
-        const bool support=group==3005012 || group==3016012 || group==3020012 ||
-                           group==3023012 || group==3039012 || group==3045012;
-        const bool attack=group==3029011 || group==3029012 || group==3047011 || group==3053011;
+        const bool support=traits::Has("buffSupport",group);
+        const bool attack=traits::Has("buffAttack",group);
+        const auto repeat=traits::One("repeatMark");
         const bool custom=effect.contains("numericBuffs") && effect.at("numericBuffs")==true;
-        if (group==3110013 && hit && rows.contains("31100111"))
+        if (traits::Has("repeatGroup",group) && hit && rows.contains(std::to_string(repeat)))
         {
-            auto row=rows.at("31100111");
-            row["id"]=31100111;
+            auto row=rows.at(std::to_string(repeat));
+            row["id"]=repeat;
             row["targetCode"]="101";
             row["applications"]=6;
             calls.push_back(row);

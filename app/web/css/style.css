@@ -889,3 +889,17 @@ button { font: inherit; color: inherit; }
 #tuning strong {color:#ecd093}
 #tuning small {display:block;color:#b2bec2;margin:4px 0}
 .btl-deck-area:has(+ #tuning:not([hidden])) {visibility:hidden}
+
+#team-library,#team-dialog button {font:inherit;font-size:13px;color:#f1d9a5;background:#dcbc8212;border:1px solid #dcbc8255;border-radius:5px;padding:6px 11px;cursor:pointer;white-space:nowrap}
+#team-dialog {color:#f2eddf;background:#172124;border:1px solid #c8aa785c;border-radius:12px;padding:24px;width:min(640px,85vw);max-height:82vh;box-shadow:0 24px 88px #000b;overflow:auto}
+#team-dialog::backdrop {background:#040809ac;backdrop-filter:blur(5px)}
+#team-dialog header,#team-dialog article,#team-form {display:flex;align-items:center;gap:12px;justify-content:space-between}
+#team-dialog h2 {margin:0;font-size:23px}
+#team-dialog section {margin-top:16px;padding:14px;background:#fff1;border-radius:6px}
+#team-current,#team-list {font-size:14px;line-height:1.8;margin:8px 0}
+#team-name {flex:1;min-width:0;padding:9px;border:1px solid #ffffff30;background:#10191a;color:white;border-radius:5px}
+#team-dialog article {padding:13px 0;border-top:1px solid #ffffff20}
+#team-dialog article div {flex:1;overflow-wrap:anywhere}
+#team-dialog small,#team-status {display:block;font-size:12px;color:#bbcece}
+#team-dialog button:disabled {opacity:.4;cursor:default}
+#team-dialog button:hover:enabled,#team-library:hover,#team-form button {background:#e8cc90;color:#162022}

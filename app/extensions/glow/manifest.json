@@ -1,5 +1,9 @@
 {
   "id": "glow",
   "type": "mechanic",
-  "enabled": true
+  "enabled": true,
+  "excludes": [
+    "blood",
+    "eye"
+  ]
 }

@@ -387,6 +387,7 @@ private:
 
 #include "statistics_window.hpp"
 #include "startup.hpp"
+#include "formations.hpp"
 
 void StartupError(HWND window,const wchar_t* message,const wchar_t* title,UINT flags)
 {
@@ -917,6 +918,11 @@ private:
             return;
         }
         const std::string type = message.at("type").get<std::string>();
+        if (type=="formation_list" || type=="formation_save")
+        {
+            SendJson(FormationRequest(appRoot_,message,engine_.Content()));
+            return;
+        }
         if (type=="startup_ready") { Reveal(); return; }
         if (type=="startup_render") { Reveal(); return; }
         if (type == "ui_ready")

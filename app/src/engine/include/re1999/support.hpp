@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include "mechanics/bindings.hpp"
 
 namespace re1999::battle::local
 {
@@ -20,30 +21,29 @@ inline Support SupportFor(std::int64_t skill)
     const auto group = skill / 10;
     const auto rank = skill % 10;
     if (rank < 1 || rank > 3) return s;
-    const auto scale = [rank](double a,double b,double c) { return rank==1 ? a : rank==2 ? b : c; };
-    using T = Support;
-    s.target = T::Party;
-    switch (group)
-    {
-    case 3009012: s.regeneration=scale(.50,.75,1.25); s.turns=2; break;
-    case 3014013: s.attack=2; break;
-    case 3022012: s.attack=scale(.60,.90,1.50); s.lowHpExtra=s.attack/2; break;
-    case 3024012: s.missing=scale(.25,.30,.40); break;
-    case 3024013: s.target=T::Lowest; s.missing=.10; break;
-    case 3028012: case 3050012: s.target=T::Lowest; s.attack=scale(.40,.60,1); break;
-    case 3028013: s.target=T::Lowest; s.attack=1; break;
-    case 3095011: s.target=T::Lowest; s.attack=.50; break;
-    case 3050013: s.target=T::Self; s.missing=.15; break;
-    case 3030012: case 3047012: case 3053012:
-        s.attack=scale(.8,1.2,2); s.sturdy=group==3047012; s.critBonus=group==3053012 ? .30 : 0; break;
-    case 3079012: s.target=T::Selected; break;
-    case 3082012:
-        s.target=T::Selected; s.maxHp=scale(.15,.25,.40); s.sturdy=true;
-        s.secondHeal=scale(.10,.15,.25); s.secondSturdy=rank>1; break;
-    case 3087012: s.target=T::Selected; s.attack=scale(1,1.5,2.5); s.sturdy=true; break;
-    case 3125012: s.missing=.25; s.maxHp=scale(.20,.25,.30); s.noCrit=true; break;
-    default: return {};
-    }
+    const auto& table=traits::Rules().support;
+    const auto it=table.find(std::to_string(group));
+    if (it==table.end()) return s;
+    const auto& row=*it;
+    const auto target=row.value("target","party");
+    s.target=target=="selected"?Support::Selected:target=="lowest"?Support::Lowest:
+        target=="self"?Support::Self:Support::Party;
+    auto amount=[&](const char* key) {
+        if (!row.contains(key)) return 0.0;
+        const auto& value=row.at(key);
+        return (value.is_array()?value.at(static_cast<size_t>(rank-1)):value).get<double>();
+    };
+    s.attack=amount("attack");
+    s.maxHp=amount("maxHp");
+    s.missing=amount("missing");
+    s.lowHpExtra=amount("lowHpExtra");
+    s.critBonus=amount("critBonus");
+    s.regeneration=amount("regeneration");
+    s.turns=row.value("turns",0);
+    s.sturdy=row.value("sturdy",false);
+    s.noCrit=row.value("noCrit",false);
+    s.secondHeal=amount("secondHeal");
+    s.secondSturdy=amount("secondSturdy")>0;
     return s;
 }
 }

@@ -24,3 +24,5 @@ obj/
 # Local content (may include extracted data)
 /data/addons/*
 !/data/addons/README.md
+
+/saves/
