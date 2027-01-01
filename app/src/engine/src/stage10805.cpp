@@ -292,7 +292,7 @@ class StageRules final : public LocalRulesBase
 
     void TeamAttack(World& w,Events& events,const Action& action,int points,int count) const
     {
-        double members=0;
+        double members=0,fieldBonus=0;
         Json panel=Json::object();
         Attributes average;
         average.independent=0;
@@ -303,6 +303,7 @@ class StageRules final : public LocalRulesBase
             const auto& stats=units_.at(u.characterId).stats;
             const auto bonuses=Effects(w,u.entityId);
             average.Add(bonuses.values);
+            fieldBonus+=mechanics::Field::Outgoing(w.mechanics,u,1-Hp(w,u)/static_cast<double>(u.maxHp));
             average.independent+=bonuses.independent;
             panel["attack"]=panel.value("attack",0.0)+bonuses.Stat(stats,"attack");
             for (auto key:{"crit","critDmg","technic","addDmg"})
@@ -312,11 +313,12 @@ class StageRules final : public LocalRulesBase
         for (auto& v:panel) v=v.get<double>()/members;
         for (auto& v:average.values) v=v.get<double>()/members;
         average.independent/=members;
-        events.push_back({{"type","improvised"},{"actor",action.actor},{"skill",action.skill},{"points",points},{"hits",count}});
+        events.push_back({{"type","improvised"},{"actor",action.actor},{"skill",action.skill},{"points",points},{"hits",count},{"members",members},{"averagePanel",panel},{"averageModifiers",average.values}});
         const double roll=std::generate_canonical<double,53>(w.random);
         for (int i=0;i<count;++i)
         {
             auto note=action;
+            note.payload["teamFieldBonus"]=fieldBonus/members;
             auto legal=Targets(w,note);
             if (legal.empty()) break;
             note.target=legal[Pick(w,legal.size())];
@@ -1225,10 +1227,33 @@ public:
              false,false,false);
     }
 
+    void IndependentDamage(World& w,Events& events,const IndependentHit& request) const override
+    {
+        const auto& kind=request.category;
+        if ((kind!="mental" && kind!="reality" && kind!="genesis") ||
+            !std::isfinite(request.baseDamage) || !std::isfinite(request.rate) ||
+            request.baseDamage<0 || request.rate<0 || !Active(Unit(w,request.target)))
+            throw std::runtime_error("INVALID_INDEPENDENT_DAMAGE");
+        if (!request.source.empty()) (void)Unit(w,request.source);
+        const auto in=Effects(w,request.target);
+        Hit hit;
+        hit.attack=request.baseDamage;
+        hit.rate=request.rate;
+        hit.genesis=kind=="genesis";
+        hit.genesisBonus=-in.Get("genesisReduction");
+        hit.bonus=in.Get("taken")-in.Get("reduction")-
+            units_.at(Unit(w,request.target).characterId).stats.value("dropDmg",0.0)/1000;
+        hit.finalFactor=in.independent*std::max(0.0,1-in.Get("finalReduction"));
+        if (!std::isfinite(hit.Calculate()) || hit.Calculate()>=0x1p63)
+            throw std::runtime_error("INVALID_INDEPENDENT_DAMAGE");
+        const auto start=events.size();
+        Deal(w,events,{request.source,request.skill,request.target},hit,kind,"independent",false,false,false);
+        Drain(w,events,start);
+    }
+
     void Deal(World& w,Events& events,const Action& strike,const Hit& hit,const std::string& category,
               const std::string& kind,bool critical,bool shared,bool advantage) const
     {
-        auto& actor=Unit(w,strike.actor);
         auto& target=Unit(w,strike.target);
         const double hp=Hp(w,target);
         recipes_.Notify({w,events},target.entityId,"beforeDamage",{{"skill",strike.skill},{"source",strike.actor},{"category",category},{"kind",kind}});
@@ -1247,20 +1272,26 @@ public:
         target.currentHp=static_cast<std::int64_t>(std::floor(hp-lost));
         target.dead=hp<=lost;
         Amount{Amount::Kind::Damage,strike.actor,strike.target,category,static_cast<std::int64_t>(amount),
-               static_cast<std::int64_t>(absorbed),static_cast<std::int64_t>(excess)}.Emit(events);
+               static_cast<std::int64_t>(absorbed),static_cast<std::int64_t>(excess),kind=="independent" && strike.actor.empty()}.Emit(events);
         events.back().update(Json{{"skill",strike.skill},{"kind",kind},{"periodic",kind=="periodic"},
             {"critical",critical},{"advantage",advantage},{"calculation",hit.Trace()},
             {"rawAmount",amount},{"rawLoss",lost},{"rawExcess",excess},{"rawAbsorbed",absorbed}});
         if (!shieldHits.empty()) events.back()["shields"]=shieldHits;
         if (strike.payload.contains("dot")) events.back()["dot"]=strike.payload.at("dot");
         if (strike.payload.contains("segmentId")) events.back()["segmentId"]=strike.payload.at("segmentId");
+        if (kind=="independent") {
+            events.back()["calculation"]["baseDamage"]=hit.attack;
+            if (lost>0) mechanics::Buffs::Trigger({w,events},target.entityId,"damaged");
+            return;
+        }
+        auto& actor=Unit(w,strike.actor);
         auto observed=strike;
         if (!shieldHits.empty()) observed.payload["shields"]=shieldHits;
         const mechanics::DamageResult result{observed,actor,target,amount,absorbed,lost,critical,shared,category,kind};
         Modules::AfterDamage({w,events},result);
         if (lost>0) mechanics::Buffs::Trigger({w,events},target.entityId,"damaged");
-        recipes_.Run("afterDamage",{w,events},actor,observed,0,0,0,{},"",&result);
-        recipes_.Run("afterHit",{w,events},actor,observed,strike.payload.value("sourcePanel",recipes_.stat(w,actor,"attack")),0,0,{},"",&result);
+        if (!shared) recipes_.Run("afterDamage",{w,events},actor,observed,0,0,0,{},"",&result);
+        if (!shared) recipes_.Run("afterHit",{w,events},actor,observed,strike.payload.value("sourcePanel",recipes_.stat(w,actor,"attack")),0,0,{},"",&result);
         if (kind=="primary")
             for (auto& peer:w.battle.entities)
                 if (Active(peer) && peer.team==actor.team && peer.entityId!=actor.entityId)
@@ -1321,14 +1352,14 @@ public:
             if (const auto* card=Cards().Find(static_cast<int>(a.skill))) strike.payload["rank"]=card->skillLevel;
             strike.payload["targetCount"]=targets.size();
             strike.payload["hitFamily"]=mental?2:1;
-            recipes_.Run("beforeHit",{w,events},actor,strike,shared?atk.at("attack").get<double>():out.Stat(atk,"attack"));
+            if (!shared) recipes_.Run("beforeHit",{w,events},actor,strike,out.Stat(atk,"attack"));
             const auto& def=units_.at(victim.characterId).stats;
             const auto in=Effects(w,target);
             const bool advantage=!shared && Attributes::Advantage(actor.career,victim.career);
             const double chance = out.Get("crit")-in.Get("critResist")+(atk.value("crit", 0.0) - def.value("recri", 0.0)) / 1000
                 + atk.value("technic", 0.0) / 3000 + (hero && Level(actor.characterId)>=1 ? .20 : 0)
                 + TeamCrit(w,actor) + (shared ? 0 : Modules::ActionCrit(data,a));
-            const bool crit = !units_.at(actor.characterId).basicOnly && roll < std::clamp(chance, 0.0, 1.0);
+            const bool crit = (shared || !units_.at(actor.characterId).basicOnly) && roll < std::clamp(chance, 0.0, 1.0);
             const double critFactor = crit ? (atk.value("critDmg", 1000.0) - def.value("critDef", 0.0)) / 1000
                 + atk.value("technic", 0.0) / 2000 + out.Get("critDamage")-in.Get("critDefense")
                 +std::max(0.0,chance-1)*out.Get("overflowToCritDamage") : 1;
@@ -1383,9 +1414,9 @@ public:
             }
             hit.critical = std::max(0.0,critFactor);
 
-            Modules::OnHit(w,a,victim,panel);
+            if (!shared) Modules::OnHit(w,a,victim,panel);
             strike.payload["sourcePanel"]=panel;
-            recipes_.Run("hit",{w,events},actor,strike,panel);
+            if (!shared) recipes_.Run("hit",{w,events},actor,strike,panel);
             hit.finalFactor*=data.value("hitScale",1.0);
             std::vector<std::pair<int,double>> counters;
             std::set<int> counterGroups;
@@ -1480,7 +1511,7 @@ public:
                 reflected.periodicFactor=1;
                 Deal(w,events,{id,buffId,a.actor},reflected,"genesis","reflection",false,false,false);
             }
-            if (crit) mechanics::Buffs::Trigger({w,events},actor.entityId,"critical");
+            if (crit && !shared) mechanics::Buffs::Trigger({w,events},actor.entityId,"critical");
             if (buffs_.contains(skill))
                 for (const auto& row:buffs_.at(skill))
                     if (row.at("targetCode")=="0" || row.at("targetCode")=="999")

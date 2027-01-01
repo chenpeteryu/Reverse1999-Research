@@ -195,7 +195,7 @@ void ReportKills(World& world,const Rules& rules,Events& events)
         const auto skill=hit.at("skill").get<std::int64_t>();
         events.push_back({{"type","kill"},{"source",source},{"recipient",lost.entityId},{"skill",skill},
             {"periodic",hit.value("periodic",false)},{"kind",hit.value("kind","primary")},{"damageIndex",hit.at("index")}});
-        rules.Killed(world,source,lost.entityId,skill,events);
+        if (!source.empty()) rules.Killed(world,source,lost.entityId,skill,events);
     }
 }
 
@@ -476,11 +476,12 @@ void Rules::Reinforcements(World&,Events&) const {}
 
 void Amount::Emit(Events& events) const
 {
-    Require(!source.empty() && !recipient.empty() && gross >= 0 && absorbed >= 0 &&
+    Require((unattributed ? source.empty() && kind==Kind::Damage : !source.empty()) && !recipient.empty() && gross >= 0 && absorbed >= 0 &&
             excess >= 0 && absorbed <= gross && excess <= gross - absorbed, "INVALID_AMOUNT");
     events.push_back({{"type", kind == Kind::Damage ? "damage" : "healing"},
                       {"source", source}, {"recipient", recipient}, {"category", category},
                       {"gross", gross}, {"absorbed", absorbed}, {"excess", excess}});
+    if (unattributed) events.back()["unattributed"]=true;
 }
 
 Draft PlanCards(World& world, const Json& operations, const CardRuleTable& cards,

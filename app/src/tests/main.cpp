@@ -355,6 +355,11 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 Hit physical;
                 mechanics::Field::Modify({sample.mechanics,unit,unit,note,0,true,true},physical);
                 Check(physical.bonus==.4,"field follows character family, not attack type");
+                auto pooled=note;
+                pooled.payload["teamFieldBonus"]=.3;
+                Hit combined;
+                mechanics::Field::Modify({sample.mechanics,unit,unit,pooled,0,true,true},combined);
+                Check(combined.bonus==.3,"pooled field replaces the last actor bonus exactly once");
                 auto eye=world;
                 roster.at("character.37")={31550140};
                 eye.mechanics["teamProviders"]["ally-1"]["eye"]={{"entryAmount",4}};
@@ -1548,6 +1553,44 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     gatedRules->Resolve(state,cost,0,log);
                     Check(m.value("bloodRemainder",0.0)==(passive==31200142?2100:0),"resource: two sources count once");
                     Check(m.value("used",0)==(enabled?1:0),"resource: reject notes without source");
+                    if (enabled) {
+                        auto probe=state;
+                        Events sampleEvents;
+                        gatedRules->IndependentDamage(probe,sampleEvents,{"enemy-1","mental",123.5,2.0,987});
+                        bool foundIndependent=false;
+                        for (const auto& ev:sampleEvents) if (ev.value("type","")=="damage" && ev.value("skill",0)==987) {
+                            foundIndependent=ev.value("unattributed",false) && ev.at("source")=="" &&
+                                ev.at("calculation").at("baseDamage")==123.5 && ev.at("calculation").at("rate")==2;
+                        }
+                        Check(foundIndependent,"independent: direct base and no actor");
+                        double totalPanel=0;
+                        for (const auto* id:{"ally-1","ally-2","ally-3"}) {
+                            auto solo=state;
+                            for (auto& u:solo.battle.entities)
+                                if (u.team=="ally" && u.entityId!=id) u.inList=false;
+                            Events one;
+                            gatedRules->AfterAllies(solo,one);
+                            for (const auto& ev:one)
+                                if (ev.value("type","")=="improvised")
+                                    totalPanel+=ev.at("averagePanel").at("attack").get<double>();
+                        }
+                        for (int points:{1,3,6,12,20}) {
+                            auto copy=state;
+                            copy.mechanics["used"]=points;
+                            Events notes;
+                            gatedRules->AfterAllies(copy,notes);
+                            int hits=0;
+                            double attack=0;
+                            for (const auto& ev:notes) {
+                                if (ev.value("type","")=="improvised") attack=ev.at("averagePanel").at("attack").get<double>();
+                                if (ev.value("type","")!="damage" || ev.value("kind","")!="primary") continue;
+                                ++hits;
+                                Check(attack>0 && std::abs(attack-totalPanel/3)<1e-7 && ev.at("calculation").at("attack")==attack &&
+                                      ev.at("calculation").at("rate")==2.0+.15*points,"improvised: panel and per hit rate");
+                            }
+                            Check(hits==(points==1?1:points==3?2:points==6?3:points==12?4:6),"improvised: tiers");
+                        }
+                    }
                     const auto mode=m.at("mode").get<std::string>();
                     if (enabled) m["pool"]=2;
                     if (mode=="glow") m["glow"]=10;
@@ -1853,6 +1896,14 @@ void TestBattleStatistics()
     Check(threw && strict.Rows().at("A").damageTaken == 0 &&
               strict.Rows().at("S").damageDealt == 0,
           "statistics rejects malformed batch atomically");
+
+    Result anonymous;
+    anonymous.ok=true;
+    anonymous.events=Json::array({Json{{"type","damage"},{"source",""},{"unattributed",true},
+        {"recipient","A"},{"category","mental"},{"gross",100},{"absorbed",30},{"excess",10}}});
+    (void)strict.Apply("match-3",2,anonymous);
+    Check(strict.Rows().at("A").damageTaken==60 && strict.Rows().at("S").damageDealt==0 &&
+          strict.Rows().size()==2,"unattributed damage counts recipient only");
 
     BattleStatistics alliesOnly("match-4");
     alliesOnly.RegisterEntities({"A", "B"});

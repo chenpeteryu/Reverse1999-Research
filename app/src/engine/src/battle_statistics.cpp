@@ -115,7 +115,8 @@ bool BattleStatistics::Apply(const std::string& matchId, std::uint64_t revision,
         const auto sourceIt = event.find("source");
         const auto recipientIt = event.find("recipient");
         const auto categoryIt = event.find("category");
-        Require(sourceIt != event.end() && sourceIt->is_string() && !sourceIt->get<std::string>().empty(),
+        Require(sourceIt != event.end() && sourceIt->is_string() &&
+                (!sourceIt->get<std::string>().empty() || (type=="damage" && event.value("unattributed",false))),
                 "INVALID_STAT_EVENT");
         Require(recipientIt != event.end() && recipientIt->is_string() && !recipientIt->get<std::string>().empty(),
                 "INVALID_STAT_EVENT");

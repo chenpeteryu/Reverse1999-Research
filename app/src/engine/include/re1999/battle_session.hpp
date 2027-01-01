@@ -75,7 +75,19 @@ struct Amount
     std::int64_t gross;
     std::int64_t absorbed = 0;
     std::int64_t excess = 0;
+    bool unattributed=false;
     void Emit(Events&) const;
+};
+
+// Post-defense, pre-rate damage. No implicit caster, attack or critical roll.
+struct IndependentHit
+{
+    std::string target;
+    std::string category;
+    double baseDamage=0;
+    double rate=1;
+    std::int64_t skill=0;
+    std::string source; // optional attribution
 };
 
 // Callbacks are transactional. Throw std::runtime_error for unresolved mechanics.
@@ -83,6 +95,9 @@ struct Amount
 struct Rules
 {
     virtual ~Rules() = default;
+    virtual void IndependentDamage(World&,Events&,const IndependentHit&) const {
+        throw std::runtime_error("UNSUPPORTED_INDEPENDENT_DAMAGE");
+    }
     // Initialization is part of the first transactional step, before round ticks.
     void Initialize(World& world,Events& events) const
     {
