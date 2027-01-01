@@ -322,6 +322,9 @@ public:
                     throw std::runtime_error("INVALID_TRANSFER");
             }
             if (op=="segment") {
+                if ((row.contains("finishAll") && !row.at("finishAll").is_boolean()) ||
+                    (row.contains("bounceCount") && (!row.value("finishAll",false) || !row.at("bounceCount").is_number_integer() ||
+                     row.at("bounceCount")<1 || row.at("bounceCount")>64))) throw std::runtime_error("INVALID_BOUNCE_COUNT");
                 const auto kind=row.at("kind").get<std::string>();
                 if ((row.at("on")!="ammoStart" && row.at("on")!="cast" && row.at("on")!="beforeAction") ||
                     (kind!="mental" && kind!="reality" && kind!="genesis" && kind!="stableGenesis") ||
@@ -403,7 +406,7 @@ public:
                 !row.at("factor").is_number() || row.at("factor")<0)) throw std::runtime_error("INVALID_HIT_SCALE");
             if (op=="lock" && (row.at("on")!="cast" || !row.contains("skill") || row.contains("when") ||
                 row.contains("spend") || row.contains("perRound") ||
-                (row.value("scope","self")!="self" && row.value("scope","self")!="team")))
+                (row.value("scope","self")!="self" && row.value("scope","self")!="team" && row.value("scope","self")!="contractPair")))
                 throw std::runtime_error("INVALID_LOCK");
             if ((op=="resource" || op=="removeObject" || op=="device" || op=="tool" || op=="field" || op=="summon")
                 && row.value("resource","").empty()) throw std::runtime_error("MISSING_RESOURCE");
@@ -429,10 +432,16 @@ public:
                         (row.value("target","self")=="team" && unit.team==owner.team)))
                         Buffs::Apply({w,ignored},action,unit,row.at("buff"));
             }
-            if (row.at("op")=="lock" && row.at("skill")==action.skill)
-                for (const auto& u:w.battle.entities)
-                    if (u.entityId==owner.entityId || (row.value("scope","self")=="team" && owner.team==u.team))
+            if (row.at("op")=="lock" && row.at("skill")==action.skill) {
+                const auto scope=row.value("scope","self");
+                const auto links=w.mechanics.value("contracts",Json::object());
+                for (const auto& u:w.battle.entities) {
+                    const bool paired=scope=="contractPair" && Active(owner) && Active(u) && owner.team==u.team &&
+                        (links.value(owner.entityId,"")==u.entityId || links.value(u.entityId,"")==owner.entityId);
+                    if (u.entityId==owner.entityId || (scope=="team" && owner.team==u.team) || paired)
                         w.mechanics["cardLocks"][u.entityId]=w.battle.round;
+                }
+            }
         }
     }
     static bool Locked(const World& w,const std::string& actor)
@@ -1532,6 +1541,8 @@ private:
                 for (const auto* keyName:{"requested","added","overflow","total","before","after","delta","targetCount","hitFamily","spent","rank","ritualSpent"})
                     if (action.payload.contains(keyName) && action.payload.at(keyName).is_number())
                         context[keyName]=action.payload.at(keyName);
+                for (const auto* attackField:{"attackPhase","attackPrimary","phaseIndex","hitIndex","attackTargets","hitCount","segmentId"})
+                    if (action.payload.contains(attackField)) context[attackField]=action.payload.at(attackField);
                 context["replayed"]=action.payload.value("replayed",false);
                 if (signal=="choiceConfirmed") context["choice"]=action.payload.at("choice");
                 if (signal=="activeLoss") context["loss"]=action.payload.at("loss");

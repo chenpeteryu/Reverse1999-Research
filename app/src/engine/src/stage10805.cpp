@@ -1243,7 +1243,7 @@ public:
         std::map<std::string,int> reserved;
         World projection;
         projection.battle=w.battle;
-        for (const auto* key:{"timed","cardLocks","nextBuffInstance","charges","hp","portrays","history","damageFamilies"})
+        for (const auto* key:{"timed","cardLocks","contracts","nextBuffInstance","charges","hp","portrays","history","damageFamilies"})
             if (w.mechanics.contains(key)) projection.mechanics[key]=w.mechanics.at(key);
         for (auto& a : draft.actions)
         {
@@ -1406,7 +1406,8 @@ public:
             {"rawAmount",amount},{"rawLoss",lost},{"rawExcess",excess},{"rawAbsorbed",absorbed}});
         if (!shieldHits.empty()) events.back()["shields"]=shieldHits;
         if (strike.payload.contains("dot")) events.back()["dot"]=strike.payload.at("dot");
-        if (strike.payload.contains("segmentId")) events.back()["segmentId"]=strike.payload.at("segmentId");
+        for (const auto* key:{"segmentId","attackPrimary","attackPhase","phaseIndex","hitIndex"})
+            if (strike.payload.contains(key)) events.back()[key]=strike.payload.at(key);
         if (kind=="independent") {
             events.back()["calculation"]["baseDamage"]=hit.attack;
             if (lost>0) mechanics::Buffs::Trigger({w,events},target.entityId,"damaged");
@@ -1420,7 +1421,7 @@ public:
         if (lost>0) mechanics::Buffs::Trigger({w,events},target.entityId,"damaged");
         if (!shared) recipes_.Run("afterDamage",{w,events},actor,observed,0,0,0,{},"",&result);
         if (!shared) recipes_.Run("afterHit",{w,events},actor,observed,strike.payload.value("sourcePanel",recipes_.stat(w,actor,"attack")),0,0,{},"",&result);
-        if (kind=="primary")
+        if (kind=="primary" || (kind=="segment" && strike.payload.value("attackPhase","")=="finishAll"))
             for (auto& peer:w.battle.entities)
                 if (Active(peer) && peer.team==actor.team && peer.entityId!=actor.entityId)
                     recipes_.Run("allyHit",{w,events},peer,observed,recipes_.stat(w,peer,"attack"),0,0,{},"",&result);
@@ -1439,13 +1440,24 @@ public:
         auto targets = Targets(w, a);
         const auto policy=targeting_.contains(a.skill)?targeting_.at(a.skill):Json::object();
         const bool bounce=RandomTarget(a);
+        bool finishAll=false;
+        auto countOverride=std::size_t{0};
+        if (!shared && data.contains("segments") && data.at("segments").contains(a.actor))
+            for (const auto& part:data.at("segments").at(a.actor)) if (part.value("finishAll",false)) {
+                if (finishAll || part.value("primaryOnly",false)) throw std::runtime_error("INVALID_FINISH_ALL");
+                finishAll=true;
+                if (part.contains("bounceCount")) {
+                    if (!bounce || countOverride) throw std::runtime_error("INVALID_BOUNCE_MODE");
+                    countOverride=part.at("bounceCount").get<std::size_t>();
+                }
+            }
         const bool dual = dual_.contains(static_cast<int>(a.skill)) || policy.value("mode","")=="group";
         const bool all = a.skill == follow || all_.contains(static_cast<int>(a.skill));
         if (targets.empty()) return;
         if (bounce) {
             const auto choices=targets;
             targets.clear();
-            while (targets.size()<policy.at("count").get<size_t>())
+            while (targets.size()<(countOverride?countOverride:policy.at("count").get<size_t>()))
                 targets.push_back(choices[Pick(w,choices.size())]);
         } else if (!all) {
             auto choices=targets;
@@ -1472,13 +1484,37 @@ public:
         const auto skill = static_cast<int>(a.skill);
         const auto castIndex=events.size();
         events.push_back({{"type","cast"},{"actor",a.actor},{"skill",skill}});
-        for (const auto& target : targets)
+        const auto primaryCount=targets.size();
+        std::vector<std::string> contacted;
+        std::size_t hitCount=0;
+        for (std::size_t index=0;index<targets.size() || (finishAll && index==primaryCount);++index)
         {
+            if (index==primaryCount) {
+                for (const auto& candidate:Targets(w,a)) {
+                    const auto& unit=Unit(w,candidate);
+                    if (Active(unit) && Hp(w,unit)>0) targets.push_back(candidate);
+                }
+                if (index==targets.size()) break;
+            }
+            const bool finishing=index>=primaryCount;
+            if (finishAll && bounce && !finishing) {
+                auto legal=Targets(w,a);
+                std::erase_if(legal,[&](const auto& candidate){return Hp(w,Unit(w,candidate))<=0;});
+                if (legal.empty()) break;
+                if (std::find(legal.begin(),legal.end(),targets[index])==legal.end())
+                    targets[index]=legal[Pick(w,legal.size())];
+            }
+            const auto& target=targets[index];
+            if (std::find(contacted.begin(),contacted.end(),target)==contacted.end()) contacted.push_back(target);
             auto& victim = Unit(w, target);
             auto strike=a;
             strike.target=target;
+            strike.payload["attackPrimary"]=targets.front();
+            strike.payload["attackPhase"]=finishing?"finishAll":bounce?"bounce":"primary";
+            strike.payload["phaseIndex"]=finishing?index-primaryCount+1:index+1;
+            strike.payload["hitIndex"]=++hitCount;
             if (const auto* card=Cards().Find(static_cast<int>(a.skill))) strike.payload["rank"]=card->skillLevel;
-            strike.payload["targetCount"]=targets.size();
+            strike.payload["targetCount"]=finishing?targets.size()-primaryCount:primaryCount;
             strike.payload["hitFamily"]=mental?2:1;
             data.erase("hitPower");
             if (!shared) recipes_.Run("beforeHit",{w,events},actor,strike,out.Stat(atk,"attack"));
@@ -1492,7 +1528,7 @@ public:
             const double critFactor = crit ? (atk.value("critDmg", 1000.0) - def.value("critDef", 0.0)) / 1000
                 + atk.value("technic", 0.0) / 2000 + out.Get("critDamage")-in.Get("critDefense")
                 +std::max(0.0,chance-1)*out.Get("overflowToCritDamage") : 1;
-            if (target == targets.front()) events.at(castIndex)["critical"]=crit;
+            if (index==0) events.at(castIndex)["critical"]=crit;
             const bool sturdy = data.contains("sturdy") && data.at("sturdy").value(victim.entityId,0)>0;
             const auto& id = victim.entityId;
             const double panel = shared ? atk.at("attack").get<double>() : out.Stat(atk,"attack") * (boost ? 1.10 : 1);
@@ -1560,8 +1596,8 @@ public:
                     recipes_.stat(w,Unit(w,mark.at("source").get<std::string>()),"attack"):in.Stat(def,"attack");
                 counters.emplace_back(mark.at("id").get<int>(),basis*mark.at("rebound").get<double>());
             }
-            Deal(w,events,strike,hit,mental?"mental":"reality","primary",crit,shared!=nullptr,advantage);
-            if (hero)
+            if (!finishing) Deal(w,events,strike,hit,mental?"mental":"reality","primary",crit,shared!=nullptr,advantage);
+            if (!finishing && hero)
             {
                 // Same target even if the main hit already consumed all HP.
                 hit.genesis = true;
@@ -1575,6 +1611,7 @@ public:
             if (!shared && data.contains("segments") && data.at("segments").contains(a.actor)) {
                 const Json parts=data.at("segments").at(a.actor);
                 for (const auto& spec:parts) {
+                    if (spec.value("finishAll",false)!=finishing) continue;
                     if (spec.value("primaryOnly",false) && target!=a.target) continue;
                     const auto kind=spec.at("kind").get<std::string>();
                     const bool magic=kind=="mental";
@@ -1646,6 +1683,11 @@ public:
                 for (const auto& row:buffs_.at(skill))
                     if (row.at("targetCode")=="0" || row.at("targetCode")=="999")
                         mechanics::Buffs::Apply({w,events},a,victim,row);
+        }
+        if (!contacted.empty()) {
+            events.at(castIndex)["attackPrimary"]=contacted.front();
+            events.at(castIndex)["attackTargets"]=contacted;
+            events.at(castIndex)["hitCount"]=hitCount;
         }
         if (!targets.empty() && !shared)
         {
@@ -1820,10 +1862,17 @@ public:
         for (auto i=signalStart;i<afterStart;++i)
             if (events[i].value("type","")=="field" && events[i].contains("field") && events[i].at("field").value("source","")==a.actor)
                 completed.payload["placedCircle"]=events[i].at("field").value("id",0);
+        for (auto i=signalStart;i<afterStart;++i) {
+            const auto& entry=events[i];
+            if (entry.value("type","")!="cast" || entry.value("actor","")!=a.actor ||
+                entry.value("skill",0)!=skill || !entry.contains("attackTargets")) continue;
+            for (const auto* key:{"attackTargets","attackPrimary","hitCount"}) completed.payload[key]=entry.at(key);
+            break;
+        }
         recipes_.Run("afterAction",{w,events},actor,completed);
         for (auto& peer:w.battle.entities)
             if (peer.team==actor.team && peer.entityId!=actor.entityId && Active(peer))
-                recipes_.Run("allyAction",{w,events},peer,a);
+                recipes_.Run("allyAction",{w,events},peer,completed);
         data["history"].push_back({{"owner",a.actor},{"skill",a.skill},{"round",w.battle.round},{"target",a.target},
             {"extra",a.payload.value("extraAction",false)},{"ultimate",a.ultimate},{"played",a.played.has_value()},
             {"original",a.played?a.played->skillId:0},{"enchants",a.played?a.played->enchants:std::vector<int>{}}});
