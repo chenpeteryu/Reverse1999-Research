@@ -18,6 +18,11 @@ for folder in ("web", "extensions", "data", "resources/card-ui", "resources/inte
                "resources/interfaces/characters/character_3066"):
     origin=Path("../Reverse1999-App") if folder=="web" and "--formal-web" in sys.argv else base
     shutil.copytree(origin/folder,root/folder)
+# Preview clips are opt-in and only mounted in this disposable app.
+runtime=root/"extensions/field/runtime"
+preview="--preview-fields" in sys.argv
+if preview:
+    shutil.copy2(runtime/"index.json",runtime/"approved.json")
 if "--formal-web" in sys.argv:
     for item in ("web/js/battle-hud.js","web/css/battle-hud.css"):
         shutil.copy2(base/item,root/item)
@@ -192,7 +197,15 @@ def run(n=0):
                 snap=cdp.call("Page.captureScreenshot", {"format":"png"})
                 Path("work/r137-"+key+".png").write_bytes(base64.b64decode(snap["data"]))
             wait("document.querySelector('#battle-field-chip').textContent.includes('test_field')")
-            if (root/"extensions/field/runtime/index.json").is_file():
+            if not preview and not (runtime/"approved.json").exists():
+                js("""const state=__re1999Test.getLocalState();
+                  state.mechanics.objects=[{kind:"field",key:"electricField",level:3,owner:"ally-1",left:3}];
+                  BattleHud.field(document.querySelector("#battle-field-chip"),{state,matchId:"probe",active:true,phase:"select"},id=>id);0""")
+                wait("document.querySelector('#battle-field-chip').classList.contains('field-live')")
+                time.sleep(.4)
+                assert js("document.querySelectorAll('.magic-field').length")==0
+                print("unapproved field hidden, status visible",flush=True)
+            if preview:
                 js("""window.hudProbe=(mode,value,key,level,options={})=>{
                   const state=__re1999Test.getLocalState();
                   const m=state.mechanics;

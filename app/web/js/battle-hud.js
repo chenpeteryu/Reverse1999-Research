@@ -201,7 +201,7 @@ window.BattleHud=(()=>{
   }
   // Persistent field clips are separate from one-shot card presentation.
   const fieldBase="/extensions/field/runtime/";
-  const fieldIndex=fetch(fieldBase+"index.json").then(r=>r.ok?r.json():null).catch(()=>null);
+  const fieldIndex=fetch(fieldBase+"approved.json").then(r=>r.ok?r.json():null).catch(()=>null);
   let fieldKey="",playing=null,closing=null,serial=0;
   function dispose(clip){
     if(!clip)return;
@@ -280,9 +280,9 @@ window.BattleHud=(()=>{
     if(!current)return;
     fieldIndex.then(index=>{
       if(!index||key!==fieldKey||version!==serial)return;
-      const levels=index.bindings[current.key];
+      const levels=index.bindings?.[current.key];
       const id=current.id??(Array.isArray(levels)?levels[(current.level||1)-1]:null)??current.key;
-      const row=index.rows[id];
+      const row=index.rows?.[id];
       if(!row?.loop)return;
       updateLabel(row);
       playing=playField(row,team==="enemy"?-1:1);
