@@ -352,6 +352,38 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     auto scene=w;
                     auto& source=mechanics::Unit(scene,normal.actor);
                     Events trace;
+                    for (int shield:{0,40,150}) {
+                        auto sample=w;
+                        auto& caster=mechanics::Unit(sample,normal.actor);
+                        caster.maxHp=1000;
+                        const auto enemy=normal.target;
+                        sample.mechanics["hp"][enemy]=2000.0;
+                        mechanics::Unit(sample,enemy).currentHp=2000;
+                        if (shield) sample.mechanics["timed"].push_back({{"id",9111},{"target",enemy},{"shield",true},{"value",shield},{"left",2}});
+                        mechanics::Recipes costs;
+                        costs.Bind(caster.characterId,re1999::Json::parse(R"([
+                            {"on":"beforeAction","op":"hpLoss","target":"all","basis":"targetHp","rate":0.2,"sourceMaxRatio":0.2,"selfFloorRatio":0.15},
+                            {"on":"beforeAction","op":"stableGenesis","target":"target","flat":100,"rate":0}
+                        ])"),{});
+                        Events events;
+                        costs.Run("beforeAction",{sample,events},caster,normal);
+                        rules->BeforeAction(sample,normal,events);
+                        int drains=0,hits=0;
+                        for (const auto& ev:events) {
+                            if (ev.value("type","")=="hpLoss" && ev.at("target")==enemy) {
+                                ++drains;
+                                Check(ev.at("amount")==200,"enemy hpLoss respects caster cap and bypasses shield");
+                            }
+                            if (ev.value("type","")=="damage" && ev.at("recipient")==enemy) {
+                                ++hits;
+                                Check(ev.at("category")=="stableGenesis" && ev.at("rawAmount")==100 &&
+                                      ev.at("rawAbsorbed")==std::min(shield,100) && ev.at("rawLoss")==std::max(100-shield,0),
+                                      "stable genesis uses ordinary shield absorption");
+                            }
+                        }
+                        Check(drains==1 && hits==1 && sample.mechanics.at("hp").at(enemy)==1800-std::max(100-shield,0),
+                              "opposing hpLoss stays separate from damage");
+                    }
                     mechanics::Recipes testRules;
                     testRules.Bind(source.characterId,re1999::Json::parse(R"([
                         {"on":"cast","op":"ammo","mode":"draw","draw":2,"pool":[{"ammoType":"a","amount":4,"ammoStart":[{"op":"segment","segmentId":"shot","kind":"stableGenesis","rate":0,"flat":73}]},{"ammoType":"b","protectLast":true,"amount":1}]},
@@ -405,7 +437,7 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                             Check(ev.at("amount")== (ev.at("target")=="ally-1"?0:20),"floor applies to owner alone");
                         }
                     }
-                    Check(fixedLoss==std::set<int>{73,101,200},"direct loss, fixed segment and ammunition ignore bonuses");
+                    Check(fixedLoss==std::set<int>{73,101,200},"stable damage, fixed segment and ammunition ignore bonuses");
                     Check(shots==1 && losses==2,"one attack and one loss per target");
                     {
                         auto lethal=scene;

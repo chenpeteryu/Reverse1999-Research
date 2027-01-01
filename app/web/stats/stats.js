@@ -45,7 +45,7 @@
   }
 
   function categoryLabel(category) {
-    if (category === "stableGenesis") return "稳态本源（对敌扣血）";
+    if (category === "stableGenesis") return "稳态本源创伤";
     if (category === "reality") return "现实";
     if (category === "genesis") return "本源";
     if (category === "mental") return "精神";

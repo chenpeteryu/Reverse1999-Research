@@ -792,15 +792,11 @@ public:
                     stats.value("technic",0.0)/2000+out.Get("critDamage"):1,crit);
                 if (events.size()>healStart && events.back().value("type","")=="healing") events.back()["skill"]=item.at("skill");
             } else if (op=="stableGenesis") {
-                DirectLoss(w,events,{from,item.at("skill").get<int>(),to},amount);
+                StableGenesis(w,events,{from,item.at("skill").get<int>(),to},amount);
             } else if (op=="hpLoss") {
                 const double floor=std::max(row.value("floor",0.0),static_cast<double>(target.maxHp)*std::max(row.value("floorRatio",0.0),from==to?row.value("selfFloorRatio",0.0):0.0));
                 const double cap=row.contains("sourceMaxRatio")?static_cast<double>(owner.maxHp)*row.at("sourceMaxRatio").get<double>():amount;
                 const double loss=std::min({amount,cap,std::max(0.0,hp-floor)});
-                if (owner.team!=target.team) {
-                    DirectLoss(w,events,{from,item.at("skill").get<int>(),to},std::min(amount,cap));
-                    continue;
-                }
                 if (target.team=="ally") RecordLoss(w,events,target,loss*(1+row.value("extraBloodRatio",0.0)),false);
                 d["hp"][to]=hp-loss;
                 target.currentHp=static_cast<std::int64_t>(std::floor(hp-loss));
@@ -1129,21 +1125,14 @@ public:
         return result;
     }
 
-    void DirectLoss(World& w,Events& events,const Action& strike,double amount) const
+    void StableGenesis(World& w,Events& events,const Action& strike,double amount) const
     {
-        auto& target=Unit(w,strike.target);
-        if (Unit(w,strike.actor).team==target.team) return;
-        const double hp=Hp(w,target);
-        const double lost=std::min(hp,amount);
-        w.mechanics["hp"][strike.target]=hp-lost;
-        target.currentHp=static_cast<std::int64_t>(std::floor(hp-lost));
-        target.dead=hp<=lost;
-        if (target.team=="ally") RecordLoss(w,events,target,lost,true);
-        Amount{Amount::Kind::Damage,strike.actor,strike.target,"stableGenesis",static_cast<std::int64_t>(amount),
-               0,static_cast<std::int64_t>(amount-lost)}.Emit(events);
-        events.back().update(Json{{"skill",strike.skill},{"kind","directLoss"},{"rawAmount",amount},
-            {"rawAbsorbed",0.0},{"rawLoss",lost},{"rawExcess",amount-lost},{"critical",false},{"advantage",false}});
-        if (strike.payload.contains("segmentId")) events.back()["segmentId"]=strike.payload.at("segmentId");
+        if (Unit(w,strike.actor).team==Unit(w,strike.target).team) return;
+        Hit fixed;
+        fixed.genesis=true;
+        fixed.attack=amount;
+        Deal(w,events,strike,fixed,"stableGenesis",strike.payload.contains("segmentId")?"segment":"extra",
+             false,false,false);
     }
 
     void Deal(World& w,Events& events,const Action& strike,const Hit& hit,const std::string& category,
@@ -1329,7 +1318,7 @@ public:
                     if (kind=="stableGenesis") {
                         auto direct=strike;
                         direct.payload["segmentId"]=spec.at("segmentId");
-                        DirectLoss(w,events,direct,std::max(0.0,basis*part.rate+spec.value("flat",0.0)));
+                        StableGenesis(w,events,direct,std::max(0.0,basis*part.rate+spec.value("flat",0.0)));
                         continue;
                     }
                     part.genesis=kind=="genesis";
