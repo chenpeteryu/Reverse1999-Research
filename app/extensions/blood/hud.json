@@ -1,0 +1,7 @@
+{
+  "label": "薪血",
+  "valueKey": "bloodEarned",
+  "action": "bloodCard",
+  "description": "累计损失生命获得薪血，受击计入 30%，主动流失计入 100%。",
+  "resourceButton": "blood"
+}

@@ -16,12 +16,16 @@ for folder in ("web", "extensions", "data", "resources/card-ui", "resources/inte
                "resources/interfaces/stages", "resources/interfaces/characters/character_3053",
                "resources/interfaces/characters/character_3120", "resources/interfaces/characters/character_3134",
                "resources/interfaces/characters/character_3066"):
-    shutil.copytree(base/folder,root/folder)
+    origin=Path("../Reverse1999-App") if folder=="web" and "--formal-web" in sys.argv else base
+    shutil.copytree(origin/folder,root/folder)
+if "--formal-web" in sys.argv:
+    for item in ("web/js/battle-hud.js","web/css/battle-hud.css"):
+        shutil.copy2(base/item,root/item)
 if (base/"resources/buff-ui").is_dir():
     shutil.copytree(base/"resources/buff-ui",root/"resources/buff-ui")
 shutil.copy2(base/"resources/installed-packs.json",root/"resources/installed-packs.json")
 for name in ("re1999_win.exe","WebView2Loader.dll"):
-    shutil.copy2(base/"build/bin/Release/x64"/name,root/name)
+    shutil.copy2(Path(os.getenv("R137_TEST_BIN",base/"build/bin/Release/x64"))/name,root/name)
 
 folder=root/"resources/interfaces/characters/character_3066"
 rules=folder/"mechanics.json"
@@ -186,8 +190,36 @@ def run(n=0):
             import base64
             def capture(key):
                 snap=cdp.call("Page.captureScreenshot", {"format":"png"})
-                Path("work/r136-"+key+".png").write_bytes(base64.b64decode(snap["data"]))
+                Path("work/r137-"+key+".png").write_bytes(base64.b64decode(snap["data"]))
             wait("document.querySelector('#battle-field-chip').textContent.includes('test_field')")
+            if (root/"extensions/field/runtime/index.json").is_file():
+                js("""window.hudProbe=(mode,value,key,level,options={})=>{
+                  const state=__re1999Test.getLocalState();
+                  const m=state.mechanics;
+                  m.moduleOrder=mode?[mode]:["inspiration"];
+                  m.mode=mode;
+                  m[mode==="blood"?"bloodEarned":mode]=value;
+                  m.resourceHud={[mode]:options};
+                  m.objects=key?[{kind:"field",key,level,owner:"ally-1",left:3}]:[];
+                  BattleHud.field(document.querySelector("#battle-field-chip"),{state,matchId:"probe",revision:level,active:true,phase:"select"},id=>id);
+                };0""")
+                for mode,val,level,opts in [("blood",7,1,{"max":10}),("glow",31,2,{"variant":"ble","overflow":True}),
+                                          ("eye",15,3,{}),("eye",0,1,{})]:
+                    js(f'hudProbe("{mode}",{val},"electricField",{level},{json.dumps(opts)})')
+                    wait(f'!!document.querySelector(".resource-button.{mode}") && document.querySelector(".magic-field")?.dataset.field==="{30000+level}"')
+                    wait("Array.from(document.querySelectorAll('.resource-button img,.magic-field img')).every(i=>i.naturalWidth>0)")
+                    wait("+document.querySelector('.magic-field').dataset.frame>17")
+                    wait("document.querySelector('#battle-field-chip').textContent.includes('涌动电场')")
+                    capture(mode+str(val))
+                    click(".resource-button")
+                    wait("!!document.querySelector('#resource-info[open]')")
+                    click("#resource-info .cancel")
+                for circle in ("10002","10004","10006","22100003"):
+                    js(f'hudProbe(null,0,"{circle}",1)')
+                    wait(f'document.querySelector(".magic-field")?.dataset.field==="{circle}" && document.querySelector(".magic-field img")?.naturalWidth===512')
+                js('hudProbe(null,0,null,0)')
+                wait("!document.querySelector('.magic-field,.resource-button')")
+                print("3 resource controls, 3 field tiers, 4 legacy fields, replacement, release, tip passed",flush=True)
             js("window.addEventListener('battle:improvised',e=>window.observed=e.detail);0")
             js("window.addEventListener('battle:module-request',e=>window.clickedModule=e.detail.module);0")
             click(".module-chip:enabled")

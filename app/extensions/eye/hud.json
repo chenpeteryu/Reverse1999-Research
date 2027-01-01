@@ -1,0 +1,7 @@
+{
+  "label": "洞知",
+  "valueKey": "eye",
+  "action": "enterQte",
+  "description": "当前队伍共享洞知点。",
+  "resourceButton": "eye"
+}

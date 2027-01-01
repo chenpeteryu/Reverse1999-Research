@@ -700,9 +700,21 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                         calls=buffs.Bind(direct,skill.id,false);
                     }
                     const bool extra = configured || !calls.empty() || support.target != battle::local::Support::None;
-                    const auto field=GetStringOr(effect,"behavior1");
-                    const int circle=field=="50019#10002" ? 10002 : field=="50019#10004" ? 10004 :
-                        field=="50019#22100003" ? 22100003 : field=="50019#10006" ? 10006 : 0;
+                    // Direct field placement can occupy any behavior slot. Conditional
+                    // providers and multi-argument behaviors remain package-owned.
+                    int circle=0;
+                    for (int slot=1;slot<=18 && skill.group!="passive";++slot) {
+                        const auto suffix=std::to_string(slot);
+                        const auto field=GetStringOr(effect,("behavior"+suffix).c_str());
+                        if (!field.starts_with("50019#")) continue;
+                        const auto when=GetStringOr(effect,("condition"+suffix).c_str());
+                        if ((when!="208" && when!="210") || GetStringOr(effect,("behaviorTarget"+suffix).c_str())!="103") continue;
+                        if (field=="50019#10002" || field=="50019#10004" ||
+                            field=="50019#22100003" || field=="50019#10006") {
+                            circle=std::stoi(field.substr(6));
+                            break;
+                        }
+                    }
 
                     if (skill.id<=0 || skill.id>2000000000 || !ids.insert(static_cast<int>(skill.id)).second)
                         throw std::runtime_error("invalid skill id");

@@ -1,3 +1,9 @@
+## R137 资源按钮与术阵
+
+- app/extensions/{blood,eye,glow}/hud.json、app/web/js/battle-hud.js 和 app/web/css/battle-hud.css 接入三个资源按钮、术阵循环和退场生命周期。
+- app/src/engine/src/engine.cpp 修复直接布阵只读首槽，app/src/tests/main.cpp 与 scripts/test_package_logic.py 回归技能映射、按钮与三级电场。
+- scripts/install_resource_buttons.py、scripts/install_field_clips.py 校验和安装本地素材，.gitignore 排除本地素材。项目说明、接口说明及角色机制开发入口链接 docs/R137_资源按钮与术阵特效交接.md，记录缺失资源、角色触发和测试范围。
+
 ## R136 目标、驱散、战斗 HUD 与扩展接口
 
 - app/src/engine/include/re1999/battle_session.hpp、app/src/engine/src/battle_session.cpp 接入逐牌合法性检查、无目标跳过、即兴咒语展示数据，移除替补固定激情。

@@ -38,3 +38,14 @@
 #battle-action-queue .inspiration-card {display:flex;flex-direction:column;justify-content:center;align-items:center;gap:6%;color:#fff4cd;background:radial-gradient(ellipse,#3d6975,#122436 80%);border:1px solid #e4c686;box-shadow:inset 0 0 0 4px #142738,inset 0 0 0 5px #b19d6866;font:600 clamp(11px,1.65vh,18px) var(--serif)}
 .inspiration-card b {font-size:3em}
 .inspiration-card small {color:#a8e0e0}
+
+.magic-field {position:absolute;z-index:1;aspect-ratio:1;pointer-events:none}
+.magic-field img {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.resource-dock {position:absolute;z-index:12;right:.6vw;bottom:1.5vh;display:flex;gap:.35vw;pointer-events:auto}
+.resource-dock:empty {display:none}
+.resource-button {width:clamp(60px,7vw,124px);aspect-ratio:18/17;position:relative;cursor:pointer;border:none;background:none;padding:0;color:white;isolation:isolate;touch-action:manipulation;user-select:none}
+.resource-button img {position:absolute;transform:translate(-50%,-50%);pointer-events:none}
+.resource-button b {position:absolute;left:50%;bottom:3%;transform:translateX(-50%);font:600 clamp(11px,1vw,18px)/1.2 var(--serif);text-shadow:0 1px 3px #000,0 0 5px #000;background:#0d1017a6;padding:0 5px;border-radius:3px;white-space:nowrap}
+.resource-button:hover,.resource-button:focus-visible {filter:brightness(1.22)}
+#screen-battle:has(.resource-button) .btl-hand-area {padding-right:calc(clamp(60px,7vw,124px) + 2vw)}
+#screen-battle:has(.resource-button) .btl-hand {max-width:74vw}

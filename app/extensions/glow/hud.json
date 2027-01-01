@@ -1,0 +1,7 @@
+{
+  "label": "余辉",
+  "valueKey": "glow",
+  "action": "inspect",
+  "description": "施加燃烧或光晕时累积，回合开始时减半。",
+  "resourceButton": "glow"
+}

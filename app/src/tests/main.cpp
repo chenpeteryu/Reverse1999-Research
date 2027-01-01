@@ -194,6 +194,14 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
         return;
     }
 
+    for (const auto& [id,field]:std::map<int,int>{{3084,10002},{3088,10004},{3098,22100003},{3102,10006}}) {
+        const auto key="character."+std::to_string(id);
+        if (!engine.Content().characters.contains(key)) continue;
+        const auto& skills=engine.Content().characters.at(key).skills;
+        Check(std::any_of(skills.begin(),skills.end(),[field](const auto& skill){
+            return skill.raw.value("circle",0)==field;
+        }),"direct field placement from all behavior slots");
+    }
     for (int size : {4,5})
     {
         const auto stageId = "stage.test"+std::to_string(size);
