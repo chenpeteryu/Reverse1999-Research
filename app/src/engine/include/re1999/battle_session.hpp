@@ -100,6 +100,8 @@ struct Rules
     virtual void Tune(World&,const Json&,Events&) const { throw std::runtime_error("NO_TUNING"); }
     virtual Draft Plan(World&, const Json& operations) const = 0;
     virtual bool Controlled(const World&, const Action&) const = 0;
+    virtual bool RequiresTarget(const Action&) const { return false; }
+    virtual bool RandomTarget(const Action&) const { return false; }
     virtual std::vector<std::string> Targets(const World&, const Action&) const = 0;
     // Resolve one interruptible unit including its reactions. True ends this action.
     virtual bool Resolve(World&, const Action&, std::size_t segment, Events&) const = 0;

@@ -209,8 +209,8 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
         Events log;
         rules->Begin(world,log);
         Check(world.battle.actPoint==size,"one AP per training ally");
-        Check(world.battle.entities.front().exPoint==2 && world.battle.entities.back().exPoint==0,
-              "entry moxie only for allies");
+        Check(world.battle.entities.front().exPoint==0 && world.battle.entities.back().exPoint==0,
+              "no automatic entry moxie");
         for (const std::string feature:{"Disarm","Forbid","Seal"})
         {
             auto controlled=world;
@@ -227,7 +227,7 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
         next.battle.hand.clear();
         rules->Begin(next,log);
         Check(!next.battle.hand.empty() && next.battle.actPoint==size,"training round two refill");
-        Check(next.battle.entities.front().exPoint==2,"entry moxie never repeats on round start");
+        Check(next.battle.entities.front().exPoint==0,"entry moxie never repeats on round start");
         for (const auto* sample:{&world,&next})
         {
             auto bonus=[&](const std::string& id,const char* stat) {
@@ -264,6 +264,27 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
             Check(count==1 && !attack.ultimate && attack.skill==90300000,"one basic attack");
         }
         Check(targets.size()==party.size(),"random targets include all deployed slots");
+        if (size==4) {
+            auto catalog=engine.Content();
+            catalog.stages.at(stageId).definition["requiredModules"]=nlohmann::json::array({"field"});
+            for (const bool bounce:{false,true}) {
+                for (auto& skill:catalog.characters.at("character.37").skills)
+                    if (skill.id==30660111) skill.raw["targeting"]={{"mode",bounce?"bounce":"group"},{"count",bounce?6:3}};
+                auto trial=BuildWorldFromContent(catalog,stageId,party);
+                auto groupRules=CreateStage10805(trial,catalog);
+                Events results;
+                groupRules->Begin(trial.world,results);
+                Check(trial.world.mechanics.at("teamModules").contains("field"),"stage requests field");
+                Action action{"ally-1",30660111,bounce?"":"enemy-2",false};
+                Check(groupRules->RandomTarget(action)==bounce,"only bounce clears selected target");
+                groupRules->Resolve(trial.world,action,0,results);
+                std::vector<std::string> hits;
+                for (const auto& ev:results) if (ev.value("kind","")=="primary" && ev.value("type","")=="damage")
+                    hits.push_back(ev.at("recipient").get<std::string>());
+                Check(bounce?hits.size()==6:(hits.size()==3 && hits.front()=="enemy-2" &&
+                    std::set<std::string>(hits.begin(),hits.end()).size()==3),"bounce with replacement / group without replacement");
+            }
+        }
     }
     const auto real = re1999::battle::local::BuildWorldFromContent(
         engine.Content(), "stage.10805", {"character.37"});
@@ -965,6 +986,26 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     return mark.value("buffGroup",0)==904;
                 }) && lasting.Get("damage")==.1,
                       "buff: permanent survives finite expiry");
+                applied["group"]=906;
+                applied["refreshDuration"]=false;
+                grant();
+                auto kept=marks.back().at("instance").get<std::int64_t>();
+                mechanics::Buffs::Adjust({scenario,log},kept,-1);
+                grant();
+                Check(marks.back().at("instance")==kept && marks.back().at("left")==1,"buff: keep original duration");
+                auto& patient=scenario.battle.entities.front();
+                auto barrier=[&](bool renew){
+                    mechanics::Shields::Grant({scenario,log},{"ally-1",1,"ally-1"},patient,907,907,2,20,50,0,"sum",renew,false);
+                };
+                barrier(false);
+                mechanics::Buffs::Adjust({scenario,log},marks.back().at("instance").get<std::int64_t>(),-1);
+                barrier(false);
+                Check(marks.back().at("left")==1 && marks.back().at("value")==40 && !marks.back().at("dispellable").get<bool>(),
+                      "shield: add value without renewing");
+                barrier(true);
+                Check(mechanics::Buffs::Dispel({scenario,log},patient.entityId,{"benefit"},"enemy-1")==0,
+                    "shield: dispel respects protected mark");
+                Check(marks.back().at("left")==2 && marks.back().at("value")==50,"shield: renew with cap");
             }
             if (engine.Content().characters.contains("character.3023") &&
                 engine.Content().characters.contains("character.3020"))
@@ -1125,8 +1166,8 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 int ultimates=0;
                 for (const auto& card:scenario.battle.hand)
                     if (card.skillId==30660131) ++ultimates;
-                Check(owner.exPoint==std::min(points+2,5),"entry bonus is additive and capped");
-                Check(ultimates==(points>=3?1:0),"37: deal ultimate only at full moxie after entry");
+                Check(owner.exPoint==points,"entry preserves configured gauge");
+                Check(ultimates==(points>=5?1:0),"37: deal ultimate only at full moxie after entry");
             }
             {
                 auto scenario=world;

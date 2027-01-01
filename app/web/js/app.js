@@ -985,6 +985,7 @@
   // Battle preview screen
   // ---------------------------------------------------------------------------
   function clearBattleHud() {
+    BattleHud.reset();
     dom.actorHudLayer.innerHTML = "";
     if (dom.localPlaceholderLayer) dom.localPlaceholderLayer.innerHTML = "";
     if (dom.battleEffectLayer) dom.battleEffectLayer.innerHTML = "";
@@ -1472,7 +1473,7 @@
         ...cardFlags(card,skill?.variants?.length ?
           (skill.variants.map(id=>controlLabel(card.uid,findSkillAnywhere(id)?.skill,localState.mechanics)).every(Boolean) ? "分支禁用" : "") :
           controlLabel(card.uid,skill,localState.mechanics)),
-        allyTarget: skill?.allyTarget,
+        targetMode:skill?.targetMode, allyTarget:skill?.allyTarget,
         uid: card.uid || `hand-${index}`,
         cardType: card.cardType,
         name,
@@ -1529,7 +1530,7 @@
       } else if (action.kind === "play") {
         const from = hand.indexOf(card.id);
         if (from < 0) continue;
-        const target = card.allyTarget ? (local.allyTarget || card.uid) : card.selfTarget ? card.uid : action.targetEntityId || fallbackTarget;
+        const target = ["bounce","all"].includes(card.targetMode) ? null : card.allyTarget ? action.targetEntityId : card.selfTarget ? card.uid : action.targetEntityId || fallbackTarget;
         const oper = { operType: 2, param1: from + 1 };
         if (action.variant) oper.variant = action.variant;
         if (action.copyCard) {
@@ -1576,7 +1577,6 @@
     local.queuedPreview = null;
     local.submitLocked = false;
     local.targetEntityId = localDefaultTargetId(localState);
-    local.allyTarget = null;
     syncLocalMirror();
   }
 
@@ -1600,7 +1600,10 @@
         queue.push(...(snapshot?.allies || []).slice(snapshot?.cursor || 0));
       }
     }
+    if (!choosing && local.phase==="allies" && area?.side==="ally" && area.improvised?.points>0)
+      queue.push({improvised:area.improvised.points});
     node.innerHTML=queue.map((action,i)=>{
+      if (action.improvised) return BattleHud.note(action.improvised,i===0);
       const skill=findSkillAnywhere(action.skill)?.skill;
       const name=skill?.name || "技能 #"+action.skill;
       const card={skillId:action.skill,name,rank:skill?.rank,group:action.ultimate?"unique":skill?.group,
@@ -1810,6 +1813,10 @@
         ? "显式测试夹具：仅在 RE1999_LOCAL_FIXTURE 设置时由宿主按 request/response 配对提供；不代表正式数值。"
         : "结果来自 local_result 状态快照；页面不计算伤害、AP、AI 或奖励。";
     }
+    BattleHud.field(dom.battleFieldChip,local,id=>{
+      const unit=local.state?.battle?.entities?.find(e=>e.entityId===id);
+      return unit?localEntityLabel(unit):id;
+    });
     if (dom.skipPresentation) dom.skipPresentation.hidden = !local.presenting;
     if (dom.battleStats) {
       dom.battleStats.disabled = !local.active || !local.matchId;
@@ -1873,23 +1880,8 @@
           Array.from(meter.children).forEach((pip,i)=>pip.classList.toggle("lit",i<exPoint));
         }
       }
-      const labels={5022:"咒语强化Ⅰ",600101:"愈合",5112:"重伤",2220004:"剧毒伤口"};
-      const groups=new Map();
-      for (const t of m.timed || []) {
-        if (t.target!==entity.entityId || t.value===0) continue;
-        const key=(t.name||(t.shield?"护盾":labels[t.id])||t.id)+"·"+(t.left===0?"∞":t.left)+(t.count>0?"×"+t.count+"次":"");
-        groups.set(key,(groups.get(key)||0)+1);
-      }
-      const badges=Array.from(groups,([key,n])=>n>1 ? key+"×"+n : key);
       const power=entity.powerInfos?.find(p=>p.powerId===1);
-      if (m.bank?.[entity.entityId]) badges.push("储存激情×"+m.bank[entity.entityId]);
-      if (m.insight?.[entity.entityId]) badges.push("数维感知×"+m.insight[entity.entityId]);
-      if (m.geometryActors?.[entity.entityId] && m.enlighten) badges.push("启迪×"+m.enlighten);
-      for(const [name,n] of [["坚固",m.sturdy?.[entity.entityId]],["燃烧",m.burn?.[entity.entityId]?.layers],["光晕",m.halo?.[entity.entityId]?.layers]]) if(n) badges.push(name+"×"+n);
-      let row=element.querySelector(".status-marks");
-      if(!row) { row=document.createElement("small");row.className="status-marks";element.appendChild(row); }
-      row.textContent=badges.join(" ");
-      element.classList.toggle("heal-selectable",entity.team==="ally" && !entity.dead);
+      BattleHud.status(element,entity,m,id=>entities.has(id)?localEntityLabel(entities.get(id)):id);
       const label = localEntityLabel(entity);
       element.title = `${label}（${entity.entityId}）：HP ${hp} / ${maxHp} · ${m.gaugeLabels?.[entity.entityId] || (m.alternateGauge?.[entity.entityId]?"独立资源":"激情点")} ${exPoint}/${limit}${shield > 0 ? `，护盾 ${shield}` : ""}${guard !== 0 ? `，Guard ${guard}` : ""}${entity.dead ? "（已阵亡）" : ""}（local_result 状态）`;
       element.title += renderEureka(element,power);
@@ -2070,7 +2062,7 @@
       text = `夹具配置无效：${state.catalog.localFixtureError || "无法载入 fixture"}。请清除 RE1999_LOCAL_FIXTURE 后重启。`;
       mode = "error";
     } else {
-      text = "研究模式 · 点击友方血条选择单体治疗目标。标注未实现的牌仍会消耗行动点。";
+      text = "研究模式 · 指定友方的技能会在选牌时弹出目标列表。标注未实现的牌仍会消耗行动点。";
     }
     dom.localBattleStatus.textContent = text;
     dom.localBattleStatus.dataset.mode = mode;
@@ -2509,7 +2501,7 @@
     const skill = findSkillAnywhere(variant)?.skill;
     if (!skill || !card.variants?.includes(variant)) throw new Error("当前卡牌没有这个技能分支");
     return {...card, skillId:variant, effectTag:skill.effectTag, name:skill.name, description:skill.description,
-      glyph:Array.from(skill.name)[0], selfTarget:skill.selfTarget, allyTarget:skill.allyTarget,
+      glyph:Array.from(skill.name)[0], selfTarget:skill.selfTarget, targetMode:skill.targetMode, allyTarget:skill.allyTarget,
       selectOrdinary:skill.selectOrdinary};
   }
 
@@ -2585,7 +2577,7 @@
     modal.showModal();
   }
 
-  function selectLocalCard(cardId,copyCard=null,variant=null) {
+  function selectLocalCard(cardId,copyCard=null,variant=null,allyId=null) {
     const local = state.local;
     if (localCardBlocked() || local.inFlight?.type === "local_preview") throw new Error("正在计算手牌，请稍后选牌");
     const lock=visibleHandCards().find(item=>item.id===cardId)?.lock;
@@ -2601,6 +2593,15 @@
     local.targetEntityId = target;
     if (card.variants?.length && !variant) return chooseVariant(card);
     if (card.selectOrdinary && !copyCard) return chooseOrdinaryCard(card,variant);
+    if (card.allyTarget) {
+      const allies=localInFieldEntities().filter(e=>e.team==="ally" && !e.dead && e.currentHp>0 &&
+        !(local.state?.mechanics?.timed||[]).some(t=>t.target===e.entityId &&
+          t.featureTypes?.some(v=>v==="CantSelect"||v==="CantSelectEx")));
+      if (!allyId) return BattleHud.choose(card.name,allies,localEntityLabel,id=>selectLocalCard(cardId,copyCard,variant,id));
+      if (!allies.some(e=>e.entityId===allyId)) return showToast("请选择在场的我方角色");
+      target=allyId;
+    } else if (["bounce","all"].includes(card.targetMode)) target=null;
+    else if (card.selfTarget) target=card.uid;
     local.actions.push({ kind: "play", cardId: card.id, targetEntityId: target, copyCard, variant });
     rebuildLocalFromActions();
     renderLocalSlots();
@@ -2639,39 +2640,16 @@
     if (!local.active || local.phase !== "select") return;
     if (local.submitLocked || local.presenting || local.inFlight?.type === "local_submit") return;
     const ally = localInFieldEntities().find(e=>e.entityId===entityId && e.team==="ally" && !e.dead);
-    if (ally) {
-      local.allyTarget=entityId;
-      if (local.actions.some(a=>a.kind==="play" && localCardById(a.cardId)?.allyTarget)) {
-        rebuildLocalFromActions();
-        queueLocalPreview();
-      }
-      updateTargetHud();
-      showToast("治疗目标 · " + localEntityLabel(ally),1500);
-      reportState();
-      return;
-    }
+    if (ally) return;
     const target = localEnemyTargets().find((entity) => entity.entityId === entityId);
     if (!target) {
       showToast(`目标 ${entityId} 不是当前可选的存活敌方单位`, 2600);
       return;
     }
     local.targetEntityId = entityId;
-    let updated = false;
-    for (const action of local.actions) {
-      if (action.kind === "play") {
-        action.targetEntityId = entityId;
-        updated = true;
-      }
-    }
-    if (updated) {
-      rebuildLocalFromActions();
-      renderLocalSlots();
-      renderLocalHand();
-      queueLocalPreview();
-    }
     updateTargetHud();
     refreshLocalChrome();
-    localLog(`本地目标选择：${entityId}（写入已选 PlayCard 的 toId；仅意图）。`);
+    localLog(`本地目标选择：${entityId}（仅用于接下来选择的牌）。`);
     state.lastAction = `local:target:${entityId}`;
     reportState();
   }
@@ -2848,6 +2826,7 @@
     const previousState = local.state;
     local.lastEvents = Array.isArray(message.events) ? localCopy(message.events) : [];
     panels.publish(nextState,local.lastEvents);
+    for (const event of local.lastEvents) if (event.type==="improvised") BattleHud.perform(event);
     local.pendingState = nextState;
     local.presenting = true;
     local.skipPresentation = false;
@@ -3610,7 +3589,6 @@
     const targetId = state.local.active ? state.local.targetEntityId : state.targetEntityId;
     for (const entry of state.hudEntries) {
       entry.element.classList.toggle("targeted", entry.entityId === targetId);
-      entry.element.classList.toggle("heal-target",state.local.active && entry.entityId===state.local.allyTarget);
     }
   }
 

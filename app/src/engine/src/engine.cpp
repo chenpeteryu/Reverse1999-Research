@@ -528,6 +528,27 @@ void BindVariants(CharacterDef& character,const Json& definition)
     for (auto& card:character.skills)
     {
         const auto key=std::to_string(card.id);
+        if (definition.contains("targeting") && !definition.at("targeting").is_object())
+            throw std::runtime_error("INVALID_TARGETING");
+        if (definition.contains("targeting") && definition.at("targeting").contains(key)) {
+            const auto& policy=definition.at("targeting").at(key);
+            const auto mode=policy.at("mode").get<std::string>();
+            if (mode!="ally" && mode!="allyAll" && mode!="self" && mode!="single" && mode!="group" && mode!="all" && mode!="bounce")
+                throw std::runtime_error("INVALID_TARGET_MODE");
+            if (mode=="group" || mode=="bounce") {
+                if (!policy.at("count").is_number_integer() || policy.at("count")<1 || policy.at("count")>64)
+                    throw std::runtime_error("INVALID_TARGET_COUNT");
+            }
+            card.raw["targeting"]=policy;
+            card.raw["selectAlly"]=mode=="ally";
+            const bool friendly=mode=="ally" || mode=="allyAll" || mode=="self";
+            if (friendly && card.raw.at("effect").value("damageRate",0)>0)
+                throw std::runtime_error("ALLY_TARGET_WITH_DIRECT_ATTACK");
+            for (auto& raw:character.definition.at("skills")) if (raw.at("id")==card.id) {
+                raw["effect"]["targetLimit"]=friendly?2:1;
+                raw["effect"]["logicTarget"]="1";
+            }
+        }
         if (definition.contains("variants") && definition.at("variants").contains(key))
             options[static_cast<int>(card.id)]=definition.at("variants").at(key).get<std::vector<int>>();
     }
@@ -567,6 +588,7 @@ void AttachRules(const std::filesystem::path& file,Json& definition,Diagnostics&
         if (config->contains("script"))
             definition["program"]=battle::local::packages::LoadProgram(file.parent_path(),*config);
         if (config->contains("gauge")) definition["gauge"]=config->at("gauge");
+        if (config->contains("targeting")) definition["targeting"]=config->at("targeting");
         if (config->contains("variants")) definition["variants"]=config->at("variants");
     }
 }
@@ -666,11 +688,17 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                     const bool hit=GetInt64Or(effect,"targetLimit")==1 && GetInt64Or(effect,"damageRate")>0 &&
                         (target=="1" || target=="201" || target=="202") && mental!=physical;
                     const auto support = battle::local::SupportFor(skill.id);
-                    const auto calls=buffs.Bind(effect,skill.id,hit);
+                    const bool selectFriend=GetInt64Or(effect,"targetLimit")==2 && target=="1";
+                    auto calls=buffs.Bind(effect,skill.id,hit);
                     const auto& rules=c.definition.at("battleRules");
                     const bool configured=std::any_of(rules.begin(),rules.end(),[&](const Json& rule) {
                         return rule.value("skill",std::int64_t{0})==skill.id;
                     });
+                    if (selectFriend && !configured && calls.empty() && !d.contains("program")) {
+                        auto direct=effect;
+                        direct["numericBuffs"]=true;
+                        calls=buffs.Bind(direct,skill.id,false);
+                    }
                     const bool extra = configured || !calls.empty() || support.target != battle::local::Support::None;
                     const auto field=GetStringOr(effect,"behavior1");
                     const int circle=field=="50019#10002" ? 10002 : field=="50019#10004" ? 10004 :
@@ -695,6 +723,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                         for (const auto& call:calls)
                             if (!hit && call.at("targetCode")=="0") skill.raw["selectAlly"]=true;
                     }
+                    if (selectFriend) skill.raw["selectAlly"]=true;
                     skill.raw["circle"]=circle;
                     skill.description=(circle ? "【术阵·部分效果】" : extra ? "【部分效果】" : hit ? "【仅直伤】" : "【效果未实现】")+skill.description;
                     c.skills.push_back(skill);
@@ -1825,8 +1854,11 @@ Json Engine::BuildCatalogMessage() const
                 {"description", skill.description},
                 {"presentationEvents", skill.raw.value("presentationEvents",Json::array())},
                 {"effectAssets", skill.raw.value("effectAssets",Json::array())},
-                {"allyTarget",skill.raw.value("selectAlly",false) || battle::local::SupportFor(skill.id).target==battle::local::Support::Selected},
-                {"selfTarget",skill.raw.contains("effect") && skill.raw.at("effect").is_object() &&
+                {"targetMode",skill.raw.value("targeting",Json::object()).value("mode","")},
+                {"allyTarget",skill.raw.value("selectAlly",false) || (!skill.raw.contains("targeting") && battle::local::SupportFor(skill.id).target==battle::local::Support::Selected)},
+                {"selfTarget",skill.raw.contains("targeting")?
+                    (skill.raw.at("targeting").at("mode")=="self" || skill.raw.at("targeting").at("mode")=="allyAll"):
+                    skill.raw.contains("effect") && skill.raw.at("effect").is_object() &&
                     GetInt64Or(skill.raw.at("effect"),"targetLimit")==2},
                 {"presentationAnimation", skill.presentationAnimation},
             });

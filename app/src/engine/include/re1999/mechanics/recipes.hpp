@@ -86,6 +86,15 @@ public:
             providers_[owner][key]=Json::object();
         }
     }
+    void Prioritize(const std::string& owner,const std::vector<std::string>& required)
+    {
+        for (auto it=required.rbegin();it!=required.rend();++it) {
+            RequireFeature(owner,*it);
+            auto& order=requestOrder_[owner];
+            std::erase(order,*it);
+            order.insert(order.begin(),*it);
+        }
+    }
     void RequestModules(World& w,const EntityRuntime& u) const
     {
         const auto found=providers_.find(u.characterId);
@@ -368,6 +377,8 @@ public:
                 }
             }
             if (op=="shield" && row.value("controlUses",0)<0) throw std::runtime_error("INVALID_CONTROL_USES");
+            if (op=="shield") for (auto flag:{"refreshDuration","dispellable"})
+                if (row.contains(flag) && !row.at(flag).is_boolean()) throw std::runtime_error("INVALID_SHIELD_FLAG");
             if (op=="shield" && row.contains("stack") && row.at("stack")!="sum" && row.at("stack")!="max" && row.at("stack")!="replace")
                 throw std::runtime_error("INVALID_SHIELD_STACK");
             if (op=="shield" && row.value("shared",false) && row.at("poolCap").get<double>()<=0)
@@ -1254,7 +1265,9 @@ public:
                 }
                 if (row.contains("buff")) Buffs::Apply(ctx,grant,target,
                     row.contains("selectedBuff") && to==action.target?row.at("selectedBuff"):row.at("buff"));
-                if (op=="stripShield") Shields::Absorb(w,target,1e100);
+                if (op=="stripShield") {
+                    SelectBuffs(ctx,grant,owner,target,{{"tags",Json::array({"shield"})}},"removeBuffs",power);
+                }
                 if (op=="ammo") Armament::Apply(ctx,id,to,row);
                 if (op=="sturdy") {
                     auto& stock=data["sturdy"][to];
@@ -1277,7 +1290,7 @@ public:
                 if (amount<=0 || cap<=0) continue;
                 Shields::Grant(ctx,grant,target,row.at("id").get<int>(),row.at("group").get<int>(),
                     row.at("turns").get<int>(),amount,row.contains("ceiling")?cap*row.at("ceiling").get<double>():1e100,
-                    row.value("reduction",0.0),row.value("stack","sum"));
+                    row.value("reduction",0.0),row.value("stack","sum"),row.value("refreshDuration",true),row.value("dispellable",true));
                 ctx.events.back()["calculation"]={{"input",input},{"rate",factor},{"base",base},{"shield",bonus},{"received",incoming},{"amount",amount}};
             }
         }

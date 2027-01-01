@@ -259,6 +259,8 @@ class StageRules final : public LocalRulesBase
     std::map<std::string, Profile> units_;
     std::map<int, bool> mental_;
     std::set<int> dual_, all_, self_;
+    std::map<std::int64_t,Json> targeting_;
+    std::vector<std::string> requiredModules_;
     std::map<int, double> rates_;
     std::map<std::string,int> levels_;
     int Level(const std::string& id) const
@@ -276,6 +278,7 @@ class StageRules final : public LocalRulesBase
     std::set<std::int64_t> selectedBuffs_;
     bool SelectAlly(std::int64_t skill) const
     {
+        if (targeting_.contains(skill)) return targeting_.at(skill).at("mode")=="ally";
         return selectedBuffs_.contains(skill) || SupportFor(skill).target==Support::Selected;
     }
 
@@ -309,7 +312,7 @@ class StageRules final : public LocalRulesBase
         for (auto& v:panel) v=v.get<double>()/members;
         for (auto& v:average.values) v=v.get<double>()/members;
         average.independent/=members;
-        events.push_back({{"type","improvised"},{"points",points},{"hits",count}});
+        events.push_back({{"type","improvised"},{"actor",action.actor},{"skill",action.skill},{"points",points},{"hits",count}});
         const double roll=std::generate_canonical<double,53>(w.random);
         for (int i=0;i<count;++i)
         {
@@ -364,6 +367,16 @@ public:
     {
         recipes_.Definitions(content.buffDefinitions);
         recipes_.Shared(content.sharedRules);
+        if (content.stages.contains(built.world.battle.stageId)) {
+            const auto& stage=content.stages.at(built.world.battle.stageId).definition;
+            requiredModules_=stage.value("requiredModules",std::vector<std::string>{});
+            for (const auto& key:requiredModules_) {
+                // A stage may request utilities, but cannot manufacture party passives.
+                static const std::set<std::string> native={"field","eureka","purification"};
+                if (!native.contains(key) && !(key.starts_with("ext_") && content.sharedRules.contains(key)))
+                    throw std::runtime_error("UNKNOWN_STAGE_MODULE_"+key);
+            }
+        }
         recipes_.stat=[this](const World& world,const EntityRuntime& unit,const char* key) {
             return Effects(world,unit.entityId).Stat(units_.at(unit.characterId).stats,key);
         };
@@ -393,6 +406,7 @@ public:
             }
             recipes_.Attach(c);
             recipes_.Bind(c.id,rows,passive_.at(c.id));
+            if (u.team=="ally" && u.position==1) recipes_.Prioritize(c.id,requiredModules_);
             for (const auto& row:rows)
                 if (row.contains("cast") && (!row.contains("passive") || passive_.at(c.id).contains(row.at("passive").get<int>())) &&
                     row.at("op")!="react" && !std::any_of(c.skills.begin(),c.skills.end(),[&](const auto& skill){
@@ -456,6 +470,16 @@ public:
                     if (effect.at("logicTarget")=="201") dual_.insert(id);
                     if (effect.at("logicTarget")=="202") all_.insert(id);
                 }
+            }
+            for (const auto& card:c.skills) if (card.raw.contains("targeting")) {
+                const auto key=static_cast<int>(card.id);
+                targeting_[key]=card.raw.at("targeting");
+                self_.erase(key);
+                dual_.erase(key);
+                all_.erase(key);
+                const auto mode=targeting_.at(key).at("mode").get<std::string>();
+                if (mode=="all") all_.insert(key);
+                if (mode=="self" || mode=="allyAll") self_.insert(key);
             }
             std::set<int> branchSkills;
             for (const auto& skill:c.skills)
@@ -563,6 +587,8 @@ public:
         }
         if (!data.contains("timed")) data["timed"]=Json::array();
         Reinforcements(w,events);
+        for (const auto& key:requiredModules_) if (!mechanics::Enabled(data,key.c_str()))
+            throw std::runtime_error("REQUIRED_STAGE_MODULE_UNAVAILABLE_"+key);
     }
 
     void Reinforcements(World& w, Events& events) const override
@@ -585,7 +611,6 @@ public:
                 recipes_.Run("initialize",{w,events},unit,{unit.entityId,0},attack);
             recipes_.Run("entry",{w,events},unit,{unit.entityId,0},
                 Effects(w,unit.entityId).Stat(units_.at(unit.characterId).stats,"attack"));
-            mechanics::Moxie::Enter({w,events},unit);
             mechanics::EnterUnit(w,events,passive_,unit);
             Drain(w,events,start);
         }
@@ -729,6 +754,8 @@ public:
                             recipes_.NotifyOne({w,events},mark,"remove",ev);
                         }
                     }
+                    if (mark.value("shield",false) && (kind=="dispelled" || kind=="expired" || kind=="consumed"))
+                        mechanics::Shields::Absorb(w,u,0);
                     if (kind=="status") recipes_.Run("buffAdded",{w,events},u,trigger);
                     if (kind=="refreshed") recipes_.Run("buffRefreshed",{w,events},u,trigger);
                     if (kind=="dispelled") recipes_.Run("buffDispelled",{w,events},u,trigger);
@@ -1122,9 +1149,8 @@ public:
                 else reserved[a.actor]+=profile.Cost(skill);
                 if (reserved[a.actor]>owner.exPoint) throw std::runtime_error("INSUFFICIENT_MOXIE");
             }
-            if (SelectAlly(a.skill) && !a.target.empty()) continue;
-            if (self_.contains(static_cast<int>(a.skill))) a.target = a.actor;
-            else if (a.target.empty()) throw std::runtime_error("MISSING_TARGET");
+            if (RandomTarget(a)) a.target.clear();
+            else if (!SelectAlly(a.skill) && self_.contains(static_cast<int>(a.skill))) a.target=a.actor;
         }
         for (const auto& card:w.battle.hand)
         {
@@ -1164,6 +1190,10 @@ public:
         return choices;
     }
 
+    bool RequiresTarget(const Action&) const override { return true; }
+    bool RandomTarget(const Action& a) const override {
+        return targeting_.contains(a.skill) && targeting_.at(a.skill).at("mode")=="bounce";
+    }
     std::vector<std::string> Targets(const World& w, const Action& action) const override
     {
         if (SelectAlly(action.skill))
@@ -1171,7 +1201,8 @@ public:
             std::vector<std::string> allies;
             const auto caster=std::find_if(w.battle.entities.begin(),w.battle.entities.end(),[&](const auto& u){return u.entityId==action.actor;});
             if (caster!=w.battle.entities.end())
-                for (const auto& u:w.battle.entities) if (Active(u) && u.team==caster->team) allies.push_back(u.entityId);
+                for (const auto& u:w.battle.entities) if (Active(u) && u.team==caster->team &&
+                    !mechanics::Buffs::Has(w,u,"CantSelect") && !mechanics::Buffs::Has(w,u,"CantSelectEx")) allies.push_back(u.entityId);
             return allies;
         }
         if (self_.contains(static_cast<int>(action.skill))) return {action.actor};
@@ -1247,13 +1278,27 @@ public:
         const auto lost=1-Hp(w,actor)/static_cast<double>(actor.maxHp);
         const bool mental = mental_.at(static_cast<int>(a.skill));
         auto targets = Targets(w, a);
-        const bool dual = dual_.contains(static_cast<int>(a.skill));
+        const auto policy=targeting_.contains(a.skill)?targeting_.at(a.skill):Json::object();
+        const bool bounce=RandomTarget(a);
+        const bool dual = dual_.contains(static_cast<int>(a.skill)) || policy.value("mode","")=="group";
         const bool all = a.skill == follow || all_.contains(static_cast<int>(a.skill));
-        if (!all)
-        {
-            std::erase(targets, a.target);
-            if (dual && !targets.empty()) targets = {a.target, targets[Pick(w, targets.size())]};
-            else targets = {a.target};
+        if (targets.empty()) return;
+        if (bounce) {
+            const auto choices=targets;
+            targets.clear();
+            while (targets.size()<policy.at("count").get<size_t>())
+                targets.push_back(choices[Pick(w,choices.size())]);
+        } else if (!all) {
+            auto choices=targets;
+            const auto primary=std::find(choices.begin(),choices.end(),a.target)!=choices.end()?a.target:choices[Pick(w,choices.size())];
+            targets={primary};
+            std::erase(choices,primary);
+            const auto limit=dual?policy.value("count",size_t{2}):size_t{1};
+            while (targets.size()<limit && !choices.empty()) {
+                const auto next=choices[Pick(w,choices.size())];
+                targets.push_back(next);
+                std::erase(choices,next);
+            }
         }
 
         const auto shot=shared?Json::object():mechanics::Armament::Fire({w,events},a,targets);
@@ -1490,7 +1535,7 @@ public:
                 return true;
             }
             auto basic=a;
-            basic.target=legal[Pick(w,legal.size())];
+            if (std::find(legal.begin(),legal.end(),a.target)==legal.end()) basic.target=legal[Pick(w,legal.size())];
             Attack(w,basic,events,1.0);
             recipes_.Notify({w,events},a.actor,"afterAction",{{"skill",a.skill},{"target",basic.target},{"extra",a.payload.value("extraAction",false)}});
             return true;

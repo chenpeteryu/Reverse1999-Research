@@ -221,8 +221,15 @@ void TestBattleSession(void (*check)(bool, const std::string&), bool exportTrace
     reserve.battle.entities.front().dead=true;
     reserve.battle.entities.back().exPoint=1;
     Session promotion(reserve,77);
-    check(promotion.Advance(script,0).ok && promotion.State().world.battle.entities.back().exPoint==3,
-          "reserve receives two additive moxie immediately on replacement");
+    check(promotion.Advance(script,0).ok && promotion.State().world.battle.entities.back().exPoint==1,
+          "reserve retains existing moxie on replacement");
+    struct Missing : Script {
+        std::vector<std::string> Targets(const World&,const Action&) const override {return {};}
+    } missing;
+    Session skipped(Fixture(),78);
+    check(skipped.Advance(missing,0).ok && skipped.Advance(missing,1,Json::array({1,1})).ok &&
+          skipped.Advance(missing,2).events.at(0).at("reason")=="NO_LEGAL_TARGET" &&
+          skipped.State().cursor==1 && skipped.Advance(missing,3).ok,"no target consumes queue slot without resolution");
     Session s(Fixture(), 77);
     const auto next = [&](Session& match) { return match.Advance(script, match.State().revision); };
     check(!s.Advance(script, 0, Json::array()).ok, "cannot submit during start");

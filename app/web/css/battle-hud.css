@@ -1,0 +1,40 @@
+/* Keep the status strip compact and independent of the health meter. */
+.actor-hud .status-marks {
+  display:flex; width:112%; flex-wrap:wrap; gap:2px; background:transparent;
+  max-height:66px; overflow-y:auto; scrollbar-width:none; pointer-events:auto;
+}
+.actor-hud .status-marks:empty { display:none }
+.effect-mark {
+  display:grid;place-items:center;position:relative; padding:0; border:0;
+  width:clamp(17px,1.42vw,22px); aspect-ratio:1; background:#0c171aca;
+  color:#a1e1bb; cursor:help; border-radius:3px;
+}
+.effect-mark.negative {color:#ff9887}
+.effect-mark img {width:100%;height:100%;object-fit:contain}
+.effect-mark:hover,.effect-mark:focus-visible {box-shadow:inset 0 0 0 1px #ead49e;filter:brightness(1.3)}
+.effect-mark b {position:absolute;bottom:0;right:0;color:white;font:700 10px/1 system-ui;text-shadow:0 1px 2px black;background:#0b1419be;border-radius:2px}
+.effect-tooltip {
+  position:fixed;z-index:9000;pointer-events:none;max-width:min(340px,75vw);
+  padding:12px 16px;color:#f6f0df;white-space:pre-line;overflow-wrap:anywhere;
+  border:1px solid #aa9673;border-radius:4px;background:#111e22fa;
+  box-shadow:0 6px 32px #0008;font:13px/1.65 var(--sans);
+}
+.effect-tooltip strong,.ally-choice h3 {color:#eed8a0;font:600 18px var(--serif)}
+.effect-tooltip small {display:block;color:#abcfc8;margin-top:7px}
+.ally-choice {width:min(390px,80vw);color:#faf6e8;padding:20px 24px;border:1px solid #bfa577;background:#162528;border-radius:6px;box-shadow:0 18px 80px #0008}
+.ally-choice::backdrop {background:#020b105e}
+.ally-choice h3 {margin:6px 0 16px}
+.ally-choice button {display:grid;width:100%;grid-template-columns:1fr auto;text-align:left;gap:4px 14px;margin:7px 0;padding:10px 14px;align-items:center;color:inherit;background:#ffffff09;border:1px solid #d5e7e72e;cursor:pointer}
+.ally-choice button:hover,.ally-choice button:focus-visible {background:#305049;border-color:#e0c890}
+.ally-choice meter {grid-column:span 2;width:100%;height:9px}
+.ally-choice .cancel {display:block;text-align:center;border:none;color:#d3c8b0}
+#battle-field-chip.field-live {display:flex;min-height:34px;color:#fff1b8;background:linear-gradient(100deg,#1b353cfa,#12232cdd);border:1px solid #bdac77;box-shadow:0 0 14px #ffe39138}
+#screen-battle.field-live::after {content:"";position:absolute;inset:0;z-index:3;pointer-events:none;box-shadow:inset 0 -42px 90px #ccae5d33,inset 0 40px 86px #4bc8dd21}
+.module-hud {display:flex;gap:5px;flex-wrap:wrap}
+.module-chip {display:flex;gap:6px;align-items:center;border:1px solid #d9c7986b;padding:5px 10px;border-radius:3px;background:#0c1b20d9;color:#f5e7bf}
+.module-chip img {width:26px;height:26px}
+.module-chip:enabled {cursor:pointer;border-color:#e6ca91}
+.module-chip:enabled:hover {background:#355054}
+#battle-action-queue .inspiration-card {display:flex;flex-direction:column;justify-content:center;align-items:center;gap:6%;color:#fff4cd;background:radial-gradient(ellipse,#3d6975,#122436 80%);border:1px solid #e4c686;box-shadow:inset 0 0 0 4px #142738,inset 0 0 0 5px #b19d6866;font:600 clamp(11px,1.65vh,18px) var(--serif)}
+.inspiration-card b {font-size:3em}
+.inspiration-card small {color:#a8e0e0}

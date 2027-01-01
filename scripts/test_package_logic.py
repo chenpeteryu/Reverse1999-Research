@@ -17,6 +17,8 @@ for folder in ("web", "extensions", "data", "resources/card-ui", "resources/inte
                "resources/interfaces/characters/character_3120", "resources/interfaces/characters/character_3134",
                "resources/interfaces/characters/character_3066"):
     shutil.copytree(base/folder,root/folder)
+if (base/"resources/buff-ui").is_dir():
+    shutil.copytree(base/"resources/buff-ui",root/"resources/buff-ui")
 shutil.copy2(base/"resources/installed-packs.json",root/"resources/installed-packs.json")
 for name in ("re1999_win.exe","WebView2Loader.dll"):
     shutil.copy2(base/"build/bin/Release/x64"/name,root/name)
@@ -75,7 +77,7 @@ counter=buff.parent/"buff_99133"
 counter.mkdir()
 (counter/"definition.json").write_text(json.dumps({
     "format":"buff-v1","id":99133,"group":99133,"turns":0,"negative":False,"modifiers":{},
-    "tags":["counter"],"stacking":"refresh","cap":100,"dispellable":False
+    "tags":["counter"],"iconId":"4102","stacking":"refresh","cap":100,"dispellable":False
 }),encoding="utf8")
 config["rules"].extend([
     {"on":"entry","op":"buffStacks","buffId":99133,"mode":"set","layers":99},
@@ -142,7 +144,7 @@ def run(n=0):
              RE1999_APP_ROOT=str(root))
     env.pop("RE1999_LOCAL_FIXTURE",None)
     args=[root/"re1999_win.exe", "--background"]
-    args.extend(["--characters","3066"])
+    args.extend(["--characters","3066,3053" if n==3 else "3066"])
     proc=subprocess.Popen(args,env=env,stderr=subprocess.PIPE)
     try:
         time.sleep(1)
@@ -164,12 +166,56 @@ def run(n=0):
         wait("!!window.__re1999Test && !!document.querySelector('#stage-picker option')")
         click("#nav-formation")
         wait("__re1999Test.getState().screen==='formation'")
+        if n==3:
+            for uid in ("character.37","character.3053"):
+                if uid not in js("__re1999Test.getState().partySlots"):
+                    click(f'[data-roster-id="{uid}"]')
         click("#btn-start-battle")
         wait("__re1999Test.getState().localPhase==='select'")
         state=lambda:js("__re1999Test.getLocalState()")
+        if (root/"resources/buff-ui").is_dir():
+            wait("!!document.querySelector('.effect-mark img') && document.querySelector('.effect-mark img').naturalWidth===28")
+            js("document.querySelector('.effect-mark img').parentElement.dispatchEvent(new MouseEvent('mouseenter'))")
+            assert "施加者" in js("document.querySelector('.effect-tooltip').innerText")
+            js("document.querySelector('.effect-mark img').parentElement.dispatchEvent(new MouseEvent('mouseleave'))")
+            print("buff icon decoded + source tooltip passed",flush=True)
         before=state()
         m=before["mechanics"]
         assert next(v["left"] for v in m["timed"] if v["id"]==99134)==4
+        if n==3:
+            import base64
+            def capture(key):
+                snap=cdp.call("Page.captureScreenshot", {"format":"png"})
+                Path("work/r136-"+key+".png").write_bytes(base64.b64decode(snap["data"]))
+            wait("document.querySelector('#battle-field-chip').textContent.includes('test_field')")
+            js("window.addEventListener('battle:improvised',e=>window.observed=e.detail);0")
+            js("window.addEventListener('battle:module-request',e=>window.clickedModule=e.detail.module);0")
+            click(".module-chip:enabled")
+            assert js("window.clickedModule")=="inspiration"
+            click(".hand-card.local:enabled")
+            wait("!!document.querySelector('#ally-choice[open]')")
+            capture("ally")
+            click("#ally-choice .cancel")
+            assert not js("__re1999Test.getState().localOpers")
+            for i in (2,1):
+                click(".hand-card.local:enabled")
+                click(f'#ally-choice [data-unit="ally-{i}"]')
+                wait("__re1999Test.getState().localPreviewReady && !__re1999Test.getState().localPending")
+            assert [op["toId"] for op in js("__re1999Test.getState().localOpers")]==["ally-2","ally-1"]
+            click("#btn-battle-submit:enabled")
+            wait("document.querySelector('#battle-action-queue .inspiration-card:last-child')?.textContent.includes('即兴咒语')")
+            capture("queue")
+            wait("window.observed?.points>0")
+            wait("__re1999Test.getLocalState().battle.round===2 && __re1999Test.getState().localPhase==='select'")
+            result=state()["mechanics"]["timed"]
+            assert {v["target"] for v in result if v["id"]==99135}=={"ally-1","ally-2"},result
+            print("distinct ally targets applied, cancel, field HUD, extension click and final improvised action passed",flush=True)
+            return
+        assert not m.get("inspire") and not any(c.get("energy",0) for c in before["battle"]["hand"])
+        js("""window.unexpectedNote=false;
+          new MutationObserver(()=>{if(document.querySelector(".inspiration-card"))window.unexpectedNote=true})
+            .observe(document.querySelector("#battle-action-queue"),{childList:true});
+          window.addEventListener("battle:improvised",()=>window.unexpectedNote=true);0""")
         counts=[v for v in m["timed"] if v["id"]==99133]
         assert len(counts)==1 and counts[0]["layers"]==5 and counts[0]["left"]==0,counts
         assert m["charges"]["ally-1"]["layersOK"]==1
@@ -250,6 +296,8 @@ end
         m=state()["mechanics"]
         assert all(m["buffState"][str(v["instance"])]["ticks"]==2 and
                    m["buffState"][str(v["instance"])]["base"]==8 for v in toxins)
+        assert not js("window.unexpectedNote")
+        print("eureka without inspiration provider: no queue item, no resolution passed",flush=True)
         print("automatic tagged DOT settled once after manual trigger",flush=True)
         print("resumed original enemy queue and reached round two",flush=True)
     finally:
@@ -258,7 +306,7 @@ end
         proc.wait(timeout=10)
 
 
-run()
+if "--hud-only" not in sys.argv: run()
 
 ritual=next(s["id"] for s in json.loads((folder/"definition.json").read_text(encoding="utf-8-sig"))["skills"] if s.get("isBigSkill"))
 config["rules"].extend([
@@ -270,7 +318,7 @@ config["rules"].extend([
 ])
 config["gauge"]={"initial":2,"rituals":[{"skill":ritual,"threshold":2,"cost":1,"reset":True,"deal":"auto"}]}
 rules.write_text(json.dumps(config),encoding="utf8")
-run(1)
+if "--hud-only" not in sys.argv: run(1)
 config["rules"]=[r for r in config["rules"] if r.get("op") not in ("invoke","react")]
 config["rules"].extend([
     {"on":"entry","op":"grant","buff":{"id":77221,"group":77221,"clock":"manual","turns":3,"negative":False,"immuneCategories":["ailment","weakening"],"modifiers":{}}},
@@ -280,7 +328,30 @@ config["rules"].extend([
 config["gauge"]={"limit":7,"initial":5,"adjustments":[{"when":{"status":{"group":77221}},"limitDelta":5}],
                  "rituals":[{"skill":ritual,"threshold":5,"cost":3,"deal":"roundEnd","minPlays":1}]}
 rules.write_text(json.dumps(config),encoding="utf8")
-run(2)
+if "--hud-only" not in sys.argv: run(2)
+# Exercise the targeting contract without installing character overrides.
+for number in (3066,3053):
+    path=root/f"resources/interfaces/characters/character_{number}"
+    spec=json.loads((path/"definition.json").read_text(encoding="utf-8-sig"))
+    custom={"format":"battle-rules-v1","rules":[],"targeting":{}}
+    for skill in spec["skills"]:
+        if not skill["group"].startswith("active_"):continue
+        skill["effect"].update(targetLimit=2,logicTarget="1",damageRate=0)
+        custom["targeting"][str(skill["id"])]={"mode":"ally"}
+        custom["rules"].append({"on":"cast","skill":skill["id"],"op":"grant","target":"target",
+           "buff":{"id":99135,"group":99135,"negative":False,"modifiers":{"damage":0.01},"turns":4}})
+    if number==3066:
+        custom["rules"].extend([
+            {"on":"entry","op":"provider","mode":"inspiration","entryAmount":50},
+            {"on":"entry","op":"field","resource":"test_field","turns":4,"level":2},
+            {"on":"entry","op":"addBuff","buffId":99134},
+            {"on":"entry","op":"addBuff","buffId":99133}])
+    (path/"mechanics.json").write_text(json.dumps(custom),encoding="utf8")
+    (path/"definition.json").write_text(json.dumps(spec),encoding="utf8")
+hud=root/"extensions/inspiration"
+hud.mkdir(exist_ok=True)
+(hud/"hud.json").write_text(json.dumps({"label":"Test","action":"inspect"}),encoding="utf8")
+run(3)
 # WebView2 releases its profile asynchronously after the host exits.
 for attempt in range(40):
     try:

@@ -48,7 +48,18 @@ struct Shields
         }
         for (auto& unit:w.battle.entities) {
             if (!Active(unit) || unit.team!=owner.team) continue;
-            Buffs::Apply(ctx,action,unit,{{"id",row.at("id")},{"group",group},{"turns",row.at("turns")},
+            if (!row.value("refreshDuration",true)) {
+                auto prior=std::find_if(marks.begin(),marks.end(),[&](const Json& m){
+                    return m.value("pool","")==pool && m.at("target")==unit.entityId;
+                });
+                if (prior!=marks.end()) {
+                    (*prior)["value"]=std::min(amount,row.at("poolCap").get<double>());
+                    ctx.events.push_back({{"type","shieldUpdated"},{"mark",*prior}});
+                    Absorb(w,unit,0);
+                    continue;
+                }
+            }
+            Buffs::Apply(ctx,action,unit,{{"id",row.at("id")},{"group",group},{"dispellable",row.value("dispellable",true)},{"turns",row.at("turns")},
                 {"category","benefit"},{"negative",false},{"modifiers",{{"reduction",row.value("reduction",0.0)}}}});
             auto& mark=marks.back();
             mark["shield"]=true;
@@ -61,16 +72,24 @@ struct Shields
         }
     }
     static void Grant(Context ctx,const Action& action,EntityRuntime& target,int id,int group,int turns,
-                      double amount,double ceiling,double reduction,const std::string& stack="sum")
+                      double amount,double ceiling,double reduction,const std::string& stack="sum",bool refreshDuration=true,bool dispellable=true)
     {
         auto& marks=ctx.world.mechanics["timed"];
-        for (const auto& mark:marks)
+        for (auto& mark:marks)
             if (mark.value("shield",false) && mark.at("target")==target.entityId && mark.at("buffGroup")==group)
+            {
                 amount=stack=="max"?std::max(amount,mark.at("value").get<double>()):
                        stack=="replace"?amount:amount+mark.at("value").get<double>();
+                if (!refreshDuration) {
+                    mark["value"]=std::min(amount,ceiling);
+                    ctx.events.push_back({{"type","shieldUpdated"},{"mark",mark}});
+                    Absorb(ctx.world,target,0);
+                    return;
+                }
+            }
         amount=std::min(amount,ceiling);
         if (amount<=0) return;
-        Buffs::Apply(ctx,action,target,{{"id",id},{"group",group},{"turns",turns},{"negative",false},
+        Buffs::Apply(ctx,action,target,{{"id",id},{"group",group},{"turns",turns},{"dispellable",dispellable},{"negative",false},
             {"category","benefit"},{"modifiers",{{"reduction",reduction}}}});
         marks.back()["shield"]=true;
         Status::Tag(marks.back(),"shield");
@@ -90,21 +109,6 @@ struct Moxie
         if (!d.contains("bankLimit") || !d.at("bankLimit").contains(u.entityId)) return;
         auto& n=d["bank"][u.entityId];
         n=std::min(d.at("bankLimit").at(u.entityId).get<int>(),n.is_null()?1:n.get<int>()+1);
-    }
-    // Global simulator setting. Keep this separate from character passives.
-    static constexpr int allyEntryBonus=2;
-    static void Enter(Context ctx,EntityRuntime& unit)
-    {
-        if (unit.team!="ally" || !Active(unit)) return;
-        auto& data=ctx.world.mechanics;
-        if (data.contains("alternateGauge") && data.at("alternateGauge").contains(unit.entityId)) return;
-        auto& awarded=data["entryMoxieGranted"];
-        if (awarded.contains(unit.entityId)) return;
-        const int limit=data.contains("moxieLimits") ? data.at("moxieLimits").value(unit.entityId,5) : 5;
-        const auto before=unit.exPoint;
-        for (int point=0;point<allyEntryBonus;++point) Gain(ctx.world,unit,limit);
-        awarded[unit.entityId]=true;
-        ctx.events.push_back({{"type","entryMoxie"},{"target",unit.entityId},{"amount",unit.exPoint-before}});
     }
     static void Restore(Context ctx,EntityRuntime& u,int limit)
     {

@@ -67,6 +67,7 @@ struct BuffTable
                 [](const Json& v){return v.is_number_integer();}))) return false;
         if (row.contains("rebound") && (!row.at("rebound").is_number() || row.at("rebound")<=0 ||
             row.value("category","")!="counter" || row.value("trigger","")!="attacked")) return false;
+        if (row.contains("refreshDuration") && !row.at("refreshDuration").is_boolean()) return false;
         if (row.contains("dispellable") && !row.at("dispellable").is_boolean()) return false;
         if (row.contains("typeId") && !row.at("typeId").is_number_integer()) return false;
         if (row.contains("category"))
@@ -311,13 +312,17 @@ struct Buffs
         {
             if (it->value("buffGroup",0)!=group || it->at("target")!=target.entityId) { ++it; continue; }
             if (mode=="replace") {
+                if (!row.value("refreshDuration",true)) {
+                    ctx.events.push_back({{"type","buffRetained"},{"mark",*it}});
+                    return;
+                }
                 ctx.events.push_back({{"type","replaced"},{"mark",*it}});
                 it=marks.erase(it); continue;
             }
             if (mode=="refresh") {
                 const int before=it->value("layers",1);
                 const int limit=cap?cap:2147483647;
-                if (renew) (*it)["left"]=turns;
+                if (renew && row.value("refreshDuration",true)) (*it)["left"]=turns;
                 Layers(ctx,*it,std::min(before,limit)+std::min(amount,std::max(0,limit-before)));
                 if (renew) ctx.events.push_back({{"type","refreshed"},{"mark",*it}});
                 if (before>=limit) ctx.events.push_back({{"type","buffCapped"},{"target",target.entityId},{"group",group},{"refreshed",renew}});
@@ -340,7 +345,7 @@ struct Buffs
             {"category",category},{"dispellable",row.value("dispellable",true)},
             {"featureIds",row.value("featureIds",Json::array())},{"featureTypes",row.value("featureTypes",Json::array())},{"typeId",row.value("typeId",Json())},{"rebound",row.value("rebound",0.0)},
             {"negative",negative},{"modifiers",row.at("modifiers")}});
-        for (const auto* key:{"definitionId","params","snapshotAttack","buffRate","tags","poison","clock","timers","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
+        for (const auto* key:{"definitionId","params","refreshDuration","iconId","description","snapshotAttack","buffRate","tags","poison","clock","timers","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
             if (row.contains(key)) marks.back()[key]=row.at(key);
         Status::Describe(marks.back());
         marks.back()["sourceSkill"]=action.skill;

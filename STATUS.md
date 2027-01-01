@@ -1,3 +1,12 @@
+## R136 目标、驱散、战斗 HUD 与扩展接口
+
+- app/src/engine/include/re1999/battle_session.hpp、app/src/engine/src/battle_session.cpp 接入逐牌合法性检查、无目标跳过、即兴咒语展示数据，移除替补固定激情。
+- app/src/engine/src/engine.cpp、stage10805.cpp 加载技能目标策略及关卡扩展请求，执行定数群攻、弹射和友方单选。移除首发固定激情。角色最终目标类型由角色侧核对。
+- app/src/engine/include/re1999/mechanics/ 下 buffs.hpp 处理重施和图标信息，resources.hpp 分离盾值和时间、传递驱散标记并移除入场赠送，recipes.hpp 处理扩展优先级及移盾限制。
+- app/web/index.html 引入 js/battle-hud.js 和 css/battle-hud.css。app/web/js/app.js 每牌保存独立目标，展示友方弹窗、状态图标、术阵、模块和即兴咒语。仅提交本轮更改，保留既有本地演出改动。
+- scripts/install_buff_icons.py 从本地交接包装入 resources/buff-ui。app/src/tests/main.cpp、battle_session_tests.cpp 与 scripts/test_package_logic.py 验证规则、界面和未启用启示时的反例。引擎及四组隔离后台测试通过。正式 Reverse1999-App 同步主程序、四个 Web 文件、图标目录与新增说明，单/双/145 角色加载通过。
+- 项目说明.md、docs/接口说明.md、docs/角色机制开发入口.md 链接 docs/R136_目标与战斗HUD交接.md。STATUS.md 和 docs/ENGINEERING_LOG.md 记录范围。本地 work/R136-Mechanism-Delta.zip 含逐技能待核表。图标、配置映射、截图和运行包不上传。
+
 ## R135（三种 Buff 叠加规则与事件计时）
 
 - app/src/engine/include/re1999/mechanics/buffs.hpp 实现共享层、封顶刷新、按事件调整时长，移除 extend。status.hpp 防止合计溢出。recipes.hpp 增加 buffStacks，调整条件、复制、部分消耗与按层结算。

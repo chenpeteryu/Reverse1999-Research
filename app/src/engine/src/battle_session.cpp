@@ -209,6 +209,12 @@ void PublishActionArea(Frame& frame)
     auto& area=world.mechanics["actionArea"];
     area={{"cursor",frame.cursor},{"side",frame.closing?"closing":frame.opening?"opening":ally?"ally":"enemy"},
           {"actions",Json::array()},{"pending",Json::array()}};
+    if (ally && !frame.opening && !frame.closing && world.mechanics.value("inspire",false) &&
+        world.mechanics.contains("teamModules") && world.mechanics.at("teamModules").contains("inspiration")) {
+        int points=world.mechanics.value("used",0);
+        for (size_t i=frame.cursor;i<queue.size();++i) points+=queue[i].payload.value("inspiration",0);
+        if (points>0) area["improvised"]={{"points",points},{"origin","inspiration"}};
+    }
     world.actionCards.clear();
     for (const auto& item:queue)
     {
@@ -257,13 +263,18 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
         }
         else
         {
-            if (frame.segment == 0 && (!action.target.empty() || action.payload.value("autoTarget",false)))
+            bool skip=false;
+            if (frame.segment==0 && rules.RandomTarget(action)) action.target.clear();
+            if (frame.segment == 0 && (rules.RequiresTarget(action) || !action.target.empty() || action.payload.value("autoTarget",false)))
             {
                 auto legal = rules.Targets(world, action);
                 std::erase_if(legal, [&](const auto& id) { return !Present(world, id, ""); });
-                if (std::find(legal.begin(), legal.end(), action.target) == legal.end())
+                if (legal.empty()) {
+                    skip=true;
+                    events.push_back({{"type","cancelled"},{"actor",action.actor},{"skill",action.skill},{"reason","NO_LEGAL_TARGET"}});
+                }
+                else if (!rules.RandomTarget(action) && std::find(legal.begin(), legal.end(), action.target) == legal.end())
                 {
-                    Require(!legal.empty(), "NO_LEGAL_TARGET");
                     const int priority=action.payload.value("priorityMark",0);
                     if (priority>0 && world.mechanics.contains("timed")) {
                         auto preferred=legal;
@@ -279,18 +290,21 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
                     events.push_back({{"type", "retarget"}, {"target", action.target}});
                 }
             }
-            if (!frame.segment)
+            if (!skip)
             {
-                area["actions"][frame.cursor]["target"]=action.target;
-                rules.BeforeAction(world,action,events);
-            }
-            const bool done = rules.Resolve(world, action, frame.segment, events);
-            RecordDamage(frame,events,0,action.skill);
-            resolved = done;
-            if (!done)
-            {
-                ++frame.segment;
-                return;
+                if (!frame.segment)
+                {
+                    area["actions"][frame.cursor]["target"]=action.target;
+                    rules.BeforeAction(world,action,events);
+                }
+                const bool done = rules.Resolve(world, action, frame.segment, events);
+                RecordDamage(frame,events,0,action.skill);
+                resolved = done;
+                if (!done)
+                {
+                    ++frame.segment;
+                    return;
+                }
             }
         }
         ReportKills(world,rules,events);
@@ -353,6 +367,7 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
     {
         const auto first=events.size();
         rules.AfterAllies(world,events);
+        if (world.mechanics.contains("actionArea")) world.mechanics["actionArea"].erase("improvised");
         if (std::any_of(events.begin()+first,events.end(),[](const auto& event){return event.value("type","")=="damage";}))
         {
             ResetLedger(world);
@@ -457,10 +472,7 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
 }
 }
 
-void Rules::Reinforcements(World& world,Events& events) const
-{
-    for (auto& unit:world.battle.entities) mechanics::Moxie::Enter({world,events},unit);
-}
+void Rules::Reinforcements(World&,Events&) const {}
 
 void Amount::Emit(Events& events) const
 {
@@ -497,7 +509,9 @@ Draft PlanCards(World& world, const Json& operations, const CardRuleTable& cards
             result.actions.back().played=op.played;
             result.actions.back().payload.erase("extraAction");
             result.actions.back().payload.erase("autoTarget");
-            if (op.inspiration>0) result.actions.back().payload["inspiration"]=op.inspiration;
+            result.actions.back().payload.erase("inspiration");
+            if (op.inspiration>0 && world.mechanics.value("inspire",false))
+                result.actions.back().payload["inspiration"]=op.inspiration;
         }
     }
     if (world.mechanics.contains("tuning"))
