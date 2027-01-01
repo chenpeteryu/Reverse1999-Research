@@ -154,6 +154,7 @@ struct ContentCatalog
 {
     std::map<std::string, CharacterDef> characters;
     std::map<std::string, StageDef> stages;
+    Json buffDefinitions=Json::object();
     Json sharedRules=Json::object();
 };
 

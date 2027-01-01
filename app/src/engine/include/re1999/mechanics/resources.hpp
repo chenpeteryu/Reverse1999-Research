@@ -52,6 +52,7 @@ struct Shields
                 {"category","benefit"},{"negative",false},{"modifiers",{{"reduction",row.value("reduction",0.0)}}}});
             auto& mark=marks.back();
             mark["shield"]=true;
+            Status::Tag(mark,"shield");
             mark["pool"]=pool;
             mark["controlUses"]=row.value("controlUses",0);
             mark["value"]=std::min(amount,row.at("poolCap").get<double>());
@@ -72,6 +73,7 @@ struct Shields
         Buffs::Apply(ctx,action,target,{{"id",id},{"group",group},{"turns",turns},{"negative",false},
             {"category","benefit"},{"modifiers",{{"reduction",reduction}}}});
         marks.back()["shield"]=true;
+        Status::Tag(marks.back(),"shield");
         marks.back()["value"]=amount;
         ctx.events.back()["mark"]=marks.back();
         Absorb(ctx.world,target,0);

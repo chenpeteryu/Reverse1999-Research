@@ -400,6 +400,46 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                         checkDots(true,1);
                         Check(mechanics::Poison::Collect(test,"enemy-1").empty(),"poison expires after last tick");
                     }
+                    {
+                        auto viewWorld=w;
+                        Events resultLog;
+                        mechanics::Recipes selection;
+                        const auto registry=re1999::Json::parse(R"({"9007":{"id":9007,"group":9007,"negative":true,"turns":3,"tags":["poison","dot","custom"],"modifiers":{},"stacking":"independent"}})");
+                        selection.Definitions(registry);
+                        selection.Bind(source.characterId,re1999::Json::parse(R"([
+                          {"on":"cast","op":"addBuff","target":"target","buffId":9007,"applications":2},
+                          {"on":"cast","op":"poison","target":"target","turns":2,"rate":0.4},
+                          {"on":"cast","op":"burn","target":"target","layers":4},
+                          {"on":"cast","op":"halo","target":"target","layers":2},
+                          {"on":"cast","op":"sturdy","amount":3},
+                          {"on":"cast","op":"ammo","ammoType":"test","amount":4},
+                          {"on":"cast","op":"adjustDuration","target":"target","tags":["custom"],"delta":1},
+                          {"on":"roundEnd","op":"removeBuffs","target":"target","tags":["dot"],"excludeTags":["custom"]},
+                          {"on":"roundEnd","op":"consumeBuffs","anyTags":["sturdy","ammo"]}
+                        ])"),{});
+                        auto& caster=mechanics::Unit(viewWorld,normal.actor);
+                        selection.Run("cast",{viewWorld,resultLog},caster,normal,100);
+                        const auto query=[&](const std::string& who,const char* filter) {
+                            return mechanics::Status::View(viewWorld,who,re1999::Json::parse(filter),normal.actor);
+                        };
+                        auto dots=query(normal.target,R"({"tags":["negative","dot"],"mine":true})");
+                        Check(dots.size()==5 && mechanics::Status::Count(dots,true)==9,"native and package DOTs share query and layer count");
+                        Check(query(normal.target,R"({"tags":["custom","poison"],"minTurns":4})").size()==2,"selective duration by tags");
+                        Check(mechanics::Status::Count(query(normal.actor,R"({"anyTags":["sturdy","ammo"]})"),true)==7,"native stocks in buff view");
+                        selection.Bind(source.characterId,re1999::Json::parse(R"([
+                          {"on":"entry","op":"poison","turns":2,"rate":0.2,"target":"enemies","sourceSkill":99888,
+                           "rankByBuffs":{"tags":["poison"],"take":2}}
+                        ])"),{});
+                        selection.Run("entry",{viewWorld,resultLog},caster,normal,100);
+                        auto ranked=mechanics::Poison::Collect(viewWorld,"");
+                        int selectedCount=0;
+                        for (const auto& mark:ranked) if (mark.at("sourceSkill")==99888) ++selectedCount;
+                        Check(selectedCount==2 && mechanics::Poison::Collect(viewWorld,normal.target).size()==2,
+                            "snapshot picks highest poison count then fills tied slot and retains source skill");
+                        selection.Run("roundEnd",{viewWorld,resultLog},caster,normal);
+                        Check(query(normal.target,R"({"tags":["dot"]})").size()==2 &&
+                              query(normal.actor,R"({"anyTags":["ammo","sturdy"]})").empty(),"removal updates authoritative native stocks");
+                    }
                     for (int shield:{0,40,150}) {
                         auto sample=w;
                         auto& caster=mechanics::Unit(sample,normal.actor);

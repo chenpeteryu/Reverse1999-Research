@@ -1329,6 +1329,39 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
             diagnostics.Add("INVALID_SHARED_RULES",label,e.what());
         }
     }
+    const auto buffRoot=root_/"resources/interfaces/buffs";
+    if (std::filesystem::exists(buffRoot)) for (const auto& dir:std::filesystem::directory_iterator(buffRoot)) {
+        const auto key=dir.path().filename().string();
+        if (!key.starts_with("buff_")) continue;
+        const auto label="resources/interfaces/buffs/"+key+"/definition.json";
+        try {
+            const auto path=dir.path()/"definition.json";
+            if (dir.is_symlink() || !dir.is_directory() || std::filesystem::is_symlink(path) ||
+                std::filesystem::file_size(path)>65536) throw std::runtime_error("invalid buff directory");
+            auto doc=ReadJsonFile(path,diagnostics,label);
+            if (!doc || doc->value("format","")!="buff-v1" || !doc->at("id").is_number_integer() ||
+                doc->at("id")<1 || doc->at("id")>2147483647) throw std::runtime_error("invalid buff identity");
+            const auto id=std::to_string(doc->at("id").get<int>());
+            if (key!="buff_"+id || content_.buffDefinitions.contains(id) || !doc->contains("tags") ||
+                !battle::local::mechanics::BuffTable::Valid(*doc)) throw std::runtime_error("invalid buff specification");
+            doc->erase("program");
+            if (doc->contains("script")) (*doc)["program"]=battle::local::packages::LoadProgram(dir.path(),*doc);
+            if (doc->contains("effects") && (!doc->at("effects").is_array() || doc->at("effects").size()>32))
+                throw std::runtime_error("invalid buff effects");
+            static const std::set<std::string> hooks={"apply","refresh","stackChanged","roundStart","roundEnd",
+                "beforeAction","afterAction","beforeDamage","afterDamage","hpLoss","receivedHeal","settle",
+                "consume","dispel","expire","remove","death"};
+            for (const auto& signal:doc->value("signals",Json::array()))
+                if (!hooks.contains(signal.get<std::string>())) throw std::runtime_error("invalid buff signal");
+            for (const auto& effect:doc->value("effects",Json::array()))
+                if (!hooks.contains(effect.at("trigger").get<std::string>()) || !effect.at("op").is_string())
+                    throw std::runtime_error("invalid buff effect");
+            content_.buffDefinitions[id]=std::move(*doc);
+        } catch (const std::exception& e) {
+            diagnostics.Add("INVALID_BUFF_PACKAGE",label,e.what());
+            return false;
+        }
+    }
     const InterfaceFiles files(root_,diagnostics,characterNumbers);
     const auto total=files.actors.size()+files.extensions.size()+files.stages.size();
     std::size_t index=0;

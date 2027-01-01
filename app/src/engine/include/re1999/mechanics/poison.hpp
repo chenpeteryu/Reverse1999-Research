@@ -48,7 +48,6 @@ struct Poison {
             batch.erase(batch.begin()+row.at("layers").get<int>(),batch.end());
         auto& marks=ctx.world.mechanics["timed"];
         for (const auto& m:batch) {
-            if (op=="settleDot" && !row.value("consume",false)) continue;
             auto it=std::find_if(marks.begin(),marks.end(),[&](const Json& current){
                 return current.contains("poison") && current.at("instance")==m.at("instance");
             });
@@ -61,8 +60,6 @@ struct Poison {
             ctx.events.push_back({{"type","consumed"},{"mark",m},{"target",id},{"source",grant.actor}});
             if (op=="convertPoison") Buffs::Apply(ctx,grant,target,row.at("buff"));
         }
-        if (op=="settleDot" && !batch.empty())
-            ctx.world.mechanics["effectQueue"].push_back({{"poisonBatch",batch},{"factor",row.at("rate")},{"trigger",grant.actor},{"triggerSkill",grant.skill}});
     }
 };
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "interface.hpp"
+#include "status.hpp"
 
 namespace re1999::battle::local::mechanics
 {
@@ -30,9 +31,10 @@ struct BuffTable
 
     static bool Valid(const Json& row)
     {
-        if (row.contains("poison")) return false; // Internal instance data only.
+        if (row.contains("tags")) Status::Validate(row);
+        if (row.contains("definitionId") || row.contains("poison")) return false; // Internal instance data only.
         if (!row.is_object() || !row.contains("modifiers") || !row.at("modifiers").is_object() ||
-            (row.at("modifiers").empty() && !row.contains("immuneCategories") && !row.contains("roundHeal") && !row.contains("onHitGenesis") && !row.contains("featureTypes") && !row.contains("featureIds") &&
+            (row.at("modifiers").empty() && !row.contains("tags") && !row.contains("immuneCategories") && !row.contains("roundHeal") && !row.contains("onHitGenesis") && !row.contains("featureTypes") && !row.contains("featureIds") &&
              !row.contains("typeId") && !row.contains("rebound"))) return false;
         if (row.contains("clock") && row.at("clock")!="round" && row.at("clock")!="manual") return false;
         if (row.contains("immuneCategories")) {
@@ -317,8 +319,9 @@ struct Buffs
             {"category",category},{"dispellable",row.value("dispellable",true)},
             {"featureIds",row.value("featureIds",Json::array())},{"featureTypes",row.value("featureTypes",Json::array())},{"typeId",row.value("typeId",Json())},{"rebound",row.value("rebound",0.0)},
             {"negative",negative},{"modifiers",row.at("modifiers")}});
-        for (const auto* key:{"poison","clock","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
+        for (const auto* key:{"definitionId","params","snapshotAttack","buffRate","tags","poison","clock","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
             if (row.contains(key)) marks.back()[key]=row.at(key);
+        Status::Describe(marks.back());
         marks.back()["sourceSkill"]=action.skill;
         ctx.events.push_back({{"type","status"},{"mark",marks.back()}});
     }

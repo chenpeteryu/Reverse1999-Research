@@ -1,3 +1,10 @@
+## R134 Buff M1–M4
+
+- app/src/engine/include/re1999/mechanics/status.hpp 统一标签、筛选、实例与层数视图。buffs.hpp、resources.hpp、armament.hpp 接入状态标签、护盾和弹药；poison.hpp 将主动结算交给通用入口。
+- app/src/engine/include/re1999/engine.hpp、app/src/engine/src/engine.cpp 注册 resources/interfaces/buffs/buff_<id>/definition.json 和可选脚本。mechanics/recipes.hpp 接入标签选择、排名、来源、增删转换、数据效果与实例 Lua 状态。app/src/engine/src/stage10805.cpp 派发事件并结算主动效果。
+- app/src/tests/main.cpp 和 scripts/test_package_logic.py 覆盖原生与注册状态、多标签、独立脚本和跨版本结算，后者兼容 WebView2 异步清理。隔离排名验证 48 个序列 168 次。旧状态池由统一视图适配，未双写。未更换候选角色。
+- 项目说明.md、docs/接口说明.md、docs/角色机制开发入口.md 指向 docs/R134_Buff接口与M5交接.md。M5 角色规则迁移、兼容和全量回归留给角色 Agent。
+
 ## R133 中毒本源持续伤害
 
 - app/src/engine/include/re1999/mechanics/poison.hpp 维护实例、选取、传播、消耗和转换。buffs.hpp 复用异常状态免疫及净化。recipes.hpp 提供操作、目标数条件和 Lua 数量查询。

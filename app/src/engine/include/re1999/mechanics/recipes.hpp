@@ -18,6 +18,7 @@ class Recipes
     std::map<std::string,std::vector<std::string>> requestOrder_;
     mutable Json programs_=Json::object();
     Json shared_=Json::object();
+    mutable Json definitions_=Json::object();
     std::map<std::string,std::set<std::int64_t>> allowedSkills_;
     std::string counterPrefix_;
 public:
@@ -68,6 +69,7 @@ public:
         if (!std::isfinite(sum)) throw std::runtime_error("FORMULA_OVERFLOW");
         return sum;
     }
+    void Definitions(const Json& catalog) { definitions_=catalog; }
     void Shared(const Json& catalog) { shared_=catalog; }
     void Attach(const CharacterDef& c)
     {
@@ -146,6 +148,7 @@ public:
                 for (const auto& child:v) ValidateWhen(child,depth+1);
                 continue;
             }
+            if (name=="buffs" && v.is_object()) { Status::Validate(v,true); continue; }
             if (name=="status" && v.is_object() && !v.empty() &&
                 (v.value("unit","owner")=="owner" || v.value("unit","owner")=="target") &&
                 (!v.contains("group") || v.at("group").is_number_integer()) &&
@@ -175,7 +178,7 @@ public:
     {
         static const std::set<std::string> signals={"receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction"};
-        static const std::set<std::string> ops={"poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
+        static const std::set<std::string> ops={"addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
             "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","burn"};
         for (const auto& row:rows)
         {
@@ -210,8 +213,6 @@ public:
                 throw std::runtime_error("INVALID_HIT_PART");
             if ((op=="burn" || op=="halo") && (row.at("layers").get<int>()<1 || row.at("layers")>100000))
                 throw std::runtime_error("INVALID_LAYER_COUNT");
-            if (op=="damage" && row.contains("sourceSkill") && (!row.at("sourceSkill").is_number_integer() || row.at("sourceSkill")<=0))
-                throw std::runtime_error("INVALID_DAMAGE_SOURCE");
             if (op=="damage" && row.contains("factor") && (!row.at("factor").is_number() || row.at("factor")<0))
                 throw std::runtime_error("INVALID_DAMAGE_FACTOR");
             if (op=="pool") {
@@ -231,7 +232,7 @@ public:
             }
             if (op=="move" && (row.value("target","self")=="team" || row.value("target","self")=="enemies" || !row.at("position").is_number_integer() || row.at("position")<1 || row.at("position")>5))
                 throw std::runtime_error("INVALID_POSITION");
-            if (op=="adjustDuration" && ((!row.contains("instance") && !row.contains("buffId") && !row.contains("group")) ||
+            if (op=="adjustDuration" && ((!row.contains("instance") && !row.contains("buffId") && !row.contains("group") && !row.contains("tags") && !row.contains("anyTags") && !row.contains("excludeTags")) ||
                 !row.at("delta").is_number_integer() || row.at("delta")==0 || row.at("delta")>100000 || row.at("delta")< -100000))
                 throw std::runtime_error("INVALID_DURATION_CHANGE");
             if (op=="consume" && ((!row.contains("group") && !row.contains("typeId") && !row.contains("buffId") && !row.contains("category")) ||
@@ -253,6 +254,35 @@ public:
                 throw std::runtime_error("INVALID_PROJECTION");
             if ((op=="directUse" || op=="react") && (row.value("feeAmount",1)<1 || !row.at("cast").is_number_integer() || row.at("cast")<=0))
                 throw std::runtime_error("INVALID_DIRECT_SKILL");
+            if (row.contains("rankByBuffs")) {
+                const auto& selector=row.at("rankByBuffs");
+                Status::Validate(selector,true);
+                const auto side=row.value("target","");
+                if ((side!="enemies" && side!="team" && side!="all") || !selector.at("take").is_number_integer() ||
+                    selector.at("take")<1 || selector.at("take")>64 || row.at("on")=="hit" ||
+                    (op!="addBuff" && op!="grant" && op!="poison" && op!="settleBuffs" && op!="consumeBuffs" &&
+                     op!="convertBuffs" && op!="removeBuffs" && op!="burn" && op!="halo" && op!="sturdy"))
+                    throw std::runtime_error("INVALID_BUFF_RANKING");
+            }
+            if (row.contains("sourceSkill") && (!row.at("sourceSkill").is_number_integer() ||
+                row.at("sourceSkill")<=0 || row.at("sourceSkill")>2147483647)) throw std::runtime_error("INVALID_SOURCE_SKILL");
+            if (op=="addBuff" || op=="convertBuffs") {
+                const auto id=std::to_string(row.at(op=="addBuff"?"buffId":"into").get<int>());
+                if (!definitions_.contains(id)) throw std::runtime_error("UNKNOWN_BUFF_"+id);
+                if (row.contains("params") && (!row.at("params").is_object() || row.at("params").dump().size()>4096))
+                    throw std::runtime_error("INVALID_BUFF_PARAMS");
+                if (row.contains("rate") && (!row.at("rate").is_number() || row.at("rate")<0))
+                    throw std::runtime_error("INVALID_BUFF_RATE");
+                if (row.contains("turns") && (!row.at("turns").is_number_integer() || row.at("turns")<0 || row.at("turns")>100000))
+                    throw std::runtime_error("INVALID_BUFF_DURATION");
+                if (row.value("applications",1)<1 || row.value("applications",1)>128) throw std::runtime_error("INVALID_APPLICATIONS");
+            }
+            if (op=="settleBuffs" || op=="removeBuffs" || op=="consumeBuffs" || op=="convertBuffs" || op=="copyBuffs") {
+                Status::Validate(row,true);
+                if (row.value("limit",1)<1 || row.value("factor",1.0)<0) throw std::runtime_error("INVALID_BUFF_OPERATION");
+            }
+            if (op=="adjustDuration" && (row.contains("tags") || row.contains("anyTags") || row.contains("excludeTags")))
+                Status::Validate(row,true);
             if (op=="poison" || op=="lockPoison" || op=="convertPoison" || row.contains("minPoison") ||
                 row.contains("maxPoison") || (op=="settleDot" && row.at("resource")=="poison")) Poison::Validate(row);
             if (op=="settleDot" && ((row.at("resource")!="poison" && row.at("resource")!="burn" && row.at("resource")!="halo") ||
@@ -439,6 +469,12 @@ public:
                     available=data.at("charges").at(pool).value(value.at("resource").get<std::string>(),0);
                 if (available<value.at("min")) return false;
             }
+            else if (name=="buffs") {
+                const auto id=value.value("unit","owner")=="target"?action.target:owner.entityId;
+                if (id.empty()) return false;
+                const int count=Status::Count(Status::View(w,id,value,owner.entityId),value.value("countLayers",false));
+                if (count<value.value("min",1) || count>value.value("max",2147483647)) return false;
+            }
             else if (name=="status")
             {
                 const auto& unit=value.value("unit","owner")=="target"?action.target:owner.entityId;
@@ -509,6 +545,198 @@ public:
             else throw std::runtime_error("UNKNOWN_RULE_CONDITION");
         }
         return true;
+    }
+
+    void AddDefinition(Context ctx,const Action& grant,const EntityRuntime& owner,const EntityRuntime& target,
+                       const Json& row,int id,double power) const {
+        auto spec=definitions_.at(std::to_string(id));
+        spec["definitionId"]=id;
+        spec["snapshotAttack"]=stat?stat(ctx.world,owner,"attack"):power;
+        if (row.contains("turns")) spec["turns"]=row.at("turns");
+        if (row.contains("rate")) spec["buffRate"]=row.at("rate");
+        if (row.contains("params")) spec["params"]=row.at("params");
+        if (spec.contains("script") && !spec.contains("program")) throw std::runtime_error("MISSING_BUFF_PROGRAM");
+        Buffs::Apply(ctx,grant,target,spec);
+    }
+
+    void SelectBuffs(Context ctx,const Action& grant,EntityRuntime& owner,EntityRuntime& target,
+                     const Json& row,const std::string& op,double power) const {
+        auto& w=ctx.world;
+        auto& d=w.mechanics;
+        const auto& to=target.entityId;
+        const auto selected=Status::View(w,to,row,owner.entityId);
+        int limit=row.value("limit",2147483647);
+        for (const auto& m:selected) {
+            if (limit<=0) break;
+            const auto native=m.value("native","");
+            const bool settle=op=="settleBuffs";
+            const bool remove=!settle || row.value("consume",false);
+            if (remove && op!="copyBuffs" && !m.value("dispellable",true)) continue;
+            if (op=="copyBuffs") {
+                if (native=="ammo") {
+                    auto copy=d.at("ammo").at(to).at(m.at("ammoType").get<std::string>());
+                    copy["mode"]="load";
+                    Armament::Apply(ctx,grant.actor,owner.entityId,copy);
+                    --limit; continue;
+                }
+                if (native=="sturdy") {
+                    auto& stock=d["sturdy"][owner.entityId];
+                    stock=std::min(1000000,(stock.is_null()?0:stock.get<int>())+m.at("layers").get<int>());
+                    --limit; continue;
+                }
+                if (native=="burn" || native=="halo") {
+                    const int layers=m.at("layers").get<int>();
+                    const double panel=stat?stat(w,owner,"attack"):power;
+                    const int added=LayeredDot::Apply(w,grant,owner,panel,layers,native=="halo");
+                    if (added>=0 && Enabled(d,Glow::Id)) Glow::Observe(w,owner,owner,layers);
+                    --limit; continue;
+                }
+                if (m.value("shield",false)) {
+                    Shields::Grant(ctx,grant,owner,m.at("id").get<int>(),m.at("buffGroup").get<int>(),
+                        m.at("left").get<int>(),m.at("value").get<double>(),1e100,m.at("modifiers").value("reduction",0.0),"replace");
+                    --limit; continue;
+                }
+                if (!m.contains("definitionId")) {
+                    if (!m.contains("buffGroup") || !m.contains("modifiers")) continue;
+                    auto copy=m;
+                    copy["group"]=m.at("buffGroup");
+                    copy["turns"]=m.at("left");
+                    Buffs::Apply(ctx,grant,owner,copy);
+                    --limit; continue;
+                }
+                Json patch={{"turns",m.at("left")}};
+                if (m.contains("buffRate")) patch["rate"]=m.at("buffRate");
+                if (m.contains("params")) patch["params"]=m.at("params");
+                AddDefinition(ctx,grant,owner,owner,patch,m.at("definitionId").get<int>(),power);
+                --limit;
+                continue;
+            }
+            if (settle) {
+                if (!m.contains("definitionId") && !m.contains("poison") && native!="burn" && native!="halo") continue;
+                d["effectQueue"].push_back({{"settleMark",m},{"factor",row.value("factor",1.0)},
+                    {"trigger",owner.entityId},{"triggerSkill",grant.skill}});
+            }
+            --limit;
+            if (!remove) continue;
+            if (native=="ammo") d.at("ammo").at(to).erase(m.at("ammoType").get<std::string>());
+            else if (native=="sturdy") d.at("sturdy")[to]=0;
+            else if (native=="burn" || native=="halo") {
+                auto& pool=d.at(native).at(to);
+                const auto remaining=pool.at("layers").get<int>()-m.at("layers").get<int>();
+                auto batches=pool.contains("sources")?pool.at("sources"):Json::array({pool});
+                const auto match=std::find_if(batches.begin(),batches.end(),[&](const Json& b){
+                    return b.at("source")==m.at("source") && b.at("layers")==m.at("layers") && b.value("skill",0)==m.value("skill",0);
+                });
+                if (match==batches.end()) continue;
+                batches.erase(match);
+                if (batches.empty()) d.at(native).erase(to);
+                else {pool=batches.front(); pool["layers"]=remaining;pool["sources"]=batches;}
+            } else {
+                if (!m.contains("instance")) continue;
+                auto& marks=d.at("timed");
+                auto it=std::find_if(marks.begin(),marks.end(),[&](const Json& current){
+                    return current.contains("instance") && current.at("instance")==m.at("instance");
+                });
+                if (it==marks.end()) continue;
+                marks.erase(it);
+                if (m.value("shield",false)) Shields::Absorb(w,target,0);
+            }
+            ctx.events.push_back({{"type",op=="removeBuffs"?"dispelled":"consumed"},{"mark",m},{"target",to},{"source",owner.entityId}});
+            if (op=="convertBuffs") AddDefinition(ctx,grant,owner,target,row,row.at("into").get<int>(),power);
+        }
+    }
+
+    void NotifyOne(Context ctx,const Json& mark,const std::string& signal,const Json& event,double factor=1) const {
+        if (!mark.contains("definitionId")) return;
+        const auto key=std::to_string(mark.at("definitionId").get<int>());
+        if (!definitions_.contains(key)) return;
+        auto& spec=definitions_.at(key);
+        auto& w=ctx.world;
+        const auto target=mark.at("target").get<std::string>();
+        const auto source=mark.at("source").get<std::string>();
+        const auto instance=std::to_string(mark.at("instance").get<std::int64_t>());
+        auto& actor=Unit(w,source);
+        const Action origin{source,mark.at("sourceSkill").get<std::int64_t>(),target};
+        Json actions=Json::array();
+        for (const auto& rule:spec.value("effects",Json::array())) {
+            const auto trigger=rule.at("trigger").get<std::string>();
+            if (trigger==signal || (signal=="settle" && trigger!="settle" && rule.value("settle",rule.value("periodic",false)))) actions.push_back(rule);
+        }
+        const bool scripted=spec.contains("program") && spec.at("program").contains("signals");
+        auto& data=w.mechanics;
+        Json nextState;
+        try {
+            if (scripted) {
+                auto& program=spec.at("program");
+                const auto& signals=program.at("signals");
+                if (std::find(signals.begin(),signals.end(),signal)!=signals.end()) {
+                    packages::Materialize(program);
+                    const Json state=data.contains("buffState")?data.at("buffState").value(instance,Json::object()):Json::object();
+                    const Json input={{"signal",signal},{"owner",target},{"source",source},{"buff",mark},{"event",event},
+                        {"round",w.battle.round},{"factor",factor},{"buffs",Status::View(w,target)}};
+                    const auto reply=packages::Execute(program,input,state);
+                    if (reply.contains("state")) {
+                        nextState=reply.at("state");
+                        if (!nextState.is_object() || nextState.dump().size()>16384) throw std::runtime_error("INVALID_BUFF_STATE");
+                    }
+                    if (reply.contains("ops") && !reply.at("ops").empty()) {
+                        if (!reply.at("ops").is_array() || reply.at("ops").size()>32) throw std::runtime_error("INVALID_BUFF_OPS");
+                        for (const auto& op:reply.at("ops")) actions.push_back(op);
+                    }
+                }
+            }
+            if (!actions.empty()) {
+                Recipes batch;
+                batch.stat=stat;
+                batch.Definitions(definitions_);
+                batch.counterPrefix_="buff/"+instance+"/";
+                for (auto& rule:actions) {
+                    const auto op=rule.at("op").get<std::string>();
+                    static const std::set<std::string> allowed={"damage","heal","hpLoss","stableGenesis","shield","addBuff",
+                        "grant","cleanse","resource","sturdy","burn","halo","poison","removeBuffs","consumeBuffs","adjustDuration","temporary"};
+                    if (!allowed.contains(op) || rule.contains("spend") || rule.contains("passive") || rule.contains("invoke"))
+                        throw std::runtime_error("INVALID_BUFF_OPERATION");
+                    if (!rule.contains("target")) rule["target"]="target";
+                    rule["on"]=signal=="beforeAction"?"beforeAction":"cast";
+                    if (op=="damage" || op=="heal" || op=="hpLoss" || op=="stableGenesis") {
+                        const double rate=mark.value("buffRate",rule.value("rate",1.0))*factor;
+                        double flat=rule.value("flat",0.0)*factor;
+                        if (rule.value("snapshot",false)) {
+                            flat+=mark.at("snapshotAttack").get<double>()*rate;
+                            rule.erase("basis"); rule.erase("formula");rule["rate"]=0;
+                        } else rule["rate"]=rate;
+                        rule["flat"]=flat;
+                        if (op=="damage" && rule.value("periodic",false)) {
+                            rule["periodicInstance"]=mark.at("instance");
+                            rule["automatic"]=signal!="settle";
+                        }
+                    }
+                }
+                batch.Bind(actor.characterId,actions,{});
+                const auto run=signal=="beforeAction"?"beforeAction":"cast";
+                const double panel=stat?stat(w,actor,"attack"):0;
+                World trial=w;
+                Events ignored;
+                batch.Run(run,{trial,ignored},Unit(trial,source),origin,panel);
+                batch.Run(run,ctx,actor,origin,panel);
+            }
+            if (!nextState.is_null()) data["buffState"][instance]=nextState;
+        } catch (const std::exception& e) {
+            ctx.events.push_back({{"type","buffError"},{"instance",mark.at("instance")},{"signal",signal},{"reason",e.what()}});
+        }
+        if (signal=="remove" && data.contains("buffState")) data.at("buffState").erase(instance);
+    }
+    void Notify(Context ctx,const std::string& target,const std::string& signal,const Json& event=Json::object()) const {
+        if (definitions_.empty() || !ctx.world.mechanics.contains("timed")) return;
+        Json snapshot=Json::array();
+        for (const auto& m:ctx.world.mechanics.at("timed"))
+            if (m.contains("definitionId") && m.at("target")==target) snapshot.push_back(m);
+        for (const auto& m:snapshot) {
+            const auto& active=ctx.world.mechanics.at("timed");
+            if (std::any_of(active.begin(),active.end(),[&](const Json& item){
+                return item.contains("instance") && item.at("instance")==m.at("instance");
+            })) NotifyOne(ctx,m,signal,event);
+        }
     }
 
     void AmmoEffects(const Json& shot,const std::string& phase,Context ctx,EntityRuntime& owner,const Action& action) const
@@ -615,7 +843,30 @@ public:
             }
             if (!spent && row.value("requireSpend",false)) continue;
             ran=true;
-            const Action grant{id,row.value("passive",action.skill)};
+            const Action grant{id,row.value("sourceSkill",row.value("passive",action.skill))};
+            std::set<std::string> chosen;
+            if (row.contains("rankByBuffs")) {
+                const auto& filter=row.at("rankByBuffs");
+                const auto side=row.at("target").get<std::string>();
+                auto left=filter.at("take").get<std::size_t>();
+                std::map<int,std::vector<std::string>,std::greater<int>> scores;
+                for (const auto& candidate:w.battle.entities) {
+                    if (!Active(candidate) || (side=="enemies" && candidate.team==owner.team) ||
+                        (side=="team" && candidate.team!=owner.team)) continue;
+                    const int score=Status::Count(Status::View(w,candidate.entityId,filter,id),filter.value("countLayers",false));
+                    scores[score].push_back(candidate.entityId);
+                }
+                for (auto& group:scores) {
+                    auto& peers=group.second;
+                    if (peers.size()>left) {
+                        std::shuffle(peers.begin(),peers.end(),w.random);
+                        peers.resize(left);
+                    }
+                    chosen.insert(peers.begin(),peers.end());
+                    left-=peers.size();
+                    if (!left) break;
+                }
+            }
             if (op=="invoke") {
                 Dispatch(row.value("module",""),row.at("method").get<std::string>(),signal,ctx,owner,action,
                     power,chance,outgoing,received,spentKey,damage);
@@ -824,6 +1075,7 @@ public:
             }
             else for (auto& target:w.battle.entities)
             {
+                if (row.contains("rankByBuffs") && !chosen.contains(target.entityId)) continue;
                 const auto side=row.value("target","self");
                 if ((signal=="hit" && side!="selfOnly") || side=="target")
                 {
@@ -835,14 +1087,30 @@ public:
                 if (row.contains("targetFamily") && data.value("damageFamilies",Json::object()).value(target.entityId,0)!=row.at("targetFamily")) continue;
                 const auto& to=target.entityId;
                 if (row.contains("minPoison") || row.contains("maxPoison")) {
-                    const auto count=Poison::Collect(w,to).size();
+                    const auto count=Status::View(w,to,{{"tags",Json::array({"poison"})}}).size();
                     if (count<row.value("minPoison",std::size_t{0}) || count>row.value("maxPoison",std::size_t{100000})) continue;
+                }
+                if (op=="addBuff") {
+                    for (int n=0;n<row.value("applications",1);++n) AddDefinition(ctx,grant,owner,target,row,row.at("buffId").get<int>(),power);
+                    continue;
+                }
+                if (op=="settleBuffs" || op=="removeBuffs" || op=="consumeBuffs" || op=="convertBuffs" || op=="copyBuffs") {
+                    SelectBuffs(ctx,grant,owner,target,row,op,power);
+                    continue;
                 }
                 if (op=="poison") {
                     Poison::Apply(ctx,grant,target,row,stat?stat(w,owner,"attack"):power);
                     continue;
                 }
-                if (op=="convertPoison" || op=="lockPoison" || (op=="settleDot" && row.at("resource")=="poison")) {
+                if (op=="settleDot") {
+                    Json query={{"tags",Json::array({row.at("resource")})},{"mine",row.value("mine",false)},
+                        {"factor",row.at("rate").get<double>()/(row.at("resource")=="poison"?1.0:.04)},
+                        {"consume",row.value("consume",false)}};
+                    if (row.contains("layers")) query["limit"]=row.at("layers");
+                    SelectBuffs(ctx,grant,owner,target,query,"settleBuffs",power);
+                    continue;
+                }
+                if (op=="convertPoison" || op=="lockPoison") {
                     Poison::Select(ctx,grant,target,row);
                     continue;
                 }
@@ -909,7 +1177,7 @@ public:
                 if (op=="adjustDuration" && data.contains("timed")) {
                     std::vector<std::int64_t> matches;
                     for (const auto& m:data.at("timed")) {
-                        if (m.at("target")!=to || !m.contains("instance") || m.value("left",0)<=0 ||
+                        if (!Status::Match(m,row,id) || m.at("target")!=to || !m.contains("instance") || m.value("left",0)<=0 ||
                             (row.contains("instance") && m.at("instance")!=row.at("instance")) ||
                             (row.contains("buffId") && m.at("id")!=row.at("buffId")) ||
                             (row.contains("group") && m.value("buffGroup",0)!=row.at("group")) ||
@@ -943,7 +1211,7 @@ public:
                     stock=std::min(1000000,count+row.at("amount").get<int>());
                     ctx.events.push_back({{"type","sturdy"},{"actor",id},{"target",to},{"total",stock}});
                 }
-                if (op=="stableGenesis" || op=="heal" || op=="damage" || op=="hpLoss" || op=="lifesteal" || op=="settleDot")
+                if (op=="stableGenesis" || op=="heal" || op=="damage" || op=="hpLoss" || op=="lifesteal")
                     data["effectQueue"].push_back({{"owner",id},{"target",to},{"skill",action.skill},{"rule",row},
                         {"lost",damage?damage->hpLoss:0.0}});
                 if (op!="shield") continue;
@@ -1030,11 +1298,12 @@ private:
                 if (damage && action.payload.contains("shields")) context["shields"]=action.payload.at("shields");
                 if (damage && action.payload.contains("segmentId")) context["segmentId"]=action.payload.at("segmentId");
                 context["poisonCounts"]=Json::object();
-                if (data.contains("timed")) for (const auto& mark:data.at("timed")) if (mark.contains("poison")) {
+                if (data.contains("timed")) for (const auto& mark:data.at("timed")) if (Status::Has(mark,"poison")) {
                     auto& counts=context["poisonCounts"];
                     const auto victim=mark.at("target").get<std::string>();
                     counts[victim]=counts.value(victim,0)+1;
                 }
+                context["buffs"]=Status::View(w);
                 context["ammo"]=Armament::Stock(w,owner.entityId);
                 if (data.contains("shot") && data.at("shot").at("actor")==action.actor) context["shot"]=data.at("shot");
                 context["eye"]=data.value("eye",0);
@@ -1093,6 +1362,7 @@ private:
                         throw std::runtime_error("UNKNOWN_PACKAGE_SKILL");
                 }
                 batch.stat=stat;
+                batch.Definitions(definitions_);
                 batch.Bind(owner.characterId,rows,{});
                 // Validate the complete set on a disposable copy before touching the live world.
                 World trial=w;

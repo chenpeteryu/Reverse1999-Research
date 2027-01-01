@@ -6,6 +6,7 @@ namespace re1999::battle::local::mechanics
 {
 struct Armament {
     static void Validate(const Json& r) {
+        Status::Validate(r);
         const auto mode=r.value("mode","load");
         if (mode=="clear") return;
         if (mode=="draw") {

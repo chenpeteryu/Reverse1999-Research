@@ -51,6 +51,46 @@ end
 if ctx.extra then state.follow=true end
 return {state=state}
 """)
+# Standalone definitions are loaded independently of the selected character packages.
+buff=root/"resources/interfaces/buffs/buff_99131"
+buff.mkdir(parents=True)
+(buff/"definition.json").write_text(json.dumps({
+    "format":"buff-v1","id":99131,"group":99131,"turns":5,"negative":False,"modifiers":{},
+    "tags":["probe","custom"],"stacking":"independent","script":"logic.lua","signals":["apply","settle"],
+    "effects":[{"trigger":"settle","op":"resource","resource":"buffSettled","amount":1,"cap":10}]
+}),encoding="utf8")
+(buff/"logic.lua").write_text("""
+state.calls=(state.calls or 0)+1
+if ctx.signal=="settle" and ctx.factor==1.25 then state.factor=ctx.factor end
+return {state=state}
+""",encoding="utf8")
+config["rules"].extend([
+    {"on":"entry","op":"addBuff","buffId":99131,"applications":2},
+    {"on":"entry","op":"settleBuffs","tags":["probe","custom"],"excludeTags":["negative"],"factor":1.25},
+    {"on":"entry","op":"resource","resource":"buffMatched","amount":1,"cap":2,
+     "when":{"buffs":{"anyTags":["probe","missing"],"min":2,"max":2}}}
+])
+toxin=buff.parent/"buff_99132"
+toxin.mkdir()
+(toxin/"definition.json").write_text(json.dumps({
+    "format":"buff-v1","id":99132,"group":99132,"turns":3,"negative":True,"category":"ailment",
+    "tags":["poison","dot","genesis"],"stacking":"independent","modifiers":{},
+    "script":"logic.lua","signals":["afterDamage"],
+    "effects":[{"trigger":"roundEnd","op":"damage","periodic":True,"flat":8,"rate":0}]
+}),encoding="utf8")
+(toxin/"logic.lua").write_text("""
+local e=ctx.event
+if e.dot and e.dot.instance==ctx.buff.instance then
+    state.ticks=(state.ticks or 0)+1
+    state.rate=e.calculation.rate
+    state.base=e.calculation.attack
+end
+return {state=state}
+""",encoding="utf8")
+config["rules"].extend([
+    {"on":"entry","op":"addBuff","target":"enemies","buffId":99132},
+    {"on":"entry","op":"settleDot","target":"enemies","resource":"poison","rate":1.5}
+])
 config["script"]="logic.lua"
 config["rules"].extend([{"on":"entry","op":"provider","passive":30660141,"mode":name}
                          for name in ("ext_curve","ext_blocked","ext_off","ext_cycle1","ext_fault","ext_wrong")])
@@ -105,6 +145,13 @@ def run(n=0):
         state=lambda:js("__re1999Test.getLocalState()")
         before=state()
         m=before["mechanics"]
+        probes=[v for v in m["timed"] if v["id"]==99131]
+        assert len(probes)==2 and len({v["instance"] for v in probes})==2
+        assert all(m["buffState"][str(v["instance"])]=={"calls":2,"factor":1.25} for v in probes),m.get("buffState")
+        assert m["charges"]["ally-1"]["buffMatched"]==1 and m["charges"]["ally-1"]["buffSettled"]==2
+        toxins=[v for v in m["timed"] if v["id"]==99132]
+        assert toxins and all(m["buffState"][str(v["instance"])]["base"]==12 for v in toxins)
+        print("buff registry, multi-tag selectors, legacy poison settlement and isolated Lua state passed",flush=True)
         shields={item["id"]:item["value"] for item in m["timed"] if item.get("shield")}
         assert shields[88113]>0 and shields[88114]==2*shields[88113],shields
         if n==2:
@@ -167,6 +214,10 @@ end
         click("#btn-battle-submit:enabled")
         wait("__re1999Test.getLocalState().battle.round===2 && __re1999Test.getState().localPhase==='select'")
         assert "extraSelection" not in state()["mechanics"]
+        m=state()["mechanics"]
+        assert all(m["buffState"][str(v["instance"])]["ticks"]==2 and
+                   m["buffState"][str(v["instance"])]["base"]==8 for v in toxins)
+        print("automatic tagged DOT settled once after manual trigger",flush=True)
         print("resumed original enemy queue and reached round two",flush=True)
     finally:
         if proc.poll() is None:
@@ -202,7 +253,9 @@ for attempt in range(40):
     try:
         shutil.rmtree(root)
         break
-    except PermissionError:
+    except (PermissionError, FileNotFoundError):
+        if not root.exists():
+            break
         if attempt==39:
             raise
         time.sleep(.5)

@@ -362,6 +362,7 @@ public:
     StageRules(const WorldBuildResult& built, const ContentCatalog& content)
         : LocalRulesBase(built.cards)
     {
+        recipes_.Definitions(content.buffDefinitions);
         recipes_.Shared(content.sharedRules);
         recipes_.stat=[this](const World& world,const EntityRuntime& unit,const char* key) {
             return Effects(world,unit.entityId).Stat(units_.at(unit.characterId).stats,key);
@@ -708,11 +709,24 @@ public:
                     ev["resource"]="power";
                 }
                 const auto kind=ev.value("type","");
+                if (kind=="hpLoss" || kind=="healing" || kind=="damage") {
+                    const auto holder=ev.at(kind=="hpLoss"?"target":"recipient").get<std::string>();
+                    recipes_.Notify({w,events},holder,kind=="hpLoss"?"hpLoss":kind=="healing"?"receivedHeal":"afterDamage",ev);
+                }
                 if (ev.contains("mark") && ev.at("mark").contains("target")) {
                     const auto& mark=ev.at("mark");
                     auto& u=Unit(w,mark.at("target").get<std::string>());
                     Action trigger{u.entityId,0,u.entityId,false,{{"eventBuff",mark.value("id",0)},
                         {"eventFeatures",mark.value("featureIds",Json::array())},{"eventTypeId",mark.value("typeId",Json())},{"origin",kind}}};
+                    if (mark.contains("definitionId")) {
+                        if (kind=="status") recipes_.NotifyOne({w,events},mark,"apply",ev);
+                        if (kind=="refreshed") recipes_.NotifyOne({w,events},mark,"refresh",ev);
+                        if (kind=="buffTriggered") recipes_.NotifyOne({w,events},mark,"stackChanged",ev);
+                        if (kind=="expired" || kind=="consumed" || kind=="dispelled" || kind=="replaced") {
+                            if (kind!="replaced") recipes_.NotifyOne({w,events},mark,kind=="expired"?"expire":kind=="consumed"?"consume":"dispel",ev);
+                            recipes_.NotifyOne({w,events},mark,"remove",ev);
+                        }
+                    }
                     if (kind=="status") recipes_.Run("buffAdded",{w,events},u,trigger);
                     if (kind=="refreshed") recipes_.Run("buffRefreshed",{w,events},u,trigger);
                     if (kind=="dispelled") recipes_.Run("buffDispelled",{w,events},u,trigger);
@@ -780,9 +794,19 @@ public:
             }
             const Json item=d.at("effectQueue").front();
             d.at("effectQueue").erase(0);
-            if (item.contains("poisonBatch")) {
-                TickPoison(w,events,item.at("poisonBatch"),item.at("factor").get<double>(),
-                           item.at("trigger").get<std::string>(),item.at("triggerSkill").get<std::int64_t>());
+            if (item.contains("settleMark")) {
+                const auto& m=item.at("settleMark");
+                const auto factor=item.at("factor").get<double>();
+                const auto native=m.value("native","");
+                const auto to=m.at("target").get<std::string>();
+                if (m.contains("poison"))
+                    TickPoison(w,events,Json::array({m}),factor,item.at("trigger").get<std::string>(),item.at("triggerSkill").get<std::int64_t>());
+                else if (native=="burn" || native=="halo") {
+                    const auto from=m.at("source").get<std::string>();
+                    const auto panel=native=="halo"?m.at("attack").get<double>():recipes_.stat(w,Unit(w,to),"attack");
+                    Deal(w,events,{from,m.value("skill",0),to},Periodic(w,from,to,panel,.04*factor*m.at("layers").get<int>()),
+                         "genesis","periodic",false,false,false);
+                } else recipes_.NotifyOne({w,events},m,"settle",item,factor);
                 continue;
             }
             const auto& row=item.at("rule");
@@ -831,6 +855,10 @@ public:
                 target.currentHp=static_cast<std::int64_t>(std::floor(hp-loss));
                 target.dead=hp<=loss;
                 events.push_back({{"type","hpLoss"},{"skill",item.at("skill")},{"source",from},{"target",to},{"amount",loss}});
+            } else if (op=="damage" && row.contains("periodicInstance")) {
+                Action periodic{from,item.at("skill").get<int>(),to};
+                periodic.payload["dot"]={{"resource","buff"},{"instance",row.at("periodicInstance")},{"automatic",row.at("automatic")}};
+                Deal(w,events,periodic,Periodic(w,from,to,amount,1),"genesis","periodic",false,false,false);
             } else if (op=="damage") {
                 Hit hit;
                 hit.attack=amount;
@@ -838,11 +866,7 @@ public:
                 hit.finalFactor=d.value("additionalScale",1.0)*row.value("factor",1.0);
                 hit.genesisBonus=out.Get("genesis")-Effects(w,to).Get("genesisReduction");
                 Deal(w,events,{from,row.value("sourceSkill",item.at("skill").get<int>()),to},hit,"genesis","extra",false,false,false);
-            } else {
-                const auto key=row.at("resource").get<std::string>();
-                if ((key!="burn" && key!="halo") || !d.contains(key) || !d.at(key).contains(to)) continue;
-                TickLayers(w,events,target,key,row.at("rate").get<double>(),row.value("consume",false)?0:-1);
-            }
+            } else throw std::runtime_error("UNKNOWN_QUEUED_EFFECT");
         }
     }
 
@@ -855,12 +879,16 @@ public:
         SyncGauge(w);
         tuning::Gain(data.at("tuning"),0,0,0,true);
         mechanics::StartTeam(w,events,passive_);
+        const auto existing=data.value("nextBuffInstance",0LL);
+        // Let the last live turn reach the callback before its duration expires.
+        for (const auto& u:b.entities) if (Active(u)) recipes_.Notify({w,events},u.entityId,"roundStart");
         // Snapshot order is insertion order. Check the turn limit in Session before ticking.
         if (!data.contains("timed")) data["timed"] = Json::array();
         auto& timed = data.at("timed");
         Json keep = Json::array();
         for (auto mark : timed)
         {
+            if (mark.value("instance",0LL)>existing) { keep.push_back(mark); continue; }
             if (mark.at("id")==5022)
             {
                 std::vector<CardState*> choices;
@@ -1170,6 +1198,7 @@ public:
         auto& actor=Unit(w,strike.actor);
         auto& target=Unit(w,strike.target);
         const double hp=Hp(w,target);
+        recipes_.Notify({w,events},target.entityId,"beforeDamage",{{"skill",strike.skill},{"source",strike.actor},{"category",category},{"kind",kind}});
         const double amount=hit.Calculate();
         Json shieldHits=Json::array();
         if (amount>0 && w.mechanics.contains("timed"))
@@ -1567,6 +1596,7 @@ public:
         }
         Drain(w,events,signalStart);
         const auto afterStart=events.size();
+        recipes_.Notify({w,events},a.actor,"afterAction",{{"skill",a.skill},{"target",a.target}});
         recipes_.Run("afterAction",{w,events},actor,a);
         for (auto& peer:w.battle.entities)
             if (peer.team==actor.team && peer.entityId!=actor.entityId && Active(peer))
@@ -1590,6 +1620,7 @@ public:
         w.mechanics.erase("hitScale");
         const auto start=events.size();
         auto& actor=Unit(w,action.actor);
+        recipes_.Notify({w,events},actor.entityId,"beforeAction",{{"skill",action.skill},{"target",action.target}});
         recipes_.Run("beforeAction",{w,events},actor,action);
         for (auto& peer:w.battle.entities)
             if (Active(peer) && peer.team==actor.team && peer.entityId!=actor.entityId)
@@ -1602,6 +1633,7 @@ public:
     {
         const auto start=events.size();
         const Action death{lost.entityId,0,lost.entityId};
+        recipes_.Notify({w,events},lost.entityId,"death");
         recipes_.Run("death",{w,events},lost,death);
         for (auto& other:w.battle.entities)
             if (Active(other)) recipes_.Run(other.team==lost.team?"allyDeath":"enemyDeath",{w,events},other,death);
@@ -1632,6 +1664,7 @@ public:
         for (auto& u:w.battle.entities) if (Active(u))
             recipes_.Run("roundEnd",{w,events},u,{u.entityId,0});
         auto& d=w.mechanics;
+        for (const auto& u:w.battle.entities) if (Active(u)) recipes_.Notify({w,events},u.entityId,"roundEnd");
         const auto poisons=mechanics::Poison::Collect(w,"");
         TickPoison(w,events,poisons,1);
         for (const auto key:{"burn","halo"})
