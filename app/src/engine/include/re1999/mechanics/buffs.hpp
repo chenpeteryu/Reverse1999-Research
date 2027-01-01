@@ -31,10 +31,16 @@ struct BuffTable
 
     static bool Valid(const Json& row)
     {
+        if (row.contains("layerPolicy")) {
+            const auto& policy=row.at("layerPolicy");
+            if (!policy.is_object() || (policy.value("resource","")!="burn" && policy.value("resource","")!="halo")) return false;
+            for (const auto* flag:{"immune","preserve","protected"}) if (policy.contains(flag) && !policy.at(flag).is_boolean()) return false;
+            if (policy.contains("bonus") && (!policy.at("bonus").is_number_integer() || policy.at("bonus")<0 || policy.at("bonus")>970)) return false;
+        }
         if (row.contains("tags")) Status::Validate(row);
         if (row.contains("definitionId") || row.contains("poison")) return false; // Internal instance data only.
         if (!row.is_object() || !row.contains("modifiers") || !row.at("modifiers").is_object() ||
-            (row.at("modifiers").empty() && !row.contains("tags") && !row.contains("immuneCategories") && !row.contains("roundHeal") && !row.contains("onHitGenesis") && !row.contains("featureTypes") && !row.contains("featureIds") &&
+            (row.at("modifiers").empty() && !row.contains("layerPolicy") && !row.contains("tags") && !row.contains("immuneCategories") && !row.contains("roundHeal") && !row.contains("onHitGenesis") && !row.contains("featureTypes") && !row.contains("featureIds") &&
              !row.contains("typeId") && !row.contains("rebound"))) return false;
         if (row.contains("clock") && row.at("clock")!="round" && row.at("clock")!="manual" && row.at("clock")!="event") return false;
         if (row.value("clock","round")=="event" && !row.contains("timers")) return false;
@@ -375,7 +381,7 @@ struct Buffs
             {"category",category},{"dispellable",row.value("dispellable",true)},
             {"featureIds",row.value("featureIds",Json::array())},{"featureTypes",row.value("featureTypes",Json::array())},{"typeId",row.value("typeId",Json())},{"rebound",row.value("rebound",0.0)},
             {"negative",negative},{"modifiers",row.at("modifiers")}});
-        for (const auto* key:{"definitionId","params","refreshDuration","iconId","description","snapshotAttack","buffRate","tags","poison","clock","timers","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
+        for (const auto* key:{"layerPolicy","definitionId","params","refreshDuration","iconId","description","snapshotAttack","buffRate","tags","poison","clock","timers","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
             if (row.contains(key)) marks.back()[key]=row.at(key);
         Status::Describe(marks.back());
         marks.back()["sourceSkill"]=action.skill;

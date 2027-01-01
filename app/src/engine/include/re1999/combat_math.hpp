@@ -11,6 +11,7 @@ struct Hit
     bool genesis = false;
     double genesisBonus = 0;
     double finalFactor=1, periodicFactor=1;
+    bool useGenesisPower=false;
     double Calculate() const;
     Json Trace() const;
 };

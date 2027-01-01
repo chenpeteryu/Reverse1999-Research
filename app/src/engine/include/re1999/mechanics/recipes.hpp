@@ -188,7 +188,7 @@ public:
         static const std::set<std::string> signals={"receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","activeLoss","beforeSelect","choiceConfirmed","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction"};
         static const std::set<std::string> ops={"buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
-            "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","editHand","replay","choice","burn"};
+            "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
         for (const auto& row:rows)
         {
             if (row.contains("passive") && !passives.contains(row.at("passive").get<int>())) continue;
@@ -350,6 +350,14 @@ public:
             if (op=="resource" && row.value("target","")=="otherAllies" &&
                 (row.at("resource")!="gauge" || row.at("amount")<1 || row.at("amount")>1000))
                 throw std::runtime_error("INVALID_ALLY_GAUGE");
+            if (row.contains("chancePermille") && (op!="react" || !row.at("chancePermille").is_number_integer() ||
+                row.at("chancePermille")<0 || row.at("chancePermille")>1000)) throw std::runtime_error("INVALID_REACT_CHANCE");
+            if (row.contains("targetGroup") && (op!="react" || !row.at("targetGroup").is_number_integer() ||
+                row.at("targetGroup")<1 || row.at("targetGroup")>2147483647)) throw std::runtime_error("INVALID_TARGET_GROUP");
+            if (op=="hitPower" && (row.at("on")!="beforeHit" || !row.at("amount").is_number() ||
+                !std::isfinite(row.at("amount").get<double>()))) throw std::runtime_error("INVALID_HIT_POWER");
+            if (op=="fieldDuration" && (row.at("on")!="afterAction" || !row.at("turns").is_number_integer() ||
+                row.at("turns")<1 || row.at("turns")>1000)) throw std::runtime_error("INVALID_FIELD_DURATION");
             if (op=="ammo") Armament::Validate(row);
             if (op=="bloodGain" && (!row.at("amount").is_number_integer() || row.at("amount")<1 || row.at("amount")>10000))
                 throw std::runtime_error("INVALID_BLOOD_GAIN");
@@ -633,6 +641,7 @@ public:
             const auto native=m.value("native","");
             const bool settle=op=="settleBuffs";
             const bool remove=!settle || row.value("consume",false);
+            if (op=="removeBuffs" && (native=="burn" || native=="halo") && LayeredDot::Rules(w,to,native).protectedLayers) continue;
             if (remove && op!="copyBuffs" && !m.value("dispellable",true)) continue;
             if (op=="copyBuffs") {
                 if (native=="ammo") {
@@ -885,6 +894,10 @@ public:
                 if (!data.contains("charges") || !data.at("charges").contains(id) ||
                     data.at("charges").at(id).value(row.at("spend").get<std::string>(),0)<=0) continue;
             }
+            if (op=="react" && row.contains("chancePermille")) {
+                const int odds=row.at("chancePermille").get<int>();
+                if (!odds || (odds<1000 && std::uniform_int_distribution<int>(0,999)(w.random)>=odds)) continue;
+            }
             if (row.contains("perRound"))
             {
                 const auto bucket=row.value("counterKey",row.contains("counter") && row.at("counter").is_string()?row.at("counter").get<std::string>():key);
@@ -981,16 +994,20 @@ public:
                         if (!Active(peer) || peer.team!=owner.team || peer.entityId==id ||
                             (data.contains("alternateGauge") && data.at("alternateGauge").contains(peer.entityId))) continue;
                         if (Moxie::Blocked(w,peer)) continue;
-                        const auto beforeGrant=peer.exPoint;
-                        const int limit=data.at("moxieLimits").at(peer.entityId).get<int>();
+                        auto& payee=Moxie::Receiver(w,peer);
+                        if (Moxie::Blocked(w,payee)) continue;
+                        const auto beforeGrant=payee.exPoint;
+                        const int limit=data.at("moxieLimits").at(payee.entityId).get<int>();
                         for (int n=0;n<delta;++n) Moxie::Gain(w,peer,limit);
-                        ctx.events.push_back({{"type","resourceChanged"},{"actor",peer.entityId},{"resource","gauge"},
-                            {"source",id},{"before",beforeGrant},{"after",peer.exPoint},{"reason","grant"},
+                        ctx.events.push_back({{"type","resourceChanged"},{"actor",payee.entityId},{"resource","gauge"},
+                            {"source",id},{"before",beforeGrant},{"after",payee.exPoint},{"reason","grant"},
                             {"overflow",std::max<std::int64_t>(0,beforeGrant+delta-limit)}});
                     }
                     continue;
                 }
-                auto& recipient=row.value("target","self")=="target" && !action.target.empty()?Unit(w,action.target):owner;
+                auto& original=row.value("target","self")=="target" && !action.target.empty()?Unit(w,action.target):owner;
+                if (key=="gauge" && delta>0 && Moxie::Blocked(w,original)) continue;
+                auto& recipient=key=="gauge" && delta>0?Moxie::Receiver(w,original):original;
                 const auto& recipientId=recipient.entityId;
                 if (key=="power") { ChangeEureka(w,recipient,delta,ctx.events,"rule"); continue; }
                 if (key=="gauge" && delta>0 && Moxie::Blocked(w,recipient)) continue;
@@ -1003,6 +1020,12 @@ public:
                 if (requested<0 && !row.value("upTo",false)) continue;
                 const int after=static_cast<int>(std::clamp<std::int64_t>(requested,0,cap));
                 if (delta<0 && before==after) continue;
+                if (key=="gauge" && &original!=&recipient && requested>cap && data.contains("bankLimit") &&
+                    data.at("bankLimit").contains(recipientId)) {
+                    auto& overflow=data["bank"][recipientId];
+                    overflow=std::min<std::int64_t>(data.at("bankLimit").at(recipientId).get<int>(),
+                        (overflow.is_null()?0:overflow.get<int>())+requested-cap);
+                }
                 if (key=="gauge") recipient.exPoint=after;
                 else bank[key]=after;
                 ctx.events.push_back({{"type","resourceChanged"},{"actor",recipientId},{"pool",pool},{"resource",key},
@@ -1045,6 +1068,9 @@ public:
                 ctx.events.push_back({{"type","objectAdded"},{"actor",id},{"resource",key},{"kind",op}});
             }
             else if (op=="directUse" || op=="react") {
+                const bool finish=row.value("contractFinish",false);
+                if (finish && (signal!="allyAction" || action.payload.value("contractSource","")!=id ||
+                    !Moxie::Linked(w,action.actor))) continue;
                 const auto repeat=row.value("times",1);
                 if (repeat<1 || repeat>64 || w.reactions.size()+repeat>64) throw std::runtime_error("ACTION_CHAIN_LIMIT");
                 for (int n=0;n<repeat;++n)
@@ -1052,9 +1078,58 @@ public:
                     w.reactions.push_back({id,row.at("cast").get<int>(),row.value("counterTarget",false)?action.actor:row.value("sameTarget",false)?action.target:"",
                     row.value("ultimate",false),{{"extraAction",true},{"autoTarget",true},{"origin",row.value("origin",op=="react"?"followUp":"direct")},
                         {"source",key},{"fee",row.value("fee","")},{"feeAmount",row.value("feeAmount",1)},
-                        {"priority",row.value("priority","")},{"layerKey",row.value("layerKey","")},{"buffId",row.value("buffId",0)},{"priorityMark",row.value("priorityMark",0)}}});
+                        {"contractFinish",finish},{"targetGroup",row.value("targetGroup",0)},{"priority",row.value("priority","")},{"layerKey",row.value("layerKey","")},{"buffId",row.value("buffId",0)},{"priorityMark",row.value("priorityMark",0)}}});
                     ctx.events.push_back({{"type","actionQueued"},{"actor",id},{"skill",row.at("cast")},{"extra",true}});
                 }
+            }
+            else if (op=="passBuff") {
+                if (signal!="exit" && signal!="death") throw std::runtime_error("INVALID_PASS_PHASE");
+                const auto recipient=row.value("recipient","");
+                std::string best;
+                double top=-1;
+                for (const auto& u:w.battle.entities) {
+                    if (u.team!=owner.team || !Active(u) || u.entityId==id || (!recipient.empty() && u.entityId!=recipient)) continue;
+                    const double value=stat(w,u,"attack");
+                    if (value>top) { top=value; best=u.entityId; }
+                }
+                if (best.empty() || !data.contains("timed")) continue;
+                const int group=row.at("group").get<int>();
+                if (group<=0) throw std::runtime_error("INVALID_PASS_GROUP");
+                for (auto& m:data.at("timed")) if (m.at("target")==id && m.value("buffGroup",0)==group) {
+                    m["target"]=best;
+                    ctx.events.push_back({{"type","buffPassed"},{"from",id},{"target",best},{"mark",m}});
+                }
+            }
+            else if (op=="contract") {
+                if (signal!="choiceConfirmed" || action.target.empty() || action.target==id ||
+                    !Active(owner) || !Active(Unit(w,action.target)) || Unit(w,action.target).team!=owner.team ||
+                    Moxie::Linked(w,id) || Moxie::Linked(w,action.target)) throw std::runtime_error("INVALID_CONTRACT");
+                data["contracts"][action.target]=id;
+                ctx.events.push_back({{"type","contract"},{"actor",id},{"target",action.target}});
+            }
+            else if (op=="endContract") {
+                if (data.contains("contracts")) {
+                    auto& links=data.at("contracts");
+                    for (auto it=links.begin();it!=links.end();)
+                        if (it.key()==id || it.value()==id) it=links.erase(it);else ++it;
+                }
+            }
+            else if (op=="contractRitual") {
+                if (signal!="roundStart" || !Moxie::Linked(w,id) || !data.at("contracts").contains(id)) continue;
+                const auto& list=data.at("ritualIds").at(id);
+                if (list.empty()) continue;
+                const int skill=row.value("ritual",list.at(0).get<int>());
+                if (std::find(list.begin(),list.end(),skill)==list.end()) throw std::runtime_error("INVALID_CONTRACT_RITUAL");
+                const bool special=data.contains("alternateGauge") && data.at("alternateGauge").contains(id);
+                const auto costMode=row.value("specialCost","skip");
+                if (special && costMode=="skip") continue;
+                if (special && costMode!="pay" && costMode!="waive") throw std::runtime_error("INVALID_SPECIAL_COST");
+                if (data.contains("contractRound") && data.at("contractRound").value(id,-1)==w.battle.round) continue;
+                if (w.reactions.size()>=64) throw std::runtime_error("ACTION_CHAIN_LIMIT");
+                data["contractRound"][id]=w.battle.round;
+                w.reactions.push_back({id,skill,"",true,{{"extraAction",true},{"autoTarget",true},{"origin","contract"},
+                    {"contractSource",data.at("contracts").at(id)},{"waiveCost",!special || costMode=="waive"}}});
+                ctx.events.push_back({{"type","actionQueued"},{"actor",id},{"skill",skill},{"extra",true}});
             }
             else if (op=="choice") {
                 const auto choiceKey=id+"/"+row.at("key").get<std::string>();
@@ -1152,6 +1227,14 @@ public:
                 const auto part=row.value("part","primary");
                 if (part!="additional") data["hitBasis"][id]["primary"]=row;
                 if (part!="primary") data["hitBasis"][id]["additional"]=row;
+            }
+            else if (op=="hitPower") data["hitPower"]=data.value("hitPower",0.0)+row.at("amount").get<double>();
+            else if (op=="fieldDuration") {
+                if (data.contains("circle") && data.at("circle").at("source")==id &&
+                    action.payload.value("placedCircle",0)==data.at("circle").at("id")) {
+                    data["circle"]["left"]=row.at("turns");
+                    ctx.events.push_back({{"type","fieldDuration"},{"field",data.at("circle")}});
+                }
             }
             else if (op=="modifyHit") {
                 const auto part=row.value("part","primary");
@@ -1345,7 +1428,20 @@ public:
                         for (const auto& [field,value]:frozen.items()) mark["modifiers"][field]=value;
                         mark["renewSnapshot"]=true;
                     }
+                    const bool transfer=row.value("transferAttack",false);
+                    if (transfer && (!stat || mark.value("stacking","replace")!="replace" || !mark.value("negative",false)))
+                        throw std::runtime_error("INVALID_ATTACK_TRANSFER");
+                    const auto last=data.value("nextBuffInstance",0LL);
                     Buffs::Apply(ctx,grant,target,mark);
+                    if (transfer && data.value("nextBuffInstance",0LL)>last) {
+                        auto& applied=data.at("timed").back();
+                        const auto mods=applied.at("modifiers");
+                        const double after=stat(w,target,"attack");
+                        applied["modifiers"]=Json::object();
+                        const double before=stat(w,target,"attack");
+                        applied["modifiers"]=mods;
+                        applied["transferredAttack"]=std::max(0.0,before-after);
+                    }
                     Buffs::SyncHealth(w);
                 }
                 if (op=="stripShield") {
@@ -1475,13 +1571,17 @@ private:
                     {"critical",damage->critical},{"kind",damage->kind},{"category",damage->category}};
                 for (const auto& u:w.battle.entities)
                     context["units"].push_back({{"id",u.entityId},{"team",u.team},{"position",u.position},{"active",Active(u)},
+                        {"variants",data.contains("portraySkills") && data.at("portraySkills").contains(u.characterId)?
+                            data.at("portraySkills").at(u.characterId).value("variants",Json::object()):Json::object()},
+                        {"career",u.career},{"rituals",data.contains("ritualIds")?data.at("ritualIds").value(u.entityId,Json::array()):Json::array()},
+                        {"attack",stat?stat(w,u,"attack"):0},{"defense",stat?stat(w,u,"defense"):0},{"mdefense",stat?stat(w,u,"mdefense"):0},
                         {"damageFamily",data.value("damageFamilies",Json::object()).value(u.entityId,0)},
                         {"burn",data.contains("burn") && data.at("burn").contains(u.entityId)?data.at("burn").at(u.entityId).value("layers",0):0},
                         {"halo",data.contains("halo") && data.at("halo").contains(u.entityId)?data.at("halo").at(u.entityId).value("layers",0):0},
                         {"hp",u.currentHp},{"maxHp",u.maxHp},{"shield",u.shieldValue},{"gauge",u.exPoint},{"power",Eureka(u)}});
                 for (const auto& card:w.battle.hand)
                     context["hand"].push_back({{"actor",card.uid},{"skill",card.skillId},{"energy",card.energy},{"extraInfos",card.extraInfos},{"ignoreHandLimit",card.ignoreHandLimit}});
-                for (const auto* field:{"charges","timed","actionArea","objects","extraSelection","moxieLimits","layerLimits"})
+                for (const auto* field:{"circle","contracts","charges","timed","actionArea","objects","extraSelection","moxieLimits","layerLimits"})
                     if (data.contains(field)) context[field]=data.at(field);
                 if (data.contains("payments") && data.at("payments").contains(key)) context["lastPayment"]=data.at("payments").at(key);
                 const auto result=packages::Execute(program,context,state);
@@ -1542,7 +1642,11 @@ private:
                 World trial=w;
                 debit(trial);
                 Events ignored;
-                batch.Run(signal,{trial,ignored},Unit(trial,owner.entityId),action,power,chance,outgoing,received,spentKey,damage);
+                const bool applied=batch.Run(signal,{trial,ignored},Unit(trial,owner.entityId),action,power,chance,outgoing,received,spentKey,damage);
+                if (!applied && !payment.is_null() && rows.size()==1 && rows.front().contains("chancePermille")) {
+                    w.random=trial.random;
+                    return false;
+                }
                 debit(w);
                 ran=batch.Run(signal,ctx,owner,action,power,chance,outgoing,received,spentKey,damage);
             } else debit(w);

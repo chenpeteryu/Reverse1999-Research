@@ -101,10 +101,33 @@ struct Shields
 
 struct Moxie
 {
+    static bool Linked(const World& w,const std::string& id) {
+        const auto& d=w.mechanics;
+        if (!d.contains("contracts")) return false;
+        for (const auto& [partner,source]:d.at("contracts").items()) {
+            if (partner!=id && source.get<std::string>()!=id) continue;
+            int live=0;
+            for (const auto& u:w.battle.entities) if ((u.entityId==partner || u.entityId==source.get<std::string>()) && Active(u)) ++live;
+            if (live==2) return true;
+        }
+        return false;
+    }
+    static EntityRuntime& Receiver(World& w,EntityRuntime& u) {
+        const auto& d=w.mechanics;
+        if (d.contains("contracts") && d.at("contracts").contains(u.entityId) && Linked(w,u.entityId) &&
+            !(d.contains("alternateGauge") && d.at("alternateGauge").contains(u.entityId)))
+            for (auto& other:w.battle.entities) if (other.entityId==d.at("contracts").at(u.entityId).get<std::string>()) return other;
+        return u;
+    }
     static bool Blocked(const World& w,const EntityRuntime& unit);
     static void Gain(World& w,EntityRuntime& u,int limit)
     {
         if (Blocked(w,u)) return;
+        auto& receiver=Receiver(w,u);
+        if (&receiver!=&u) {
+            Gain(w,receiver,w.mechanics.at("moxieLimits").at(receiver.entityId).get<int>());
+            return;
+        }
         if (w.mechanics.contains("alternateGauge") && w.mechanics.at("alternateGauge").contains(u.entityId)) return;
         if (u.exPoint<limit) { ++u.exPoint; return; }
         auto& d=w.mechanics;
@@ -120,9 +143,13 @@ struct Moxie
         auto& n=d["bank"][u.entityId];
         const int amount=std::min(n.get<int>(),std::max(0,limit-static_cast<int>(u.exPoint)));
         if (!amount) return;
-        u.exPoint+=amount;
+        auto& receiver=Receiver(ctx.world,u);
+        if (&receiver!=&u) {
+            if (Blocked(ctx.world,receiver)) return;
+            for (int i=0;i<amount;++i) Gain(ctx.world,u,limit);
+        } else u.exPoint+=amount;
         n=n.get<int>()-amount;
-        ctx.events.push_back({{"type","moxieRestored"},{"target",u.entityId},{"amount",amount}});
+        ctx.events.push_back({{"type","moxieRestored"},{"target",receiver.entityId},{"amount",amount}});
     }
 };
 

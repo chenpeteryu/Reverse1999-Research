@@ -5,6 +5,20 @@ namespace re1999::battle::local::mechanics
 {
 struct LayeredDot
 {
+    struct Policy { bool immune=false,preserve=false,protectedLayers=false; int bonus=0; };
+    static Policy Rules(const World& w,const std::string& id,const std::string& resource) {
+        Policy result;
+        if (w.mechanics.contains("timed")) for (const auto& mark:w.mechanics.at("timed")) {
+            if (!mark.contains("layerPolicy") || mark.at("target")!=id) continue;
+            const auto& spec=mark.at("layerPolicy");
+            if (spec.at("resource")!=resource) continue;
+            result.immune|=spec.value("immune",false);
+            result.preserve|=spec.value("preserve",false);
+            result.protectedLayers|=spec.value("protected",false);
+            result.bonus=std::max(result.bonus,spec.value("bonus",0));
+        }
+        return result;
+    }
     static int Apply(World& w,const Action& action,const EntityRuntime& target,double panel,int layers,bool halo,bool allowAtThreshold=false)
     {
         auto& d=w.mechanics;
@@ -20,7 +34,8 @@ struct LayeredDot
             status["sources"]=Json::array({status});
         const int limit=d.contains("layerLimits") && d.at("layerLimits").contains(target.entityId)?
             d.at("layerLimits").at(target.entityId).value(halo?"halo":"burn",30):30;
-        const int added=std::min(layers,std::max(0,limit-old));
+        const int maximum=limit+Rules(w,target.entityId,halo?"halo":"burn").bonus;
+        const int added=std::min(layers,std::max(0,maximum-old));
         if (added>0) status["sources"].push_back({{"source",action.actor},{"attack",panel},{"skill",action.skill},{"layers",added}});
         status["layers"]=old+added;
         return added;

@@ -1778,7 +1778,7 @@
       target = add(dialog,"select","");
       add(target,"option","选择目标").value="";
       for (const u of local.state.battle.entities) {
-        if (u.team===spec.targets && u.inList!==false && !u.dead && !u.isSub && u.currentHp>0)
+        if ((!spec.excludeSelf || u.entityId!==spec.owner) && u.team===spec.targets && u.inList!==false && !u.dead && !u.isSub && u.currentHp>0)
           add(target,"option",String(u.position)+" · "+(u.name || u.characterId || u.entityId)).value=u.entityId;
       }
     }

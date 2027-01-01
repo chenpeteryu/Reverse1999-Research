@@ -533,6 +533,7 @@ Draft PlanCards(World& world, const Json& operations, const CardRuleTable& cards
             result.actions.back().played=op.played;
             result.actions.back().payload.erase("extraAction");
             result.actions.back().payload.erase("replayed");
+            for (auto key:{"contractSource","waiveCost","targetGroup","contractFinish"}) result.actions.back().payload.erase(key);
             result.actions.back().payload.erase("autoTarget");
             result.actions.back().payload.erase("inspiration");
             if (op.inspiration>0 && world.mechanics.value("inspire",false))
