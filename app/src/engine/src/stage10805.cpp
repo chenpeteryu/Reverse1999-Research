@@ -49,6 +49,31 @@ bool Attributes::Advantage(std::int64_t from, std::int64_t to)
         || ((from==5 || from==7) && to==6) || (from==6 && to==5);
 }
 
+void CriticalStats::Prepare(Json& stats)
+{
+    const auto technique=stats.value("technic",0.0);
+    stats["crit"]=stats.value("crit",0.0)+technique/3.0;
+    stats["critDmg"]=stats.value("critDmg",1000.0)+technique/2.0;
+    stats.erase("technic");
+}
+
+CriticalStats CriticalStats::Panel(const Json& stats,const Attributes& mods,double teamBonus)
+{
+    return {stats.value("crit",0.0)/1000+mods.Get("crit")+teamBonus,
+            stats.value("critDmg",1000.0)/1000+mods.Get("critDamage")};
+}
+
+CriticalStats CriticalStats::Against(const Json& target,const Attributes& defense,double actionBonus) const
+{
+    return {chance+actionBonus-target.value("recri",0.0)/1000-defense.Get("critResist"),
+            multiplier-target.value("critDef",0.0)/1000-defense.Get("critDefense")};
+}
+
+double CriticalStats::Factor(double overflowRate) const
+{
+    return std::max(0.0,multiplier+std::max(0.0,chance-1)*overflowRate);
+}
+
 Json Hit::Trace() const
 {
     return {{"attack",attack},{"defense",genesis?0.0:defense*(1-defenseDown)*(1-penetration)},
@@ -216,10 +241,10 @@ void ApplySupport(World& w, Events& events, const Action& a, const Json& stats, 
                 Hp(w,u)*static_cast<double>(best->maxHp)<Hp(w,*best)*static_cast<double>(u.maxHp))) best=&u;
         return best;
     };
-    const double chance=stats.value("crit",0.0)/1000 + stats.value("technic",0.0)/3000 + s.critBonus+TeamCrit(w,actor)+out.Get("crit")+out.Get("healCrit");
+    const auto criticalPanel=CriticalStats::Panel(stats,out,TeamCrit(w,actor));
+    const double chance=criticalPanel.chance+s.critBonus+out.Get("healCrit");
     const bool critical=!s.noCrit && !s.missing && roll<std::clamp(chance,0.0,1.0);
-    const double multiplier=critical ? (stats.value("critDmg",1000.0)/1000+
-        stats.value("technic",0.0)/2000+out.Get("critDamage")) : 1;
+    const double multiplier=critical ? criticalPanel.multiplier : 1;
     auto* weakest=lowest();
     for (auto& u:w.battle.entities)
     {
@@ -321,7 +346,7 @@ class StageRules final : public LocalRulesBase
             fieldBonus+=mechanics::Field::Outgoing(w.mechanics,u,1-Hp(w,u)/static_cast<double>(u.maxHp));
             average.independent+=bonuses.independent;
             panel["attack"]=panel.value("attack",0.0)+bonuses.Stat(stats,"attack");
-            for (auto key:{"crit","critDmg","technic","addDmg"})
+            for (auto key:{"crit","critDmg","addDmg"})
                 panel[key]=panel.value(key,0.0)+stats.value(key,key==std::string("critDmg") ? 1000.0 : 0.0);
         }
         if (!members) return;
@@ -400,11 +425,10 @@ public:
         recipes_.stat=[this](const World& world,const EntityRuntime& unit,const char* key) {
             const auto& panel=units_.at(unit.characterId).stats;
             const auto mods=Effects(world,unit.entityId);
-            if (std::string_view(key)=="crit")
-                return panel.value("crit",0.0)/1000+panel.value("technic",0.0)/3000+mods.Get("crit")+TeamCrit(world,unit)
-                    +(traits::Match("geometry",passive_.at(unit.characterId)) && Level(unit.characterId)>=1?.20:0);
-            if (std::string_view(key)=="critDamage")
-                return panel.value("critDmg",1000.0)/1000+panel.value("technic",0.0)/2000+mods.Get("critDamage");
+            if (std::string_view(key)=="crit" || std::string_view(key)=="critDamage") {
+                const auto critical=CriticalStats::Panel(panel,mods,TeamCrit(world,unit));
+                return std::string_view(key)=="crit"?critical.chance:critical.multiplier;
+            }
             return mods.Stat(panel,key);
         };
         for (const auto& u : built.world.battle.entities)
@@ -451,6 +475,10 @@ public:
                 if (traits::Has("criticalCleanse",skill.id)) recipes_.RequireFeature(c.id,"purification");
             }
             Profile profile{c.stats};
+            CriticalStats::Prepare(profile.stats);
+            // Legacy portrait bonus, separate from the insight entry grant.
+            if (rank>=1 && traits::Match("geometry",passive_.at(c.id)))
+                profile.stats["crit"]=profile.stats.at("crit").get<double>()+200.0;
             // Older local packages may lack some permanent entry modifiers.
             // A matching rule owns that attribute even when its value changes.
             auto legacyEntry=[&](int passive,const std::string& stat,double amount) {
@@ -922,11 +950,10 @@ public:
             if (op=="heal" || op=="lifesteal") {
                 const bool canCrit=op=="heal" && !mechanics::Recipes::UsesMissing(row) && row.value("critical",true);
                 if (canCrit && !d.contains("healRoll")) d["healRoll"]=std::generate_canonical<double,53>(w.random);
-                const bool crit=canCrit && d.at("healRoll").get<double>()<stats.value("crit",0.0)/1000+stats.value("technic",0.0)/3000+
-                        out.Get("crit")+out.Get("healCrit")+TeamCrit(w,owner);
+                const auto criticalPanel=CriticalStats::Panel(stats,out,TeamCrit(w,owner));
+                const bool crit=canCrit && d.at("healRoll").get<double>()<criticalPanel.chance+out.Get("healCrit");
                 const auto healStart=events.size();
-                Heal(w,events,from,target,amount,crit?stats.value("critDmg",1000.0)/1000+
-                    stats.value("technic",0.0)/2000+out.Get("critDamage"):1,crit);
+                Heal(w,events,from,target,amount,crit?criticalPanel.multiplier:1,crit);
                 if (events.size()>healStart && events.back().value("type","")=="healing") events.back()["skill"]=item.at("skill");
             } else if (op=="stableGenesis") {
                 StableGenesis(w,events,{from,item.at("skill").get<int>(),to},amount);
@@ -968,13 +995,12 @@ public:
                 bool critical=false;
                 if (row.value("ritualPower",false)) {hit.useGenesisPower=true;hit.power=out.Power(true,false);}
                 if (row.value("independentCrit",false)) {
-                    const auto chance=row.value("critChance",out.Get("crit")-in.Get("critResist")+
-                        (atk.value("crit",0.0)-def.value("recri",0.0))/1000+atk.value("technic",0.0)/3000+TeamCrit(w,owner));
+                    auto criticalPanel=CriticalStats::Panel(atk,out,TeamCrit(w,owner)).Against(def,in);
+                    const auto chance=row.value("critChance",criticalPanel.chance);
                     if (!(chance>=0 && chance<=1) && row.contains("critChance")) throw std::runtime_error("INVALID_CRIT_CHANCE");
+                    criticalPanel.chance=chance;
                     critical=chance>=1 || (chance>0 && std::generate_canonical<double,53>(w.random)<chance);
-                    if (critical) hit.critical=std::max(0.0,(atk.value("critDmg",1000.0)-def.value("critDef",0.0))/1000+
-                        atk.value("technic",0.0)/2000+out.Get("critDamage")-in.Get("critDefense")+
-                        std::max(0.0,chance-1)*out.Get("overflowToCritDamage"));
+                    if (critical) hit.critical=criticalPanel.Factor(out.Get("overflowToCritDamage"));
                 }
                 Deal(w,events,{from,row.value("sourceSkill",item.at("skill").get<int>()),to},hit,category,"extra",critical,false,advantage);
             } else throw std::runtime_error("UNKNOWN_QUEUED_EFFECT");
@@ -1023,9 +1049,10 @@ public:
                 if (Active(patient))
                 {
                     const auto& panel=units_.at(Unit(w,source).characterId).stats;
-                    const bool crit=std::generate_canonical<double,53>(w.random) <
-                        panel.value("crit",0.0)/1000+panel.value("technic",0.0)/3000+Effects(w,source).Get("crit")+Effects(w,source).Get("healCrit")+TeamCrit(w,Unit(w,source));
-                    const auto factor=crit ? panel.value("critDmg",1000.0)/1000+panel.value("technic",0.0)/2000+Effects(w,source).Get("critDamage") : 1;
+                    const auto mods=Effects(w,source);
+                    const auto criticalPanel=CriticalStats::Panel(panel,mods,TeamCrit(w,Unit(w,source)));
+                    const bool crit=std::generate_canonical<double,53>(w.random)<criticalPanel.chance+mods.Get("healCrit");
+                    const auto factor=crit?criticalPanel.multiplier:1;
                     Heal(w,events,source,patient,mark.at("value").get<double>(),factor,crit,true);
                 }
             }
@@ -1541,13 +1568,10 @@ public:
             const auto& def=units_.at(victim.characterId).stats;
             const auto in=Effects(w,target);
             const bool advantage=!shared && Attributes::Advantage(actor.career,victim.career);
-            const double chance = out.Get("crit")-in.Get("critResist")+(atk.value("crit", 0.0) - def.value("recri", 0.0)) / 1000
-                + atk.value("technic", 0.0) / 3000 + (hero && Level(actor.characterId)>=1 ? .20 : 0)
-                + TeamCrit(w,actor) + (shared ? 0 : Modules::ActionCrit(data,a));
-            const bool crit = (shared || !units_.at(actor.characterId).basicOnly) && roll < std::clamp(chance, 0.0, 1.0);
-            const double critFactor = crit ? (atk.value("critDmg", 1000.0) - def.value("critDef", 0.0)) / 1000
-                + atk.value("technic", 0.0) / 2000 + out.Get("critDamage")-in.Get("critDefense")
-                +std::max(0.0,chance-1)*out.Get("overflowToCritDamage") : 1;
+            const auto criticalPanel=CriticalStats::Panel(atk,out,TeamCrit(w,actor))
+                .Against(def,in,shared?0:Modules::ActionCrit(data,a));
+            const bool crit=(shared || !units_.at(actor.characterId).basicOnly) && roll<std::clamp(criticalPanel.chance,0.0,1.0);
+            const double critFactor=crit?criticalPanel.Factor(out.Get("overflowToCritDamage")):1;
             if (index==0) events.at(castIndex)["critical"]=crit;
             const bool sturdy = data.contains("sturdy") && data.at("sturdy").value(victim.entityId,0)>0;
             const auto& id = victim.entityId;
@@ -1823,8 +1847,7 @@ public:
             }
         const auto out=Effects(w,a.actor);
         const auto& stats=units_.at(actor.characterId).stats;
-        const double chance=out.Get("crit")+stats.value("crit",0.0)/1000+
-            stats.value("technic",0.0)/3000+TeamCrit(w,actor);
+        const double chance=CriticalStats::Panel(stats,out,TeamCrit(w,actor)).chance;
         auto cast=a;
         if (a.ultimate) {
             for (std::size_t i=signalStart;i<events.size();++i)
