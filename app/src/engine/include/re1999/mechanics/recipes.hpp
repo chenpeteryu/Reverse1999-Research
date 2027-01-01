@@ -2,6 +2,7 @@
 #include <cmath>
 #include <random>
 #include "resources.hpp"
+#include "armament.hpp"
 #include "glow.hpp"
 #include "eureka.hpp"
 #include "re1999/package_logic.hpp"
@@ -171,9 +172,9 @@ public:
 
     void Bind(const std::string& key,const Json& rows,const Passives& passives)
     {
-        static const std::set<std::string> signals={"transfer","allyTransfer","enemyDeath","allyBeforeAction","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
+        static const std::set<std::string> signals={"receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction"};
-        static const std::set<std::string> ops={"layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
+        static const std::set<std::string> ops={"bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
             "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","burn"};
         for (const auto& row:rows)
         {
@@ -208,6 +209,8 @@ public:
                 throw std::runtime_error("INVALID_HIT_PART");
             if ((op=="burn" || op=="halo") && (row.at("layers").get<int>()<1 || row.at("layers")>100000))
                 throw std::runtime_error("INVALID_LAYER_COUNT");
+            if (op=="damage" && row.contains("sourceSkill") && (!row.at("sourceSkill").is_number_integer() || row.at("sourceSkill")<=0))
+                throw std::runtime_error("INVALID_DAMAGE_SOURCE");
             if (op=="damage" && row.contains("factor") && (!row.at("factor").is_number() || row.at("factor")<0))
                 throw std::runtime_error("INVALID_DAMAGE_FACTOR");
             if (op=="pool") {
@@ -221,7 +224,7 @@ public:
             }
             if (op=="tag" && (!row.at("tag").is_string() || row.at("on")!="beforeAction")) throw std::runtime_error("INVALID_TAG");
             if (op=="temporary") {
-                if ((row.at("on")!="beforeAction" && row.at("on")!="cast") || !row.at("modifiers").is_object())
+                if ((row.at("on")!="ammoStart" && row.at("on")!="beforeAction" && row.at("on")!="cast") || !row.at("modifiers").is_object())
                     throw std::runtime_error("INVALID_TEMPORARY");
                 for (const auto& v:row.at("modifiers")) if (!v.is_number()) throw std::runtime_error("INVALID_MODIFIER");
             }
@@ -263,19 +266,43 @@ public:
             }
             if (op=="segment") {
                 const auto kind=row.at("kind").get<std::string>();
-                if ((row.at("on")!="cast" && row.at("on")!="beforeAction") ||
-                    (kind!="mental" && kind!="reality" && kind!="genesis") ||
+                if ((row.at("on")!="ammoStart" && row.at("on")!="cast" && row.at("on")!="beforeAction") ||
+                    (kind!="mental" && kind!="reality" && kind!="genesis" && kind!="stableGenesis") ||
                     !row.at("segmentId").is_string() || row.at("segmentId").empty() ||
                     (row.contains("critical") && !row.at("critical").is_boolean()))
                     throw std::runtime_error("INVALID_SEGMENT");
             }
             if (op=="eye" && (!row.at("amount").is_number_integer() || row.at("amount")< -15 || row.at("amount")>15))
                 throw std::runtime_error("INVALID_EYE_CHANGE");
-            if (op=="hpLoss") for (const auto* field:{"floorRatio","sourceMaxRatio"})
+            if (op=="field" && row.contains("tiers")) {
+                const auto& tiers=row.at("tiers");
+                if (!tiers.is_array() || tiers.size()!=3 || row.value("meter","").empty())
+                    throw std::runtime_error("INVALID_TIERS");
+                std::set<std::string> names;
+                int previous=-1;
+                for (const auto& tier:tiers) {
+                    const auto name=tier.value("resource","");
+                    if (name.empty() || !names.insert(name).second || !tier.at("threshold").is_number_integer() ||
+                        tier.at("threshold")<=previous || (previous<0 && tier.at("threshold")!=0) ||
+                        !tier.at("modifiers").is_object()) throw std::runtime_error("INVALID_TIER");
+                    for (const auto& value:tier.at("modifiers")) if (!value.is_number()) throw std::runtime_error("INVALID_MODIFIER");
+                    previous=tier.at("threshold").get<int>();
+                }
+                if (row.at("resource")!=tiers.front().at("resource")) throw std::runtime_error("INVALID_FIRST_FIELD");
+            }
+            if (op=="resource" && row.value("target","")=="otherAllies" &&
+                (row.at("resource")!="gauge" || row.at("amount")<1 || row.at("amount")>1000))
+                throw std::runtime_error("INVALID_ALLY_GAUGE");
+            if (op=="ammo") Armament::Validate(row);
+            if (op=="bloodGain" && (!row.at("amount").is_number_integer() || row.at("amount")<1 || row.at("amount")>10000))
+                throw std::runtime_error("INVALID_BLOOD_GAIN");
+            if (op=="sturdy" && (!row.at("amount").is_number_integer() || row.at("amount")<1 || row.at("amount")>1000000))
+                throw std::runtime_error("INVALID_STURDY");
+            if (op=="hpLoss") for (const auto* field:{"floorRatio","selfFloorRatio","sourceMaxRatio","extraBloodRatio"})
                 if (row.contains(field) && (!row.at(field).is_number() || row.at(field)<0 || row.at(field)>1))
                     throw std::runtime_error("INVALID_LOSS_RATIO");
-            const bool scalable=op=="segment" || op=="scaleHit" || op=="shield" || op=="heal" || op=="damage" || op=="hpLoss" || op=="lifesteal";
-            if (op=="scaleHit" && ((row.at("on")!="cast" && row.at("on")!="beforeAction") ||
+            const bool scalable=op=="stableGenesis" || op=="segment" || op=="scaleHit" || op=="shield" || op=="heal" || op=="damage" || op=="hpLoss" || op=="lifesteal";
+            if (op=="scaleHit" && ((row.at("on")!="ammoStart" && row.at("on")!="cast" && row.at("on")!="beforeAction") ||
                 (!row.contains("basis") && !row.contains("formula")) ||
                 (row.contains("part") && row.at("part")!="primary" && row.at("part")!="additional" && row.at("part")!="both")))
                 throw std::runtime_error("INVALID_HIT_BASIS");
@@ -303,7 +330,7 @@ public:
                 throw std::runtime_error("INVALID_SHIELD_STACK");
             if (op=="shield" && row.value("shared",false) && row.at("poolCap").get<double>()<=0)
                 throw std::runtime_error("INVALID_POOL_CAP");
-            if (op=="modifyHit" && ((row.at("on")!="beforeAction" && row.at("on")!="cast" && row.at("on")!="hit") ||
+            if (op=="modifyHit" && ((row.at("on")!="ammoStart" && row.at("on")!="beforeAction" && row.at("on")!="cast" && row.at("on")!="hit") ||
                 !row.at("factor").is_number() || row.at("factor")<0)) throw std::runtime_error("INVALID_HIT_SCALE");
             if (op=="lock" && (row.at("on")!="cast" || !row.contains("skill") || row.contains("when") ||
                 row.contains("spend") || row.contains("perRound") ||
@@ -481,6 +508,23 @@ public:
         return true;
     }
 
+    void AmmoEffects(const Json& shot,const std::string& phase,Context ctx,EntityRuntime& owner,const Action& action) const
+    {
+        Recipes effects;
+        effects.stat=stat;
+        Json rows=Json::array();
+        for (const auto& [type,spent]:shot.at("shots").items()) {
+            const auto& ammo=shot.at("stock").at(type);
+            for (auto effect:ammo.value(phase,Json::array())) {
+                effect["on"]=phase;
+                rows.push_back(std::move(effect));
+            }
+        }
+        if (rows.empty()) return;
+        effects.Bind(owner.characterId,rows,{});
+        effects.Run(phase,ctx,owner,action,stat(ctx.world,owner,"attack"));
+    }
+
     bool Run(const std::string& signal,Context ctx,EntityRuntime& owner,const Action& action,
              double power=0,double chance=0,double outgoing=0,
              const std::function<double(const std::string&)>& received={},const std::string& spentKey="",const DamageResult* damage=nullptr) const
@@ -600,6 +644,19 @@ public:
             {
                 const bool team=row.value("scope","self")=="team";
                 const int delta=row.at("amount").get<int>();
+                if (row.value("target","")=="otherAllies") {
+                    for (auto& peer:w.battle.entities) {
+                        if (!Active(peer) || peer.team!=owner.team || peer.entityId==id ||
+                            (data.contains("alternateGauge") && data.at("alternateGauge").contains(peer.entityId))) continue;
+                        const auto beforeGrant=peer.exPoint;
+                        const int limit=data.at("moxieLimits").at(peer.entityId).get<int>();
+                        for (int n=0;n<delta;++n) Moxie::Gain(w,peer,limit);
+                        ctx.events.push_back({{"type","resourceChanged"},{"actor",peer.entityId},{"resource","gauge"},
+                            {"source",id},{"before",beforeGrant},{"after",peer.exPoint},{"reason","grant"},
+                            {"overflow",std::max<std::int64_t>(0,beforeGrant+delta-limit)}});
+                    }
+                    continue;
+                }
                 auto& recipient=row.value("target","self")=="target" && !action.target.empty()?Unit(w,action.target):owner;
                 const auto& recipientId=recipient.entityId;
                 if (key=="power") { ChangeEureka(w,recipient,delta,ctx.events,"rule"); continue; }
@@ -643,6 +700,14 @@ public:
                         recipients.push_back(unit.entityId);
                 objects.push_back({{"recipients",recipients},{"modifiers",row.value("modifiers",Json::object())},{"kind",op},{"owner",id},{"key",key},{"left",row.value("turns",1)},
                     {"level",row.value("level",1)},{"slot",row.value("objectSlot","")},{"interval",row.value("interval",1)},{"age",0},{"cast",row.value("cast",0)},{"born",w.battle.round}});
+                if (op=="field" && row.contains("tiers")) {
+                    auto& first=objects.back();
+                    first["tiers"]=row.at("tiers");
+                    first["meter"]=row.at("meter");
+                    first["level"]=1;
+                    first["modifiers"]=row.at("tiers").front().at("modifiers");
+                    first["left"]=-1;
+                }
                 ctx.events.push_back({{"type","objectAdded"},{"actor",id},{"resource",key},{"kind",op}});
             }
             else if (op=="directUse" || op=="react") {
@@ -662,6 +727,14 @@ public:
             else if (op=="layerLimit") {
                 auto& limit=data["layerLimits"][id][key];
                 limit=std::min(1000,(limit.is_null()?30:limit.get<int>())+row.at("bonus").get<int>());
+            }
+            else if (op=="bloodGain") {
+                if (owner.team!="ally" || data.value("mode","")!="blood") continue;
+                const int old=data.value("bloodEarned",0);
+                const int gain=row.at("amount").get<int>();
+                if (old>2147483647-gain) throw std::runtime_error("BLOOD_LIMIT");
+                data["bloodEarned"]=old+gain;
+                ctx.events.push_back({{"type","bloodGained"},{"actor",id},{"before",old},{"after",old+gain},{"added",gain},{"reason","direct"}});
             }
             else if (op=="transfer") {
                 const auto source=row.at("from").get<std::string>();
@@ -848,7 +921,14 @@ public:
                 if (row.contains("buff")) Buffs::Apply(ctx,grant,target,
                     row.contains("selectedBuff") && to==action.target?row.at("selectedBuff"):row.at("buff"));
                 if (op=="stripShield") Shields::Absorb(w,target,1e100);
-                if (op=="heal" || op=="damage" || op=="hpLoss" || op=="lifesteal" || op=="settleDot")
+                if (op=="ammo") Armament::Apply(ctx,id,to,row);
+                if (op=="sturdy") {
+                    auto& stock=data["sturdy"][to];
+                    const int count=stock.is_null()?0:stock.get<int>();
+                    stock=std::min(1000000,count+row.at("amount").get<int>());
+                    ctx.events.push_back({{"type","sturdy"},{"actor",id},{"target",to},{"total",stock}});
+                }
+                if (op=="stableGenesis" || op=="heal" || op=="damage" || op=="hpLoss" || op=="lifesteal" || op=="settleDot")
                     data["effectQueue"].push_back({{"owner",id},{"target",to},{"skill",action.skill},{"rule",row},
                         {"lost",damage?damage->hpLoss:0.0}});
                 if (op!="shield") continue;
@@ -924,6 +1004,8 @@ private:
                 for (const auto* keyName:{"requested","added","overflow","total","before","after","delta","targetCount","hitFamily","spent","rank","ritualSpent"})
                     if (action.payload.contains(keyName) && action.payload.at(keyName).is_number())
                         context[keyName]=action.payload.at(keyName);
+                if (signal=="receivedHeal") context["healing"]=action.payload.at("healing");
+                context["gaugeType"]=action.payload.value("gaugeType","");
                 context["reason"]=action.payload.value("reason","");
                 if (signal=="transfer" || signal=="allyTransfer") {
                     context["direction"]=action.payload.at("direction");
@@ -932,6 +1014,8 @@ private:
                 }
                 if (damage && action.payload.contains("shields")) context["shields"]=action.payload.at("shields");
                 if (damage && action.payload.contains("segmentId")) context["segmentId"]=action.payload.at("segmentId");
+                context["ammo"]=Armament::Stock(w,owner.entityId);
+                if (data.contains("shot") && data.at("shot").at("actor")==action.actor) context["shot"]=data.at("shot");
                 context["eye"]=data.value("eye",0);
                 if (data.contains("history")) {
                     context["history"]=Json::array();

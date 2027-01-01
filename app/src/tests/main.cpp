@@ -351,6 +351,81 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 {
                     auto scene=w;
                     auto& source=mechanics::Unit(scene,normal.actor);
+                    Events trace;
+                    mechanics::Recipes testRules;
+                    testRules.Bind(source.characterId,re1999::Json::parse(R"([
+                        {"on":"cast","op":"ammo","mode":"draw","draw":2,"pool":[{"ammoType":"a","amount":4,"ammoStart":[{"op":"segment","segmentId":"shot","kind":"stableGenesis","rate":0,"flat":73}]},{"ammoType":"b","protectLast":true,"amount":1}]},
+                        {"on":"cast","op":"sturdy","amount":2,"target":"team"},
+                        {"on":"cast","op":"field","resource":"f1","meter":"pool","target":"team","tiers":[
+                            {"resource":"f1","threshold":0,"modifiers":{}},{"resource":"f2","threshold":10,"modifiers":{}},{"resource":"f3","threshold":20,"modifiers":{}}]},
+                        {"on":"cast","op":"segment","kind":"stableGenesis","segmentId":"fixed","basis":"maxHp","rate":0,"flat":200},
+                        {"on":"cast","op":"stableGenesis","target":"target","basis":"maxHp","rate":0,"flat":101},
+                        {"on":"cast","op":"hpLoss","target":"team","basis":"selfHp","rate":0.2,"selfFloorRatio":0.15}
+                    ])"),{});
+                    for (auto who:{"ally-1","ally-2"}) {
+                        scene.mechanics["hp"][who]=100.0;
+                        mechanics::Unit(scene,who).currentHp=100;
+                    }
+                    auto& peer=mechanics::Unit(scene,"ally-2");
+                    peer.exPoint=2;
+                    const auto savedGauge=source.exPoint;
+                    testRules.Bind(source.characterId,re1999::Json::parse(R"([
+                        {"on":"cast","op":"resource","target":"otherAllies","resource":"gauge","amount":1}
+                    ])"),{});
+                    testRules.Run("cast",{scene,trace},source,normal,200);
+                    Check(peer.exPoint==3 && source.exPoint==savedGauge,"grant moxie only to other allies");
+                    {
+                        auto ammoWorld=scene;
+                        Events audit;
+                        mechanics::Context context{ammoWorld,audit};
+                        mechanics::Armament::Apply(context,"ally-1","ally-1",{{"ammoType","a"},{"amount",4}});
+                        mechanics::Armament::Apply(context,"ally-1","ally-2",{{"mode","transfer"},{"ammoType","a"},{"amount",3}});
+                        mechanics::Armament::Apply(context,"ally-2","ally-2",{{"mode","convert"},{"fromType","a"},{"ammoType","x"},{"amount",1}});
+                        auto bank=mechanics::Armament::Stock(ammoWorld,"ally-2");
+                        Check(bank.size()==2 && bank.at("a").at("amount")==2 && bank.at("x").at("amount")==1,"transfer and convert exact quantities");
+                        Action extraShot{"ally-2",1,"enemy-1",false,{{"extraAction",true}}};
+                        const auto fired=mechanics::Armament::Fire(context,extraShot,{"enemy-1","enemy-2","enemy-3"});
+                        bank=mechanics::Armament::Stock(ammoWorld,"ally-2");
+                        Check(fired.at("extra")==true && bank.size()==1 && bank.at("a").at("amount")==1,"multi-target extra attack spends once and drops empty type");
+                        mechanics::Armament::Apply(context,"ally-1","ally-2",{{"mode","clear"}});
+                        Check(mechanics::Armament::Stock(ammoWorld,"ally-2").empty(),"clear only selected holder");
+                    }
+                    Check(scene.mechanics.at("sturdy").at("ally-2")==2,"shared sturdy counter");
+                    rules->Resolve(scene,normal,0,trace);
+                    int shots=0,losses=0;
+                    std::set<int> fixedLoss;
+                    for (const auto& ev:trace) {
+                        if (ev.value("category","")=="stableGenesis") fixedLoss.insert(ev.at("gross").get<int>());
+                        if (ev.value("type","")=="ammoAttack") {
+                            ++shots;
+                            Check(ev.at("shots").at("a").at("remaining")==3 && ev.at("shots").at("b").at("spent")==0,"one shot per type with last protected");
+                        }
+                        if (ev.value("type","")=="hpLoss") {
+                            ++losses;
+                            Check(ev.at("amount")== (ev.at("target")=="ally-1"?0:20),"floor applies to owner alone");
+                        }
+                    }
+                    Check(fixedLoss==std::set<int>{73,101,200},"direct loss, fixed segment and ammunition ignore bonuses");
+                    Check(shots==1 && losses==2,"one attack and one loss per target");
+                    {
+                        auto lethal=scene;
+                        mechanics::Recipes plain;
+                        plain.Bind(source.characterId,re1999::Json::parse(R"([{"on":"beforeAction","op":"hpLoss","target":"self","basis":"selfHp","rate":1}])"),{});
+                        Events costs;
+                        plain.Run("beforeAction",{lethal,costs},mechanics::Unit(lethal,normal.actor),normal);
+                        rules->BeforeAction(lethal,normal,costs);
+                        Check(mechanics::Unit(lethal,normal.actor).dead && lethal.mechanics.at("hp").at(normal.actor)==0,"no implicit floor for self cost");
+                    }
+                    scene.mechanics["charges"]["ally"]["pool"]=30;
+                    for (int step=2;step<=3;++step) {
+                        ++scene.battle.round;
+                        rules->Begin(scene,trace);
+                        Check(scene.mechanics.at("objects").front().at("level")==step,"one field promotion per round");
+                    }
+                }
+                {
+                    auto scene=w;
+                    auto& source=mechanics::Unit(scene,normal.actor);
                     source.maxHp=12000;
                     source.currentHp=6100;
                     scene.mechanics["hp"][normal.actor]=6100.75;
@@ -1519,7 +1594,7 @@ void TestBattleStatistics()
               rows.at("S").damageDealtExcess == 20 &&
               rows.at("S").damageDealtByCategory.at("mental") == 100,
           "statistics sums damage dealt, absorbed, excess and category from gross once");
-    Check(rows.at("A").damageTaken == 100 && rows.at("A").damageTakenAbsorbed == 30 &&
+    Check(rows.at("A").damageTaken == 50 && rows.at("A").damageTakenAbsorbed == 30 &&
               rows.at("A").damageTakenExcess == 20 &&
               rows.at("A").healingDone == 80 && rows.at("A").healingDoneExcess == 70,
           "statistics sums damage taken and healing done including shield/overheal");
@@ -1546,7 +1621,7 @@ void TestBattleStatistics()
     second.events = more;
     Check(stats.Apply("match-1", 3, second) && stats.Rows().at("S").damageDealt == 150 &&
               stats.Rows().at("S").damageDealtByCategory.at("mental") == 150 &&
-              stats.Rows().at("A").damageTaken == 150,
+              stats.Rows().at("A").damageTaken == 100,
           "statistics accumulates a later revision");
 
     Events unknown;
@@ -1596,6 +1671,9 @@ void TestBattleStatistics()
     Amount{Amount::Kind::Damage, "A", "B", "reality", 5, 0, 0}.Emit(mixed);
     Amount{Amount::Kind::Healing, "A", "A", "", 20, 0, 0}.Emit(mixed);
     Amount{Amount::Kind::Healing, "E", "E", "", 10, 0, 0}.Emit(mixed);
+    mixed.push_back({{"type","hpLoss"},{"source","A"},{"target","A"},{"amount",3.75}});
+    Amount{Amount::Kind::Damage,"A","B","stableGenesis",11,0,2}.Emit(mixed);
+    mixed.back()["rawLoss"]=9.5;
     Result mixedResult;
     mixedResult.ok = true;
     mixedResult.events = mixed;
@@ -1605,8 +1683,8 @@ void TestBattleStatistics()
     Check(allyRows.size() == 2 && allyRows.contains("A") && allyRows.contains("B") &&
               !allyRows.contains("E") && !allyRows.contains("S"),
           "unregistered enemies never get statistics rows");
-    Check(allyRows.at("A").damageDealt == 35 && allyRows.at("A").damageTaken == 40 &&
-              allyRows.at("A").healingDone == 20 && allyRows.at("B").damageTaken == 5,
+    Check(allyRows.at("A").damageDealt == 46 && allyRows.at("A").damageTaken == 43.75 &&
+              allyRows.at("A").healingDone == 20 && allyRows.at("B").damageTaken == 14.5,
           "enemy actions count only on the tracked ally side; enemy self-healing is ignored");
 }
 

@@ -14,7 +14,7 @@ namespace re1999::battle::local
 struct BattleStatisticsRow
 {
     std::int64_t damageDealt = 0;
-    std::int64_t damageTaken = 0;
+    double damageTaken = 0;
     std::int64_t healingDone = 0;
     std::map<std::string, std::int64_t> damageDealtByCategory;
     std::int64_t damageDealtAbsorbed = 0;

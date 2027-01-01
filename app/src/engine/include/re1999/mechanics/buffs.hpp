@@ -90,7 +90,7 @@ struct BuffTable
         if (row.contains("name") && !row["name"].is_string()) return false;
         for (const auto& [key,value]:row.at("modifiers").items())
         {
-            static const std::set<std::string> allowed={"attack","defense","mdefense","crit","critResist",
+            static const std::set<std::string> allowed={"attackFlat","defenseFlat","mdefenseFlat","attack","defense","mdefense","crit","critResist",
                 "critDamage","critDefense","damage","reduction","penetration","spellPower","ritualPower",
                 "singleDamage","groupDamage","ritualDamage","spellDamage","overflowToCritDamage","extraPower","genesis","genesisReduction","restraint","healing","healingReceived",
                 "shield","shieldReceived","finalDamage","finalReduction","power","taken"};

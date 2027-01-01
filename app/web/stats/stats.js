@@ -41,10 +41,13 @@
   function formatNumber(value) {
     const number = Number(value);
     if (!Number.isFinite(number)) return "0";
-    return new Intl.NumberFormat("zh-CN").format(number);
+    return new Intl.NumberFormat("zh-CN").format(Math.floor(number));
   }
 
   function categoryLabel(category) {
+    if (category === "stableGenesis") return "稳态本源（对敌扣血）";
+    if (category === "reality") return "现实";
+    if (category === "genesis") return "本源";
     if (category === "mental") return "精神";
     if (category === null || category === undefined || category === "") return "未知";
     return String(category);

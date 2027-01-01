@@ -264,6 +264,17 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
                 if (std::find(legal.begin(), legal.end(), action.target) == legal.end())
                 {
                     Require(!legal.empty(), "NO_LEGAL_TARGET");
+                    const int priority=action.payload.value("priorityMark",0);
+                    if (priority>0 && world.mechanics.contains("timed")) {
+                        auto preferred=legal;
+                        const auto& marks=world.mechanics.at("timed");
+                        std::erase_if(preferred,[&](const auto& candidate){
+                            return std::none_of(marks.begin(),marks.end(),[&](const auto& mark){
+                                return mark.value("id",0)==priority && mark.value("target","")==candidate;
+                            });
+                        });
+                        if (!preferred.empty()) legal=std::move(preferred);
+                    }
                     action.target = legal[Pick(world, legal.size())];
                     events.push_back({{"type", "retarget"}, {"target", action.target}});
                 }

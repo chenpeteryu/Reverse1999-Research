@@ -1,5 +1,6 @@
 #include "re1999/battle_statistics.hpp"
 
+#include <cmath>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -47,6 +48,8 @@ struct PendingStat
     std::int64_t gross = 0;
     std::int64_t absorbed = 0;
     std::int64_t excess = 0;
+    double lost = 0;
+    bool selfLoss = false;
 };
 }
 
@@ -96,6 +99,15 @@ bool BattleStatistics::Apply(const std::string& matchId, std::uint64_t revision,
         const auto typeIt = event.find("type");
         Require(typeIt != event.end() && typeIt->is_string(), "INVALID_STAT_EVENT");
         const std::string type = typeIt->get<std::string>();
+        if (type=="hpLoss" || type=="hpRedistributed")
+        {
+            const auto target=event.value("target","");
+            const double loss=type=="hpLoss"?event.value("amount",-1.0):
+                std::max(0.0,event.at("before").get<double>()-event.at("after").get<double>());
+            Require(!target.empty() && loss>=0 && std::isfinite(loss),"INVALID_STAT_EVENT");
+            pending.push_back({index,true,"",target,"",0,0,0,loss,true});
+            continue;
+        }
         if (type != "damage" && type != "healing")
         {
             continue;
@@ -115,8 +127,10 @@ bool BattleStatistics::Apply(const std::string& matchId, std::uint64_t revision,
         Require(*gross >= 0 && *absorbed >= 0 && *excess >= 0 && *absorbed <= *gross &&
                     *excess <= *gross - *absorbed,
                 "INVALID_STAT_EVENT");
+        const double lost=event.value("rawLoss",static_cast<double>(*gross-*absorbed-*excess));
+        Require(lost>=0 && std::isfinite(lost),"INVALID_STAT_EVENT");
         pending.push_back({index, type == "damage", sourceIt->get<std::string>(), recipientIt->get<std::string>(),
-                           categoryIt->get<std::string>(), *gross, *absorbed, *excess});
+                           categoryIt->get<std::string>(), *gross, *absorbed, *excess,lost,false});
     }
 
     for (const PendingStat& item : pending)
@@ -127,7 +141,7 @@ bool BattleStatistics::Apply(const std::string& matchId, std::uint64_t revision,
         if (item.damage)
         {
             const std::string category = item.category.empty() ? "unknown" : item.category;
-            if (sourceIt != rows_.end())
+            if (!item.selfLoss && sourceIt != rows_.end())
             {
                 auto& sourceRow = sourceIt->second;
                 sourceRow.damageDealt += item.gross;
@@ -138,7 +152,7 @@ bool BattleStatistics::Apply(const std::string& matchId, std::uint64_t revision,
             if (recipientIt != rows_.end())
             {
                 auto& recipientRow = recipientIt->second;
-                recipientRow.damageTaken += item.gross;
+                recipientRow.damageTaken += item.lost;
                 recipientRow.damageTakenAbsorbed += item.absorbed;
                 recipientRow.damageTakenExcess += item.excess;
             }

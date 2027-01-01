@@ -1,3 +1,11 @@
+## R131 主线结算与接口
+
+- app/src/engine/src/stage10805.cpp 负责按阵营分流直接扣血、技能指定下限、薪血、术阵逐级替换、弹药触发和受治疗通知。battle_session.cpp 在回合末仪式优先选择带标记的合法目标。
+- app/src/engine/include/re1999/mechanics/armament.hpp 新增按实体记录的弹药库存。recipes.hpp 扩充上述配置与回调、原生坚固和其他队友激情。buffs.hpp 开放固定面板加值。
+- app/src/engine/include/re1999/battle_statistics.hpp 与 app/src/engine/src/battle_statistics.cpp 累计实际生命下降。app/web/stats/index.html、stats.js 更新统计说明与中文分类。
+- app/src/tests/main.cpp 增加扣血致死、可选保底、分段、承伤、坚固、弹药、激情和术阵测试。项目说明.md、docs/接口说明.md、docs/角色机制开发入口.md 指向 docs/R131_扣血弹药与术阵接口.md。
+- Release 引擎及后台扩展测试通过。隔离迁移测试 36 条生命下限、18 条坚固通过。正式目录只同步程序、统计页面两文件与接口文档。未安装角色候选。详细边界见接口文档。
+
 ## R130 历批主线请求合并
 
 - app/src/engine/include/re1999/battle_session.hpp 与 src/battle_session.cpp 增加回合末行动恢复点，防止重复结算。
