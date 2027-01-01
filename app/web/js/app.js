@@ -1715,6 +1715,73 @@
     dom.battleHand.classList.toggle("is-empty", cards.length === 0);
   }
 
+  function openBattleChoice(local, spec) {
+    if (!local.active || local.phase !== "select" || local.inFlight || local.submitLocked ||
+        local.presenting || local.opers.length || document.getElementById("battle-choice")) return;
+    const revision = local.revision;
+    const dialog = document.createElement("dialog");
+    dialog.id = "battle-choice";
+    dialog.style.cssText = "margin:auto;background:#112125;color:#f4ecd9;border:1px solid #b69a64;border-radius:12px;padding:24px;min-width:310px;box-shadow:0 0 0 100vmax #0009";
+    function add(parent,tag,label) {
+      const el = document.createElement(tag);
+      el.textContent = label;
+      parent.append(el);
+      return el;
+    }
+    add(dialog,"h3",spec.label || spec.key);
+    const entries = spec.options.map(option => {
+      const line = add(dialog,"label",option.label || option.id);
+      line.style.cssText="display:flex;align-items:center;justify-content:space-between;margin:14px 0";
+      const select = add(line,"select","");
+      for (let i=0;i<=option.limit;i++) add(select,"option",String(i)).value=String(i);
+      return [option.id, select];
+    });
+    let target;
+    if (spec.targets) {
+      target = add(dialog,"select","");
+      add(target,"option","选择目标").value="";
+      for (const u of local.state.battle.entities) {
+        if (u.team===spec.targets && u.inList!==false && !u.dead && !u.isSub && u.currentHp>0)
+          add(target,"option",String(u.position)+" · "+(u.name || u.characterId || u.entityId)).value=u.entityId;
+      }
+    }
+    const summary=add(dialog,"p","");
+    summary.style.margin="16px 0";
+    const cancel=add(dialog,"button","取消");
+    const ok=add(dialog,"button","确认");
+    for (const b of [cancel,ok]) b.style.cssText="background:#e1c890;color:#172426;padding:8px 23px;margin-right:10px;border-radius:5px";
+    function update() {
+      const sum=entries.reduce((n,[,el])=>n+Number(el.value),0);
+      summary.textContent="已选 "+sum+" / "+spec.total+(spec.cost?"　消耗 "+spec.cost.amount+" "+spec.cost.resource:"");
+      ok.disabled=sum!==spec.total || (target && !target.value);
+      ok.style.opacity=ok.disabled?".4":"1";
+    }
+    dialog.onchange=update;
+    dialog.onclose=()=>dialog.remove();
+    cancel.onclick=()=>dialog.close();
+    ok.onclick=()=>{
+      dialog.close();
+      if(local!==state.local || revision!==local.revision || local.inFlight || local.opers.length || local.phase!=="select") return;
+      const counts=Object.fromEntries(entries.map(([key,el])=>[key,Number(el.value)]));
+      const tuning={choice:spec.id,counts,target:target?.value || ""};
+      local.submitLocked=true;
+      if(!sendLocalRequest("local_submit",{opers:[{tuning}]})) local.submitLocked=false;
+    };
+    document.body.append(dialog);
+    update();
+    dialog.showModal();
+  }
+
+  window.addEventListener("battle:module-request",event=>{
+    const local=state.local;
+    const spec=Object.values(local?.state?.mechanics?.choices || {}).find(item=>
+      item.module && item.module===event.detail.module && (!item.action || item.action===event.detail.action));
+    if (spec) {
+      event.preventDefault();
+      openBattleChoice(local,spec);
+    }
+  });
+
   function renderTuning(local) {
     const panel = document.getElementById("tuning");
     const t = local.state?.mechanics?.tuning;
@@ -1741,6 +1808,11 @@
       if (local.inFlight || local.opers.length || localCardBlocked()) return;
       local.submitLocked = true;
       if (!sendLocalRequest("local_submit",{opers:[{tuning:{id,index}}]})) local.submitLocked=false;
+    }
+    for (const spec of Object.values(local.state.mechanics.choices || {})) {
+      const owner=local.state.battle.entities.find(u=>u.entityId===spec.owner);
+      if (owner && !owner.dead && owner.inList!==false && !owner.isSub)
+        button(spec.label || spec.key,"选择",false,()=>openBattleChoice(local,spec));
     }
     for (const skill of t.skills) {
       const cost = skill.costs[Math.min(skill.uses,skill.costs.length-1)];
@@ -2373,7 +2445,8 @@
         const skillId = currentCast ? currentCast.skill?.id : action?.skill ?? event.skill;
         if (currentCast?.actor === actorId) playSkillEffect(currentCast.skill,actorId,"hit",event.recipient || event.target);
         const key = `${actorId}:${skillId}`;
-        if (!currentCast && actorId && skillId !== undefined && !playedActions.has(key)) {
+        if (!currentCast && event.periodic !== true && event.kind !== "periodic" && event.category !== "periodic" &&
+            actorId && skillId !== undefined && !playedActions.has(key)) {
           playedActions.add(key);
           await playLocalAction(previousState, newState, actorId, skillId);
           if (local.skipPresentation) break;

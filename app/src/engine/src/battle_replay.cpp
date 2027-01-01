@@ -646,7 +646,7 @@ Json CardStateToJson(const CardState& card)
     {
         extraInfos.push_back({{"key", key}});
     }
-    return Json{{"uid", card.uid},
+    Json result{{"uid", card.uid},
                 {"skillId", card.skillId},
                 {"cardType", card.cardType},
                 {"energy", card.energy},
@@ -654,6 +654,8 @@ Json CardStateToJson(const CardState& card)
                 {"extraInfos", extraInfos},
                 {"unnamedLocked", card.unnamedLocked},
                 {"tempCard", card.tempCard}};
+    if (card.ignoreHandLimit) result["ignoreHandLimit"]=true;
+    return result;
 }
 
 // Parses/validates a normalized CardInfo. When `errors` is null (apply pass,
@@ -789,6 +791,15 @@ bool ParseCardInfo(const Json& value, const std::string& path, const CardRuleTab
         {
             card.unnamedLocked = it->get<bool>();
         }
+    }
+    if (const auto it = value.find("ignoreHandLimit"); it != value.end())
+    {
+        if (!it->is_boolean())
+        {
+            fail("INVALID_FIELD", path + ".ignoreHandLimit", "ignoreHandLimit must be a boolean");
+            ok = false;
+        }
+        else card.ignoreHandLimit = it->get<bool>();
     }
     if (const auto it = value.find("tempCard"); it != value.end())
     {

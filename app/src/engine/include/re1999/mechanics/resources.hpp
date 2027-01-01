@@ -101,8 +101,10 @@ struct Shields
 
 struct Moxie
 {
+    static bool Blocked(const World& w,const EntityRuntime& unit);
     static void Gain(World& w,EntityRuntime& u,int limit)
     {
+        if (Blocked(w,u)) return;
         if (w.mechanics.contains("alternateGauge") && w.mechanics.at("alternateGauge").contains(u.entityId)) return;
         if (u.exPoint<limit) { ++u.exPoint; return; }
         auto& d=w.mechanics;
@@ -113,6 +115,7 @@ struct Moxie
     static void Restore(Context ctx,EntityRuntime& u,int limit)
     {
         auto& d=ctx.world.mechanics;
+        if (Blocked(ctx.world,u)) return;
         if (!d.contains("bank") || !d.at("bank").contains(u.entityId)) return;
         auto& n=d["bank"][u.entityId];
         const int amount=std::min(n.get<int>(),std::max(0,limit-static_cast<int>(u.exPoint)));

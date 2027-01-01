@@ -97,6 +97,7 @@ struct CardState
     std::vector<int> extraInfos; // FightCardExtraInfoData.ExtraKey ids
     bool unnamedLocked = false;  // cardData Unnamed jsonValue.lock (server cardInfo.cardDataes)
     bool tempCard = false;       // FightCardInfoData.tempCard (CHANGETOTEMPCARD / combine resets false)
+    bool ignoreHandLimit = false;
 };
 
 // Entity-state switches that the cost rules consult (original reads buff

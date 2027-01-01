@@ -5,7 +5,7 @@ namespace re1999::battle::local::mechanics
 {
 struct LayeredDot
 {
-    static int Apply(World& w,const Action& action,const EntityRuntime& target,double panel,int layers,bool halo)
+    static int Apply(World& w,const Action& action,const EntityRuntime& target,double panel,int layers,bool halo,bool allowAtThreshold=false)
     {
         auto& d=w.mechanics;
         if (layers<=0) return -1;
@@ -13,7 +13,7 @@ struct LayeredDot
         const int old=status.is_null()?0:status.value("layers",0);
         const auto count=std::count_if(w.battle.entities.begin(),w.battle.entities.end(),
             [&](const auto& u){return Active(u)&&u.team==target.team;});
-        if (halo && old>=20 && count>1) return -1;
+        if (halo && !allowAtThreshold && old>=20 && count>1) return -1;
         if (!old) status={{"source",action.actor},{"attack",panel},{"skill",action.skill}};
         // Only effective layers acquire ownership. Attempts still feed the team resource below.
         if (old && !status.contains("sources"))

@@ -186,9 +186,9 @@ public:
     void Bind(const std::string& key,const Json& rows,const Passives& passives)
     {
         static const std::set<std::string> signals={"receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
-            "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction"};
+            "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","activeLoss","beforeSelect","choiceConfirmed","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction"};
         static const std::set<std::string> ops={"buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
-            "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","burn"};
+            "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","editHand","replay","choice","burn"};
         for (const auto& row:rows)
         {
             if (row.contains("passive") && !passives.contains(row.at("passive").get<int>())) continue;
@@ -232,6 +232,12 @@ public:
                 for (const auto& item:pool)
                     if (!item.at("buff").at("id").is_number_integer() || !BuffTable::Valid(item.at("buff")) || item.value("weight",1)<1 || item.value("weight",1)>1000000)
                         throw std::runtime_error("INVALID_POOL_MEMBER");
+            }
+            if (row.contains("priority")) {
+                static const std::set<std::string> valid={"lowestHp","lowestHpRatio","boss","highestLayers"};
+                if (!valid.contains(row.at("priority").get<std::string>()) ||
+                    (row.at("priority")=="highestLayers" && !row.contains("layerKey") && !row.contains("buffId")))
+                    throw std::runtime_error("INVALID_PRIORITY");
             }
             if (op=="tag" && (!row.at("tag").is_string() || row.at("on")!="beforeAction")) throw std::runtime_error("INVALID_TAG");
             if (op=="temporary") {
@@ -306,7 +312,7 @@ public:
             if (op=="settleDot" && ((row.at("resource")!="poison" && row.at("resource")!="burn" && row.at("resource")!="halo") ||
                 !row.at("rate").is_number() || row.at("rate")<0)) throw std::runtime_error("INVALID_DOT");
             if (op=="layerLimit" && (row.at("on")!="entry" || (row.at("resource")!="burn" && row.at("resource")!="halo") ||
-                row.at("bonus").get<int>()<0 || row.at("bonus").get<int>()>970))
+                row.at("bonus").get<int>()<0 || row.at("bonus").get<int>()>970 || (row.value("target","self")!="self" && row.at("target")!="enemies")))
                 throw std::runtime_error("INVALID_LAYER_LIMIT");
             if (op=="transfer") {
                 const auto from=row.at("from").get<std::string>(),to=row.at("resource").get<std::string>();
@@ -350,7 +356,9 @@ public:
             if (op=="sturdy" && (!row.at("amount").is_number_integer() || row.at("amount")<1 || row.at("amount")>1000000))
                 throw std::runtime_error("INVALID_STURDY");
             if (op=="hpLoss") for (const auto* field:{"floorRatio","selfFloorRatio","sourceMaxRatio","extraBloodRatio"})
-                if (row.contains(field) && (!row.at(field).is_number() || row.at(field)<0 || row.at(field)>1))
+                if (row.contains(field) && (!row.at(field).is_number() || row.at(field)<0 ||
+                    !std::isfinite(row.at(field).get<double>()) ||
+                    (std::string_view(field)!="sourceMaxRatio" && row.at(field)>1)))
                     throw std::runtime_error("INVALID_LOSS_RATIO");
             const bool scalable=op=="stableGenesis" || op=="segment" || op=="scaleHit" || op=="shield" || op=="heal" || op=="damage" || op=="hpLoss" || op=="lifesteal";
             if (op=="scaleHit" && ((row.at("on")!="ammoStart" && row.at("on")!="cast" && row.at("on")!="beforeAction") ||
@@ -926,6 +934,17 @@ public:
                     if (!left) break;
                 }
             }
+            Json frozen=Json::object();
+            if (row.contains("snapshot")) {
+                const auto& snapshot=row.at("snapshot");
+                for (const auto& [field,spec]:snapshot.items()) {
+                    if ((field!="attackFlat" && field!="maxHpFlat") || !spec.is_object() || !spec.contains("basis"))
+                        throw std::runtime_error("INVALID_SNAPSHOT");
+                    const double amount=Scale(w,owner,owner,spec,0)*spec.at("rate").get<double>();
+                    if (!std::isfinite(amount)) throw std::runtime_error("INVALID_SNAPSHOT");
+                    frozen[field]=amount;
+                }
+            }
             if (op=="invoke") {
                 Dispatch(row.value("module",""),row.at("method").get<std::string>(),signal,ctx,owner,action,
                     power,chance,outgoing,received,spentKey,damage);
@@ -961,6 +980,7 @@ public:
                     for (auto& peer:w.battle.entities) {
                         if (!Active(peer) || peer.team!=owner.team || peer.entityId==id ||
                             (data.contains("alternateGauge") && data.at("alternateGauge").contains(peer.entityId))) continue;
+                        if (Moxie::Blocked(w,peer)) continue;
                         const auto beforeGrant=peer.exPoint;
                         const int limit=data.at("moxieLimits").at(peer.entityId).get<int>();
                         for (int n=0;n<delta;++n) Moxie::Gain(w,peer,limit);
@@ -973,6 +993,7 @@ public:
                 auto& recipient=row.value("target","self")=="target" && !action.target.empty()?Unit(w,action.target):owner;
                 const auto& recipientId=recipient.entityId;
                 if (key=="power") { ChangeEureka(w,recipient,delta,ctx.events,"rule"); continue; }
+                if (key=="gauge" && delta>0 && Moxie::Blocked(w,recipient)) continue;
                 const auto pool=team?recipient.team:recipientId;
                 auto& bank=data["charges"][pool];
                 if (bank.is_null()) bank=Json::object();
@@ -1027,9 +1048,53 @@ public:
                 const auto repeat=row.value("times",1);
                 if (repeat<1 || repeat>64 || w.reactions.size()+repeat>64) throw std::runtime_error("ACTION_CHAIN_LIMIT");
                 for (int n=0;n<repeat;++n)
+                {
                     w.reactions.push_back({id,row.at("cast").get<int>(),row.value("counterTarget",false)?action.actor:row.value("sameTarget",false)?action.target:"",
                     row.value("ultimate",false),{{"extraAction",true},{"autoTarget",true},{"origin",row.value("origin",op=="react"?"followUp":"direct")},
-                        {"source",key},{"fee",row.value("fee","")},{"feeAmount",row.value("feeAmount",1)}}});
+                        {"source",key},{"fee",row.value("fee","")},{"feeAmount",row.value("feeAmount",1)},
+                        {"priority",row.value("priority","")},{"layerKey",row.value("layerKey","")},{"buffId",row.value("buffId",0)},{"priorityMark",row.value("priorityMark",0)}}});
+                    ctx.events.push_back({{"type","actionQueued"},{"actor",id},{"skill",row.at("cast")},{"extra",true}});
+                }
+            }
+            else if (op=="choice") {
+                const auto choiceKey=id+"/"+row.at("key").get<std::string>();
+                Json spec=row;
+                spec["owner"]=id;
+                spec["id"]=choiceKey;
+                std::set<std::string> keys;
+                int capacity=0;
+                for (const auto& option:row.at("options")) {
+                    if (!keys.insert(option.at("id").get<std::string>()).second || keys.size()>32 ||
+                        !option.at("limit").is_number_integer() || option.at("limit")<1 || option.at("limit")>100)
+                        throw std::runtime_error("INVALID_CHOICE");
+                    capacity+=option.at("limit").get<int>();
+                }
+                if (!row.at("options").is_array() || !row.at("total").is_number_integer() ||
+                    row.at("total")<1 || row.at("total")>capacity) throw std::runtime_error("INVALID_CHOICE");
+                data["choices"][choiceKey]=spec;
+            }
+            else if (op=="replay") {
+                if (signal!="beforeSelect") throw std::runtime_error("INVALID_REPLAY_PHASE");
+                int left=row.value("count",2);
+                if (data.contains("history")) for (const auto& record:data.at("history")) {
+                    if (left<=0) break;
+                    if (record.at("round")!=w.battle.round-1 || record.at("extra")==true ||
+                        record.at("ultimate")==true || record.at("played")!=true ||
+                        Unit(w,record.at("owner").get<std::string>()).team!=owner.team) continue;
+                    data["openingReplay"].push_back(record);
+                    --left;
+                }
+            }
+            else if (op=="editHand") {
+                if (signal!="beforeSelect") throw std::runtime_error("INVALID_HAND_PHASE");
+                int left=row.value("count",1);
+                for (auto& card:w.battle.hand) if (left>0 && card.uid==id && card.skillId==row.at("fromSkill")) {
+                    --left;
+                    card.skillId=row.value("card",card.skillId);
+                    card.ignoreHandLimit=row.value("ignoreHandLimit",card.ignoreHandLimit);
+                    card.unnamedLocked=row.value("locked",card.unnamedLocked);
+                    if (row.value("freeAP",false)) card.extraInfos.push_back(enum_value::kExtraNotUseActPoint);
+                }
             }
             else if (op=="enchant") {
                 for (auto& card:w.battle.hand) if (card.uid==id && (!row.contains("card") || row.at("card")==card.skillId)) {
@@ -1038,8 +1103,11 @@ public:
                 }
             }
             else if (op=="layerLimit") {
-                auto& limit=data["layerLimits"][id][key];
-                limit=std::min(1000,(limit.is_null()?30:limit.get<int>())+row.at("bonus").get<int>());
+                for (const auto& unit:w.battle.entities) {
+                    if (row.value("target","self")=="enemies"?unit.team==owner.team:unit.entityId!=id) continue;
+                    auto& limit=data["layerLimits"][unit.entityId][key];
+                    limit=std::min(1000,(limit.is_null()?30:limit.get<int>())+row.at("bonus").get<int>());
+                }
             }
             else if (op=="bloodGain") {
                 if (owner.team!="ally" || data.value("mode","")!="blood") continue;
@@ -1125,6 +1193,9 @@ public:
                     if (!row.value("keepExtras",true)) card.extraInfos.clear();
                 }
                 else { card.uid=id; card.skillId=row.at("card").get<int>(); }
+                card.ignoreHandLimit=row.value("ignoreHandLimit",card.ignoreHandLimit);
+                card.unnamedLocked=row.value("locked",card.unnamedLocked);
+                if (row.value("freeAP",false)) card.extraInfos.push_back(enum_value::kExtraNotUseActPoint);
                 card.tempCard=row.value("temporary",card.tempCard);
                 if (row.contains("enchant")) card.enchants={row.at("enchant").get<int>()};
                 const int copies=row.value("copies",1);
@@ -1136,13 +1207,14 @@ public:
             {
                 if (row.contains("rankByBuffs") && !chosen.contains(target.entityId)) continue;
                 const auto side=row.value("target","self");
-                if ((signal=="hit" && side!="selfOnly") || side=="target")
+                if ((signal=="hit" && side!="selfOnly" && !row.value("spread",false)) || side=="target")
                 {
                     if (target.entityId!=action.target) continue;
                 }
                 else if (!Active(target) || (side=="team"?target.team!=owner.team:
                     side=="enemies"?target.team==owner.team:side=="all"?false:
                     side=="actor"?target.entityId!=action.actor:target.entityId!=id)) continue;
+                if (row.value("excludePrimary",false) && target.entityId==action.target) continue;
                 if (row.contains("targetFamily") && data.value("damageFamilies",Json::object()).value(target.entityId,0)!=row.at("targetFamily")) continue;
                 const auto& to=target.entityId;
                 if (row.contains("minPoison") || row.contains("maxPoison")) {
@@ -1229,7 +1301,7 @@ public:
                         while ((roll-=pool.at(n).value("weight",1))>0) ++n;
                         const Json buff=pool.at(n).at("buff");
                         Buffs::Apply(ctx,grant,target,buff);
-                        ctx.events.push_back({{"type","poolDraw"},{"actor",id},{"target",to},{"buff",buff.at("id")}});
+                        ctx.events.push_back({{"type","poolDraw"},{"skill",action.skill},{"actor",id},{"target",to},{"buff",buff.at("id")}});
                         if (!row.value("repeat",false))
                             for (auto it=pool.begin();it!=pool.end();) {
                                 if (it->at("buff").at("id")==buff.at("id")) it=pool.erase(it); else ++it;
@@ -1251,11 +1323,15 @@ public:
                 if (op=="burn" || op=="halo") {
                     const int requested=row.at("layers").get<int>();
                     const double panel=power!=0 || !stat?power:stat(w,owner,"attack");
-                    const int added=LayeredDot::Apply(w,grant,target,panel,requested,op=="halo");
-                    if (added<0) continue;
+                    const int added=LayeredDot::Apply(w,grant,target,panel,requested,op=="halo",row.value("allowAtThreshold",false));
+                    if (added<0) {
+                        ctx.events.push_back({{"type","layersRejected"},{"actor",id},{"target",to},{"resource",op},
+                            {"skill",grant.skill},{"requested",requested},{"reason",requested<=0?"invalidAmount":"multiTargetThreshold"}});
+                        continue;
+                    }
                     if (Enabled(data,Glow::Id)) Glow::Observe(w,owner,target,requested);
                     ctx.events.push_back({{"type","layersApplied"},{"actor",id},{"target",to},{"resource",op},
-                        {"skill",grant.skill},{"requested",requested},{"added",added},{"overflow",requested-added},
+                        {"skill",grant.skill},{"requested",requested},{"added",added},{"reason",added?"":"cap"},{"overflow",requested-added},
                         {"total",data.at(op).at(to).at("layers")},{"attack",panel},{"extra",action.payload.value("extraAction",false)}});
                 }
                 if ((op=="cleanse" || spent) && row.contains("categories"))
@@ -1263,8 +1339,15 @@ public:
                     const auto types=row.at("categories").get<std::set<std::string>>();
                     if (Buffs::PurifyKinds(ctx,to,id,row.value("kinds",1),types) && op=="cleanse") continue;
                 }
-                if (row.contains("buff")) Buffs::Apply(ctx,grant,target,
-                    row.contains("selectedBuff") && to==action.target?row.at("selectedBuff"):row.at("buff"));
+                if (row.contains("buff")) {
+                    auto mark=row.contains("selectedBuff") && to==action.target?row.at("selectedBuff"):row.at("buff");
+                    if (!frozen.empty()) {
+                        for (const auto& [field,value]:frozen.items()) mark["modifiers"][field]=value;
+                        mark["renewSnapshot"]=true;
+                    }
+                    Buffs::Apply(ctx,grant,target,mark);
+                    Buffs::SyncHealth(w);
+                }
                 if (op=="stripShield") {
                     SelectBuffs(ctx,grant,owner,target,{{"tags",Json::array({"shield"})}},"removeBuffs",power);
                 }
@@ -1294,6 +1377,7 @@ public:
                 ctx.events.back()["calculation"]={{"input",input},{"rate",factor},{"base",base},{"shield",bonus},{"received",incoming},{"amount",amount}};
             }
         }
+        if (ran) Buffs::SyncHealth(w);
         if (!counterPrefix_.empty()) return ran;
         // Dispatch once for the entity whose signal is being processed, never per provider.
         if (!shared_.empty() && owner.team=="ally" && data.contains("moduleOrder"))
@@ -1329,6 +1413,7 @@ private:
                     if (row.at("on")==signal) rows.push_back(row);
                 if (spec.contains("program") && !programs_.contains(cacheKey)) programs_[cacheKey]=spec.at("program");
             }
+            Json payment;
             bool invoke=!method.empty();
             if (programs_.contains(cacheKey)) {
                 const auto& signals=programs_.at(cacheKey).at("signals");
@@ -1351,6 +1436,9 @@ private:
                 for (const auto* keyName:{"requested","added","overflow","total","before","after","delta","targetCount","hitFamily","spent","rank","ritualSpent"})
                     if (action.payload.contains(keyName) && action.payload.at(keyName).is_number())
                         context[keyName]=action.payload.at(keyName);
+                context["replayed"]=action.payload.value("replayed",false);
+                if (signal=="choiceConfirmed") context["choice"]=action.payload.at("choice");
+                if (signal=="activeLoss") context["loss"]=action.payload.at("loss");
                 if (signal=="receivedHeal") context["healing"]=action.payload.at("healing");
                 context["gaugeType"]=action.payload.value("gaugeType","");
                 context["reason"]=action.payload.value("reason","");
@@ -1392,10 +1480,29 @@ private:
                         {"halo",data.contains("halo") && data.at("halo").contains(u.entityId)?data.at("halo").at(u.entityId).value("layers",0):0},
                         {"hp",u.currentHp},{"maxHp",u.maxHp},{"shield",u.shieldValue},{"gauge",u.exPoint},{"power",Eureka(u)}});
                 for (const auto& card:w.battle.hand)
-                    context["hand"].push_back({{"actor",card.uid},{"skill",card.skillId}});
+                    context["hand"].push_back({{"actor",card.uid},{"skill",card.skillId},{"energy",card.energy},{"extraInfos",card.extraInfos},{"ignoreHandLimit",card.ignoreHandLimit}});
                 for (const auto* field:{"charges","timed","actionArea","objects","extraSelection","moxieLimits","layerLimits"})
                     if (data.contains(field)) context[field]=data.at(field);
+                if (data.contains("payments") && data.at("payments").contains(key)) context["lastPayment"]=data.at("payments").at(key);
                 const auto result=packages::Execute(program,context,state);
+                if (result.contains("payment")) {
+                    const auto& spec=result.at("payment");
+                    const auto resource=spec.at("resource").get<std::string>();
+                    if (resource.empty() || resource=="gauge" || resource=="power" ||
+                        !spec.at("amount").is_number_integer() || spec.at("amount")<1 || spec.at("amount")>2147483647)
+                        throw std::runtime_error("INVALID_TEAM_PAYMENT");
+                    const int cost=spec.at("amount").get<int>();
+                    const int balance=data.contains("charges") && data.at("charges").contains(owner.team)?
+                        data.at("charges").at(owner.team).value(resource,0):0;
+                    payment={{"type","teamPayment"},{"actor",owner.entityId},{"pool",owner.team},{"key",key},
+                        {"resource",resource},{"amount",cost},{"before",balance},{"ok",balance>=cost},
+                        {"after",balance>=cost?balance-cost:balance},{"request",spec.value("request","")}};
+                    if (balance<cost) {
+                        data["payments"][key]=payment;
+                        ctx.events.push_back(payment);
+                        return false;
+                    }
+                }
                 if (result.contains("state")) {
                     state=result.at("state");
                     if (!state.is_object() || state.dump().size()>16384) throw std::runtime_error("INVALID_SCRIPT_STATE");
@@ -1411,6 +1518,9 @@ private:
                     }
                 }
             }
+            const auto debit=[&](World& dest) {
+                if (!payment.is_null()) dest.mechanics["charges"][owner.team][payment.at("resource").get<std::string>()]=payment.at("after");
+            };
             bool ran=false;
             if (!rows.empty()) {
                 Recipes batch;
@@ -1430,9 +1540,15 @@ private:
                 batch.Bind(owner.characterId,rows,{});
                 // Validate the complete set on a disposable copy before touching the live world.
                 World trial=w;
+                debit(trial);
                 Events ignored;
                 batch.Run(signal,{trial,ignored},Unit(trial,owner.entityId),action,power,chance,outgoing,received,spentKey,damage);
+                debit(w);
                 ran=batch.Run(signal,ctx,owner,action,power,chance,outgoing,received,spentKey,damage);
+            } else debit(w);
+            if (!payment.is_null()) {
+                data["payments"][key]=payment;
+                ctx.events.push_back(payment);
             }
             if (invoke) {
                 data["packageState"][key]=std::move(state);

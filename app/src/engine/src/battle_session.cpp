@@ -286,6 +286,29 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
                         });
                         if (!preferred.empty()) legal=std::move(preferred);
                     }
+                    const auto priorityMode=action.payload.value("priority","");
+                    if (!priorityMode.empty() && action.payload.value("extraAction",false)) {
+                        const auto& d=world.mechanics;
+                        const auto score=[&](const std::string& id)->double {
+                            const auto& u=mechanics::Unit(world,id);
+                            if (priorityMode=="boss") return d.contains("bosses") && d.at("bosses").value(id,false)?1:0;
+                            if (priorityMode=="highestLayers") {
+                                const auto layer=action.payload.value("layerKey","");
+                                if (layer=="halo" || layer=="burn")
+                                    return d.contains(layer) && d.at(layer).contains(id)?d.at(layer).at(id).value("layers",0):0;
+                                double total=0;
+                                if (d.contains("timed")) for (const auto& mark:d.at("timed"))
+                                    if (mark.value("target","")==id && mark.value("id",0)==action.payload.value("buffId",0))
+                                        total+=mark.value("layers",1);
+                                return total;
+                            }
+                            const double hp=d.contains("hp")?d.at("hp").value(id,static_cast<double>(u.currentHp)):static_cast<double>(u.currentHp);
+                            return priorityMode=="lowestHpRatio"?-hp/static_cast<double>(std::max<std::int64_t>(1,u.maxHp)):-hp;
+                        };
+                        double best=score(legal.front());
+                        for (const auto& id:legal) best=std::max(best,score(id));
+                        std::erase_if(legal,[&](const auto& id){return score(id)<best;});
+                    }
                     action.target = legal[Pick(world, legal.size())];
                     events.push_back({{"type", "retarget"}, {"target", action.target}});
                 }
@@ -509,6 +532,7 @@ Draft PlanCards(World& world, const Json& operations, const CardRuleTable& cards
             result.actions.back().selected=op.selected;
             result.actions.back().played=op.played;
             result.actions.back().payload.erase("extraAction");
+            result.actions.back().payload.erase("replayed");
             result.actions.back().payload.erase("autoTarget");
             result.actions.back().payload.erase("inspiration");
             if (op.inspiration>0 && world.mechanics.value("inspire",false))

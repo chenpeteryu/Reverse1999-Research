@@ -172,7 +172,7 @@ Json Execute(const Json& program,const Json& context,const Json& state)
     size_t bytes=32768;
     auto out=Read(L,0,nodes,bytes);
     if (!out.is_object() || out.dump().size()>65536) throw std::runtime_error("SCRIPT_OUTPUT");
-    for (const auto& item:out.items()) if (item.key()!="state" && item.key()!="ops")
+    for (const auto& item:out.items()) if (item.key()!="state" && item.key()!="ops" && item.key()!="payment")
         throw std::runtime_error("SCRIPT_OUTPUT_FIELD");
     return out;
 }

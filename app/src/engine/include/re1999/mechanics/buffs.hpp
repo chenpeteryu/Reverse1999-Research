@@ -112,7 +112,7 @@ struct BuffTable
         if (row.contains("name") && !row["name"].is_string()) return false;
         for (const auto& [key,value]:row.at("modifiers").items())
         {
-            static const std::set<std::string> allowed={"attackFlat","defenseFlat","mdefenseFlat","attack","defense","mdefense","crit","critResist",
+            static const std::set<std::string> allowed={"maxHpFlat","maxHp","healingReceivedPerMissing","attackFlat","defenseFlat","mdefenseFlat","attack","defense","mdefense","crit","critResist",
                 "critDamage","critDefense","damage","reduction","penetration","spellPower","ritualPower",
                 "singleDamage","groupDamage","ritualDamage","spellDamage","overflowToCritDamage","extraPower","genesis","genesisReduction","restraint","healing","healingReceived",
                 "shield","shieldReceived","finalDamage","finalReduction","power","taken"};
@@ -171,6 +171,32 @@ struct BuffTable
 
 struct Buffs
 {
+    static void SyncHealth(World& w)
+    {
+        auto& d=w.mechanics;
+        if (!d.contains("timed")) return;
+        for (auto& unit:w.battle.entities) {
+            const auto& id=unit.entityId;
+            double flat=0,rate=0;
+            for (const auto& mark:d.at("timed")) {
+                if (mark.value("target","")!=id || !mark.contains("modifiers") ||
+                    (mark.value("left",1)<=0 && !Permanent(mark))) continue;
+                const auto& m=mark.at("modifiers");
+                flat+=m.value("maxHpFlat",0.0)*mark.value("layers",1);
+                rate+=m.value("maxHp",0.0)*mark.value("layers",1);
+            }
+            if (flat==0 && rate==0 && (!d.contains("baseMaxHp") || !d.at("baseMaxHp").contains(id))) continue;
+            auto& base=d["baseMaxHp"][id];
+            if (base.is_null()) base=unit.maxHp;
+            const double result=base.get<double>()*(1+rate)+flat;
+            if (!std::isfinite(result) || result>=0x1p63) throw std::runtime_error("INVALID_MAX_HP");
+            unit.maxHp=std::max<std::int64_t>(1,static_cast<std::int64_t>(std::floor(result)));
+            unit.currentHp=std::min(unit.currentHp,unit.maxHp);
+            if (d.contains("hp") && d.at("hp").contains(id) && d.at("hp").at(id)>unit.maxHp)
+                d["hp"][id]=unit.maxHp;
+            if (flat==0 && rate==0) d["baseMaxHp"].erase(id);
+        }
+    }
     static bool Matches(const Json& mark,const std::string& feature)
     {
         if (!mark.is_object() || !mark.contains("featureTypes")) return false;
@@ -323,6 +349,10 @@ struct Buffs
                 const int before=it->value("layers",1);
                 const int limit=cap?cap:2147483647;
                 if (renew && row.value("refreshDuration",true)) (*it)["left"]=turns;
+                if (renew && row.value("renewSnapshot",false)) {
+                    (*it)["modifiers"]=row.at("modifiers");
+                    (*it)["source"]=action.actor;
+                }
                 Layers(ctx,*it,std::min(before,limit)+std::min(amount,std::max(0,limit-before)));
                 if (renew) ctx.events.push_back({{"type","refreshed"},{"mark",*it}});
                 if (before>=limit) ctx.events.push_back({{"type","buffCapped"},{"target",target.entityId},{"group",group},{"refreshed",renew}});
