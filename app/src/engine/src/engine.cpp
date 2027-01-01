@@ -709,11 +709,11 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                         if (!field.starts_with("50019#")) continue;
                         const auto when=GetStringOr(effect,("condition"+suffix).c_str());
                         if ((when!="208" && when!="210") || GetStringOr(effect,("behaviorTarget"+suffix).c_str())!="103") continue;
-                        if (field=="50019#10002" || field=="50019#10004" ||
-                            field=="50019#22100003" || field=="50019#10006") {
-                            circle=std::stoi(field.substr(6));
-                            break;
-                        }
+                        const auto number=field.substr(6);
+                        if (number.empty() || number.size()>10 || (number.size()==10 && number>"2147483647") ||
+                            number.find_first_not_of("0123456789")!=std::string::npos) continue;
+                        circle=std::stoi(number);
+                        if (circle>0) break;
                     }
 
                     if (skill.id<=0 || skill.id>2000000000 || !ids.insert(static_cast<int>(skill.id)).second)

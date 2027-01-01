@@ -186,7 +186,7 @@ public:
     void Bind(const std::string& key,const Json& rows,const Passives& passives)
     {
         static const std::set<std::string> signals={"receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
-            "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","activeLoss","beforeSelect","choiceConfirmed","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction"};
+            "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","activeLoss","beforeSelect","choiceConfirmed","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction","afterPayment"};
         static const std::set<std::string> ops={"buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
             "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
         for (const auto& row:rows)
@@ -199,6 +199,7 @@ public:
                 !ops.contains(row.at("op").get<std::string>()) ||
                 (row.contains("buff") && !BuffTable::Valid(row.at("buff"))) ||
                 (row.contains("selectedBuff") && (!row.contains("buff") || !BuffTable::Valid(row.at("selectedBuff")))) ||
+                (row.at("on")=="afterPayment" && (row.at("op")!="hpLoss" || row.contains("spend"))) ||
                 (row.at("on")=="spent" && row.contains("spend")))
                 throw std::runtime_error("INVALID_BATTLE_RECIPE");
             if (row.at("op")=="provider")
@@ -1509,7 +1510,7 @@ public:
                     ctx.events.push_back({{"type","sturdy"},{"actor",id},{"target",to},{"total",stock}});
                 }
                 if (op=="stableGenesis" || op=="heal" || op=="damage" || op=="hpLoss" || op=="lifesteal")
-                    data["effectQueue"].push_back({{"owner",id},{"target",to},{"skill",action.skill},{"rule",row},
+                    data[signal=="afterPayment"?"paymentLosses":"effectQueue"].push_back({{"owner",id},{"target",to},{"skill",action.skill},{"rule",row},
                         {"lost",damage?damage->hpLoss:0.0}});
                 if (op!="shield") continue;
                 const double lost=damage?damage->hpLoss:0;

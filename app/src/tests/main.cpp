@@ -350,16 +350,11 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 const Action note{"ally-1",2240002,"",false};
                 Hit strike;
                 mechanics::Modules::Modify({sample.mechanics,unit,unit,note,0,true,true},strike);
-                Check(strike.rate==2.6 && strike.bonus==.4,"modules: shared rate and additive field");
-                sample.mechanics["damageFamilies"][unit.entityId]=1;
-                Hit physical;
-                mechanics::Field::Modify({sample.mechanics,unit,unit,note,0,true,true},physical);
-                Check(physical.bonus==.4,"field follows character family, not attack type");
-                auto pooled=note;
-                pooled.payload["teamFieldBonus"]=.3;
-                Hit combined;
-                mechanics::Field::Modify({sample.mechanics,unit,unit,pooled,0,true,true},combined);
-                Check(combined.bonus==.3,"pooled field replaces the last actor bonus exactly once");
+                Check(strike.rate==2.6 && strike.bonus==.2,"modules: only declared shared bonus");
+                mechanics::Field::Place({sample,log},note,unit,98765);
+                Check(sample.mechanics.at("circle").at("id")==98765,"field replacement by arbitrary id");
+                mechanics::Field::Round({sample,log});
+                Check(sample.mechanics.at("circle").at("left")==2,"field duration");
                 auto eye=world;
                 roster.at("character.37")={31550140};
                 eye.mechanics["teamProviders"]["ally-1"]["eye"]={{"entryAmount",4}};
@@ -668,7 +663,7 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                             hit.at("recipient")=="ally-1" && hit.at("skill")==901) ++reflectedHits;
                         if (hit.value("kind","")=="additional" && hit.at("category")=="genesis") ++additional;
                     }
-                    Check(reflectedHits==1 && additional==1,"one reflection per attack with extra genesis, credited to holder");
+                    Check(reflectedHits==1 && additional==0,"one reflection without implicit extra segments");
                 }
                 if (engine.Content().characters.contains("character.3139") &&
                     !engine.Content().characters.at("character.3139").definition.value("battleRules",re1999::Json::array()).empty())
@@ -907,7 +902,9 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     Check(std::any_of(trace.begin(),trace.end(),[&](const auto& event){
                         return event.at("type")=="damage" && event.at("critical")== (rate>0);
                     }),"status: ultimate resolves with forced crit outcome");
-                    Check(rules->Controlled(sample,normal)==(rate<0),"status: critical ultimate cleanses stun only on crit");
+                    Check(rules->Controlled(sample,normal),"status: critical hit alone does not cleanse");
+                    mechanics::Buffs::Dispel({sample,trace},"ally-1",{"control","ailment"},"ally-2");
+                    Check(!rules->Controlled(sample,normal),"status: explicit cleanse removes stun");
                     Check(mechanics::Buffs::Has(sample,mechanics::Unit(sample,"ally-1"),"CantSelect"),
                           "status: undispellable survives");
                 }
@@ -1023,8 +1020,17 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
             if (engine.Content().characters.contains("character.3023") &&
                 engine.Content().characters.contains("character.3020"))
             {
-                auto party=BuildWorldFromContent(engine.Content(),"stage.10805",{"character.3023","character.3020"});
-                auto ruleset=CreateStage10805(party,engine.Content());
+                auto fixture=engine.Content();
+                fixture.characters.at("character.3023").definition["battleRules"]=re1999::Json::parse(R"([
+                  {"on":"cast","skill":30230121,"op":"grant","target":"team","buff":{"id":811,"group":811,"modifiers":{"damage":0.15},"turns":2,"negative":false}},
+                  {"on":"cast","skill":30230121,"op":"grant","target":"self","buff":{"id":812,"group":812,"modifiers":{"penetration":0.1},"turns":2,"negative":false}},
+                  {"on":"cast","skill":30230122,"op":"grant","target":"team","buff":{"id":813,"group":811,"modifiers":{"damage":0.2,"reduction":0.2},"turns":2,"negative":false}}
+                ])");
+                fixture.characters.at("character.3020").definition["battleRules"]=re1999::Json::parse(R"([
+                  {"on":"cast","skill":30200121,"op":"grant","target":"target","buff":{"id":814,"group":814,"modifiers":{"defense":-0.15,"reduction":-0.15},"turns":2,"negative":true}}
+                ])");
+                auto party=BuildWorldFromContent(fixture,"stage.10805",{"character.3023","character.3020"});
+                auto ruleset=CreateStage10805(party,fixture);
                 Check(bool(ruleset),"buff: party");
                 if (!ruleset) return;
                 auto& w=party.world;
@@ -1091,22 +1097,15 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 mechanics::Buffs::Collect(w.mechanics,"enemy-1",expired);
                 Check(expired.Get("critResist")==0,"buff: one turn expiry");
             }
-            if (engine.Content().characters.contains("character.3110"))
             {
-                const auto& skills=engine.Content().characters.at("character.3110").skills;
-                if (std::any_of(skills.begin(),skills.end(),[](const auto& skill) {
-                    return skill.id==31100131 && skill.raw.contains("numericBuffs");
-                }))
-                {
-                    auto party=BuildWorldFromContent(engine.Content(),"stage.10805",{"character.3110","character.37"});
-                    auto adapter=CreateStage10805(party,engine.Content());
-                    Check(bool(adapter),"buff: Liang Yue party");
-                    if (!adapter) return;
+                auto party=BuildWorldFromContent(engine.Content(),"stage.10805",{"character.37","character.3053"});
+                if (party.ok) {
                     auto& w=party.world;
                     Events log;
-                    adapter->Begin(w,log);
-                    w.battle.entities.front().exPoint=5;
-                    adapter->Resolve(w,{"ally-1",31100131,"enemy-1",true},0,log);
+                    re1999::Json mark={{"id",901},{"group",901},{"turns",2},{"negative",false},
+                        {"stacking","independent"},{"cap",6},{"modifiers",{{"attack",.01}}}};
+                    for (auto& u:w.battle.entities) if (u.team=="ally")
+                        for(int n=0;n<6;++n) mechanics::Buffs::Apply({w,log},{"ally-1",901},u,mark);
                     const auto& layers=w.mechanics.at("timed");
                     auto sixEach=[&](int duration) {
                         for (const auto* unit:{"ally-1","ally-2"})
@@ -1116,7 +1115,7 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                         return true;
                     };
                     Check(sixEach(2),"buff: six layers per ally");
-                    adapter->Resolve(w,{"ally-1",31100111,"enemy-1",false},0,log);
+                    mechanics::Buffs::ExtendTeam({w,log},"ally",901,1);
                     Check(sixEach(3),"buff: extend entire team");
                 }
             }
@@ -1139,6 +1138,10 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                   !Attributes::Advantage(4,1) && !Attributes::Advantage(1,0),"attributes: career pairs");
             if (rules)
             {
+                auto fixture=engine.Content();
+                fixture.characters.at("character.37").definition["battleRules"].push_back(
+                    {{"op","segment"},{"on","cast"},{"kind","genesis"},{"critical",true},{"basis","attack"},{"rate",.4},{"segmentId","test"}});
+                auto segmented=CreateStage10805(real,fixture);
                 for (bool strong:{false,true}) for (bool critical:{false,true})
                 {
                     auto scenario=world;
@@ -1150,7 +1153,7 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     scenario.mechanics["attributes"]["ally-1"]={{"spellPower",.25},{"crit",critical?2:-2},{"genesis",.5}};
                     scenario.mechanics["timed"].push_back({{"target","ally-1"},{"id",9999},{"left",2},
                         {"modifiers",{{"spellPower",.25},{"finalDamage",.25}}}});
-                    rules->Resolve(scenario,{"ally-1",30660111,"enemy-1",false},0,log);
+                    segmented->Resolve(scenario,{"ally-1",30660111,"enemy-1",false},0,log);
                     bool mainHit=false, bonusHit=false;
                     for (const auto& event:log)
                     {
@@ -1191,15 +1194,11 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 if (!hero.powerInfos.contains(1)) return;
                 hero.exPoint=5;
                 rules->Resolve(scenario,{"ally-1",30660131,"ally-1",true},0,log);
-                Check(Eureka(hero)==3 && !scenario.mechanics.contains("pool"),"eureka: ritual plus passive");
+                Check(Eureka(hero)==0,"no implicit ritual power");
+                Check(ChangeEureka(scenario,hero,3,log,"test"),"explicit power gain");
                 Check(!ChangeEureka(scenario,hero,-5,log,"test") && Eureka(hero)==3,"eureka: atomic spend");
-                hero.exPoint=5;
-                rules->Resolve(scenario,{"ally-1",30660131,"ally-1",true},0,log);
-                int follows=0;
-                for (const auto& ev:log)
-                    if (ev.value("type","")=="cast" && ev.value("skill",0)==30660181) ++follows;
-                Check(follows==1 && Eureka(hero)==0 && !scenario.mechanics.contains("pool"),
-                      "eureka: overflow discarded, follow once, no free inspiration");
+                ChangeEureka(scenario,hero,5,log,"test");
+                Check(Eureka(hero)==5 && ChangeEureka(scenario,hero,-5,log,"test") && Eureka(hero)==0,"power cap and spend");
             }
             if (engine.Content().characters.at("character.37").definition.contains("portrayLevels"))
             {
@@ -1219,10 +1218,9 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     auto& unit=match.world.battle.entities.front();
                     unit.exPoint=5;
                     chosen->Resolve(match.world,{"ally-1",30660131,"ally-1",true},0,events);
-                    Check(Eureka(unit)==(level==5?0:level==3?4:3),"portray: ritual gain and follow");
-                    if (level==5)
-                        Check(match.world.mechanics.at("portraySkills").at("character.37").at("variants").at("30660141")==30660143 &&
-                              match.world.mechanics.at("enlighten")==2,"portray: cumulative passive and stacks");
+                    Check(unit.exPoint==0 && !match.world.mechanics.contains("enlighten"),"portray: cost without implicit effects");
+                    if (level==5) Check(match.world.mechanics.at("portraySkills").at("character.37").at("variants").at("30660141")==30660143,
+                                        "portray: cumulative passive");
                 }
             }
             if (engine.Content().characters.contains("character.3079") &&
@@ -1239,22 +1237,9 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 auto& hero=state.battle.entities.at(0);
                 auto& six=state.battle.entities.at(1);
                 auto& aleph=state.battle.entities.at(2);
-                Check(Eureka(hero)==0 && six.powerInfos.at(1).max==6 &&
-                      aleph.powerInfos.at(1).max==7 && Eureka(aleph)==4,"eureka: independent caps");
-                ChangeEureka(state,six,4,log,"test");
-                powerRules->Resolve(state,{"ally-2",30790113,"enemy-1",false},0,log);
-                Check(Eureka(six)==6 && Eureka(hero)==0,"eureka: 6 threshold and clamp");
-                powerRules->Resolve(state,{"ally-2",30790121,"ally-1",false},0,log);
-                Check(Eureka(six)==1 && state.mechanics.at("pool")==5 &&
-                      state.mechanics.at("timed").back().at("id")==5022,"eureka: empower and inspiration");
-                Action extra{"ally-2",30790111,"enemy-1",false};
-                extra.payload["extraAction"]=true;
-                powerRules->Resolve(state,extra,0,log);
-                Check(Eureka(hero)==1 && Eureka(six)==2,"eureka: other ally extra action once");
-                ChangeEureka(state,six,4,log,"test");
-                six.exPoint=5;
-                powerRules->Resolve(state,{"ally-2",30790131,"enemy-1",true},0,log);
-                Check(Eureka(six)==0 && state.mechanics.at("pool")==11,"eureka: ritual cost");
+                const auto oldSix=Eureka(six),oldHero=Eureka(hero),oldOther=Eureka(aleph);
+                Check(ChangeEureka(state,six,99,log,"test") && Eureka(six)==six.powerInfos.at(1).max,"resource clamp");
+                Check(Eureka(hero)==oldHero && Eureka(aleph)==oldOther && Eureka(six)>oldSix,"independent power balances");
             }
             for (const auto& [key,c] : engine.Content().characters)
             {
@@ -1386,6 +1371,12 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     auto& stats=catalog.characters.at(id).stats;
                     stats["attack"]=1000; stats["crit"]=1000; stats["critDmg"]=1500; stats["technic"]=0;
                 }
+                catalog.characters.at("character.3030").definition["battleRules"]=re1999::Json::parse(R"([
+                  {"on":"cast","op":"heal","skill":30300121,"target":"team","basis":"attack","rate":0.8}])");
+                catalog.characters.at("character.3024").definition["battleRules"]=re1999::Json::parse(R"([
+                  {"on":"cast","op":"heal","skill":30240121,"target":"team","basis":"targetMissing","rate":0.25}])");
+                catalog.characters.at("character.3125").definition["battleRules"].push_back(
+                    {{"on","afterPayment"},{"op","hpLoss"},{"skill",31250111},{"target","self"},{"basis","targetHp"},{"rate",.1},{"reason","skill"}});
                 auto sample=BuildWorldFromContent(catalog,"stage.10805",{"character.3030","character.3024","character.3125"});
                 auto adapter=CreateStage10805(sample,catalog);
                 Check(adapter!=nullptr,"support: factory");

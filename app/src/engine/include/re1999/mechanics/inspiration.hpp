@@ -44,22 +44,6 @@ struct Inspiration : Module
             data["lastPlayer"]=a.actor;
         }
     }
-    static void Finish(Context ctx,EntityRuntime& actor,const Action& a,const Passives& p,int)
-    {
-        auto& w=ctx.world;
-        auto& events=ctx.events;
-        auto& data=w.mechanics;
-        const auto group=a.skill/10;
-        const bool plusHit=traits::Has("noteHit",group);
-        const bool plusDamage=traits::Has("noteDamage",group);
-        if ((plusHit || plusDamage || traits::Has("noteSpend",group)) && ChangeEureka(w,actor,-2,events,"skill"))
-        {
-            if (plusHit) data["extraNotes"]=data.value("extraNotes",0)+1;
-            if (plusDamage) data["improvBonus"]=data.value("improvBonus",0.0)+traits::Ranked("improvBonus",a.skill,.20);
-            if (traits::Match("refundNotes",p) && Pick(w,4)==0)
-                ChangeEureka(w,actor,1,events,"refund");
-        }
-    }
     static void End(Context ctx,const Roster&)
     {
         for (auto& card:ctx.world.battle.hand) card.energy=0;

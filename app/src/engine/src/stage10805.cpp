@@ -310,7 +310,6 @@ class StageRules final : public LocalRulesBase
     }
 
 
-    const int follow=traits::One("geometryFollow");
     std::map<std::string,std::set<int>> passive_;
     std::map<int,int> circles_;
     mechanics::Recipes recipes_;
@@ -332,7 +331,7 @@ class StageRules final : public LocalRulesBase
 
     void TeamAttack(World& w,Events& events,const Action& action,int points,int count) const
     {
-        double members=0,fieldBonus=0;
+        double members=0;
         Json panel=Json::object();
         Attributes average;
         average.independent=0;
@@ -343,7 +342,6 @@ class StageRules final : public LocalRulesBase
             const auto& stats=units_.at(u.characterId).stats;
             const auto bonuses=Effects(w,u.entityId);
             average.Add(bonuses.values);
-            fieldBonus+=mechanics::Field::Outgoing(w.mechanics,u,1-Hp(w,u)/static_cast<double>(u.maxHp));
             average.independent+=bonuses.independent;
             panel["attack"]=panel.value("attack",0.0)+bonuses.Stat(stats,"attack");
             for (auto key:{"crit","critDmg","addDmg"})
@@ -358,7 +356,6 @@ class StageRules final : public LocalRulesBase
         for (int i=0;i<count;++i)
         {
             auto note=action;
-            note.payload["teamFieldBonus"]=fieldBonus/members;
             auto legal=Targets(w,note);
             if (legal.empty()) break;
             note.target=legal[Pick(w,legal.size())];
@@ -472,25 +469,9 @@ public:
             for (const auto& skill:c.skills)
             {
                 if (skill.raw.value("circle",0)) recipes_.RequireFeature(c.id,"field");
-                if (traits::Has("criticalCleanse",skill.id)) recipes_.RequireFeature(c.id,"purification");
             }
             Profile profile{c.stats};
             CriticalStats::Prepare(profile.stats);
-            // Legacy portrait bonus, separate from the insight entry grant.
-            if (rank>=1 && traits::Match("geometry",passive_.at(c.id)))
-                profile.stats["crit"]=profile.stats.at("crit").get<double>()+200.0;
-            // Older local packages may lack some permanent entry modifiers.
-            // A matching rule owns that attribute even when its value changes.
-            auto legacyEntry=[&](int passive,const std::string& stat,double amount) {
-                if (!passive_.at(c.id).contains(passive)) return;
-                for (const auto& row:rows)
-                    if (row.value("passive",0)==passive && row.at("on")=="entry" && row.at("op")=="grant" &&
-                        row.value("target","self")=="self" && row.at("buff").at("modifiers").contains(stat)) return;
-                auto& value=profile.stats["modifiers"][stat];
-                value=(value.is_null()?0.0:value.get<double>())+amount;
-            };
-            for (const auto& entry:traits::Rules().entry)
-                legacyEntry(entry.at(0).get<int>(),entry.at(1).get<std::string>(),entry.at(2).get<double>());
             const auto& def=c.definition;
             profile.boss=def.value("boss",false);
             if (def.contains("identity")) profile.damageFamily=def.at("identity").value("dmgType",0);
@@ -625,10 +606,6 @@ public:
                 mental_[id]=effect.value("damageType",Json())=="mental";
             }
         }
-        for (const auto& [id,passives]:passive_)
-            if (traits::Match("geometry",passives))
-                rates_[follow]=Level(id)>=4?2.40:Level(id)>=2?1.80:1.20;
-        mental_[follow] = true;
         mental_[traits::One("improv")]=true;
     }
 
@@ -640,7 +617,6 @@ public:
         for (const auto& u:b.entities)
         {
             const auto& stats=units_.at(u.characterId).stats;
-            if (traits::Match("geometry",passive_.at(u.characterId))) data["geometryActors"][u.entityId]=true;
             data["ritualIds"][u.entityId]=units_.at(u.characterId).rituals;
             data["damageFamilies"][u.entityId]=units_.at(u.characterId).damageFamily;
             if (units_.at(u.characterId).boss) data["bosses"][u.entityId]=true;
@@ -802,6 +778,27 @@ public:
             {{"reason",reason},{"loss",event}}});
     }
 
+    void ApplyLoss(World& w,Events& events,const Json& item) const
+    {
+        auto& d=w.mechanics;
+        const auto& row=item.at("rule");
+        auto& owner=Unit(w,item.at("owner").get<std::string>());
+        auto& target=Unit(w,item.at("target").get<std::string>());
+        const auto& from=owner.entityId;
+        const auto& to=target.entityId;
+        const auto hp=Hp(w,target);
+        const double input=recipes_.Scale(w,owner,target,row,0,item.at("lost").get<double>());
+        const double amount=std::max(0.0,row.value("flat",0.0)+input*row.value("rate",1.0));
+        const double floor=std::max(row.value("floor",0.0),static_cast<double>(target.maxHp)*std::max(row.value("floorRatio",0.0),from==to?row.value("selfFloorRatio",0.0):0.0));
+        const double cap=row.contains("sourceMaxRatio")?static_cast<double>(owner.maxHp)*row.at("sourceMaxRatio").get<double>():amount;
+        const double loss=std::min({amount,cap,std::max(0.0,hp-floor)});
+        if (target.team=="ally") RecordLoss(w,events,target,loss*(1+row.value("extraBloodRatio",0.0)),false);
+        d["hp"][to]=hp-loss;
+        target.currentHp=static_cast<std::int64_t>(std::floor(hp-loss));
+        ActiveLoss(w,events,target,from,item.at("skill").get<int>(),loss,row.value("reason","hpLoss"));
+        target.dead=hp<=loss;
+    }
+
     void Drain(World& w,Events& events,std::size_t start) const
     {
         auto& d=w.mechanics;
@@ -944,7 +941,10 @@ public:
                 }
                 continue;
             }
-            const auto hp=Hp(w,target);
+            if (op=="hpLoss") {
+                ApplyLoss(w,events,item);
+                continue;
+            }
             const double input=recipes_.Scale(w,owner,target,row,0,item.at("lost").get<double>());
             const double amount=std::max(0.0,row.value("flat",0.0)+input*row.value("rate",1.0));
             if (op=="heal" || op=="lifesteal") {
@@ -957,15 +957,6 @@ public:
                 if (events.size()>healStart && events.back().value("type","")=="healing") events.back()["skill"]=item.at("skill");
             } else if (op=="stableGenesis") {
                 StableGenesis(w,events,{from,item.at("skill").get<int>(),to},amount);
-            } else if (op=="hpLoss") {
-                const double floor=std::max(row.value("floor",0.0),static_cast<double>(target.maxHp)*std::max(row.value("floorRatio",0.0),from==to?row.value("selfFloorRatio",0.0):0.0));
-                const double cap=row.contains("sourceMaxRatio")?static_cast<double>(owner.maxHp)*row.at("sourceMaxRatio").get<double>():amount;
-                const double loss=std::min({amount,cap,std::max(0.0,hp-floor)});
-                if (target.team=="ally") RecordLoss(w,events,target,loss*(1+row.value("extraBloodRatio",0.0)),false);
-                d["hp"][to]=hp-loss;
-                target.currentHp=static_cast<std::int64_t>(std::floor(hp-loss));
-                ActiveLoss(w,events,target,from,item.at("skill").get<int>(),loss,row.value("reason","hpLoss"));
-                target.dead=hp<=loss;
             } else if (op=="damage" && row.contains("periodicInstance")) {
                 Action periodic{from,item.at("skill").get<int>(),to};
                 periodic.payload["dot"]={{"resource","buff"},{"instance",row.at("periodicInstance")},{"automatic",row.at("automatic")}};
@@ -1079,7 +1070,6 @@ public:
         Drain(w,events,roundStart);
         SyncGauge(w);
         for (auto& u:b.entities) mechanics::Shields::Absorb(w,u,0);
-        CheckFollow(w,events);
         b.actPoint = 0;
         int front = 0;
         bool reserve = false;
@@ -1479,7 +1469,6 @@ public:
     {
         auto& data = w.mechanics;
         auto& actor = Unit(w, a.actor);
-        const bool hero = !shared && traits::Match("geometry",passive_.at(actor.characterId));
 
         const auto& atk = shared ? *shared : units_.at(actor.characterId).stats;
         const auto lost=1-Hp(w,actor)/static_cast<double>(actor.maxHp);
@@ -1499,7 +1488,7 @@ public:
                 }
             }
         const bool dual = dual_.contains(static_cast<int>(a.skill)) || policy.value("mode","")=="group";
-        const bool all = a.skill == follow || all_.contains(static_cast<int>(a.skill));
+        const bool all = all_.contains(static_cast<int>(a.skill));
         if (targets.empty()) return;
         if (bounce) {
             const auto choices=targets;
@@ -1526,8 +1515,6 @@ public:
             recipes_.Run("ammoStart",{w,events},actor,a);
         }
         const auto out=team ? *team : Effects(w,a.actor);
-        const bool boost = !shared && data.contains("insight") && data.at("insight").value(a.actor,0)>0;
-        const bool amplify = hero && data.value("enlighten", 0) > 0;
         const auto skill = static_cast<int>(a.skill);
         const auto castIndex=events.size();
         events.push_back({{"type","cast"},{"actor",a.actor},{"skill",skill}});
@@ -1575,7 +1562,7 @@ public:
             if (index==0) events.at(castIndex)["critical"]=crit;
             const bool sturdy = data.contains("sturdy") && data.at("sturdy").value(victim.entityId,0)>0;
             const auto& id = victim.entityId;
-            const double panel = shared ? atk.at("attack").get<double>() : out.Stat(atk,"attack") * (boost ? 1.10 : 1);
+            const double panel = shared ? atk.at("attack").get<double>() : out.Stat(atk,"attack");
             Hit hit;
             hit.attack = panel;
             hit.defense = in.Stat(def,mental ? "mdefense" : "defense");
@@ -1591,7 +1578,7 @@ public:
             scale("primary");
             hit.defenseDown=std::min(1.0,in.Get(mental?"mentalDown":"realityDown"));
             hit.penetration=std::min(1.0,out.Get("penetration"));
-            hit.power=out.Power(a.ultimate,a.payload.value("extraAction",false) || skill==follow || shared!=nullptr)+data.value("hitPower",0.0);
+            hit.power=out.Power(a.ultimate,a.payload.value("extraAction",false) || shared!=nullptr)+data.value("hitPower",0.0);
             data.erase("hitPower");
             if (advantage) hit.restraint=std::max(0.0,1.30+out.Get("restraint")+in.Get("restraintTaken"));
             hit.finalFactor=out.independent*in.independent*std::max(0.0,1+out.Get("finalDamage")-in.Get("finalReduction"));
@@ -1603,25 +1590,6 @@ public:
             const auto baseScale=data.value("hitScale",1.0);
             const auto extraScale=data.value("additionalScale",1.0);
             Modules::Modify({data,actor,victim,a,lost,mental,shared!=nullptr},hit);
-            if (traits::Has("fewTargets",skill) && targets.size()<3)
-                hit.rate+=(3-targets.size())*(Level(actor.characterId)>=1?1.5:1.0);
-            if (!shared && traits::Match("debuffCount",passive_.at(actor.characterId)))
-            {
-                std::set<int> kinds;
-                for (const auto& mark:data.at("timed"))
-                    if (mark.at("target")==id && (mark.value("negative",false) ||
-                        mark.at("id")==traits::One("ritualWound") || mark.at("id")==traits::One("wound")))
-                        kinds.insert(mark.value("buffGroup",mark.at("id").get<int>()));
-                for (const auto key:{"burn","halo"})
-                    if (data.contains(key) && data.at(key).contains(id) && data.at(key).at(id).value("layers",0)>0)
-                        kinds.insert(key[0]=='b' ? -1 : -2);
-                const int level=Level(actor.characterId);
-                if (!kinds.empty())
-                    hit.bonus+=level>=2?.24:.16;
-                if (mechanics::Enabled(data,"eureka") && traits::Has("debuffRitual",skill) && Eureka(actor)>=mechanics::Power::SixCost(level))
-                    hit.rate+=(level>=4?1.25:level>=1?1.0:.75)*
-                        static_cast<double>(std::min<std::size_t>(level>=5?6:4,kinds.size()));
-            }
             hit.critical = std::max(0.0,critFactor);
 
             if (!shared) Modules::OnHit(w,a,victim,panel);
@@ -1641,17 +1609,6 @@ public:
                 counters.emplace_back(mark.at("id").get<int>(),basis*mark.at("rebound").get<double>());
             }
             if (!finishing) Deal(w,events,strike,hit,mental?"mental":"reality","primary",crit,shared!=nullptr,advantage);
-            if (!finishing && hero)
-            {
-                // Same target even if the main hit already consumed all HP.
-                hit.genesis = true;
-                hit.rate = skill == follow ? rates_.at(follow)/3 : skill % 10 == 3 ? 1.00 : skill % 10 == 2 ? 0.60 : 0.40;
-                hit.attack=panel;
-                scale("additional");
-                hit.genesisBonus = (amplify ? 1.0 : 0)+out.Get("genesis")-in.Get("genesisReduction");
-                hit.finalFactor=data.value("additionalScale",1.0);
-                Deal(w,events,strike,hit,"genesis","additional",crit,shared!=nullptr,false);
-            }
             if (!shared && data.contains("segments") && data.at("segments").contains(a.actor)) {
                 const Json parts=data.at("segments").at(a.actor);
                 for (const auto& spec:parts) {
@@ -1747,22 +1704,6 @@ public:
             recipes_.Run("ammoEnd",{w,events},actor,a);
             data.erase("shot");
         }
-        if (boost) data["insight"][a.actor]=data.at("insight").at(a.actor).get<int>()-1;
-        if (amplify) data["enlighten"] = data.at("enlighten").get<int>() - 1;
-        if (hero && dual) AddSturdy(w,a.actor,traits::Has("sturdyTwo",skill) ? 2 : 1);
-    }
-
-    void CheckFollow(World& w,Events& events) const
-    {
-        for (auto& u:w.battle.entities)
-        {
-            if (!Active(u)||!traits::Match("geometry",passive_.at(u.characterId))||Eureka(u)<5) continue;
-            Action extra{u.entityId,follow,"",false};
-            extra.payload["extraAction"]=true;
-            if (Targets(w,extra).empty() || Controlled(w,extra)) continue;
-            if (ChangeEureka(w,u,-5,events,"follow"))
-                Attack(w,extra,events,std::generate_canonical<double,53>(w.random));
-        }
     }
 
     bool Resolve(World& w, const Action& input, std::size_t, Events& events) const override
@@ -1774,7 +1715,6 @@ public:
             Json& state;
             ~ScopedAction() { state.erase("segments"); state.erase("hitBasis"); state.erase("actionAttributes"); state.erase("actionTags"); state.erase("additionalScale"); state.erase("hitScale"); }
         } cleanup{w.mechanics};
-        bool checkPool=false;
         const auto signalStart=events.size();
         w.mechanics.erase("healRoll");
         auto& actor = Unit(w, a.actor);
@@ -1830,21 +1770,16 @@ public:
         else if (!a.ultimate && !a.payload.value("extraAction",false) &&
                  !a.payload.value("replayed",false) && (!a.played || !HasEnchant(*a.played,enum_value::kEnchantLorenz))) Gain(w,actor);
         mechanics::Buffs::Trigger({w,events},a.actor,"cast");
+        // Resolve only this phase's losses. Drain still owns the original cast
+        // events and listener responses, so no notification is delivered twice.
+        recipes_.Run("afterPayment",{w,events},actor,a);
+        if (data.contains("paymentLosses")) {
+            auto losses=std::move(data.at("paymentLosses"));
+            data.erase("paymentLosses");
+            for (const auto& item:losses) ApplyLoss(w,events,item);
+        }
         auto support=SupportFor(a.skill);
-        if (traits::Has("healPortray",a.skill/10) && Level(actor.characterId)>=4)
-            support.attack=a.skill%10==1?.90:a.skill%10==2?1.35:2.25;
         const int skill=static_cast<int>(a.skill);
-        if (traits::Has("selfLoss",skill/10) || traits::Has("partyLoss",skill))
-            for (auto& u:w.battle.entities)
-            {
-                if (!Active(u)||u.team!=actor.team||(!traits::Has("partyLoss",skill) && u.entityId!=a.actor)) continue;
-                const double hp=Hp(w,u);
-                const double loss=hp*(traits::Has("partyLoss",skill)?.2:.1);
-                if (u.team=="ally") RecordLoss(w,events,u,loss,false);
-                data["hp"][u.entityId]=hp-loss;
-                u.currentHp=static_cast<std::int64_t>(std::floor(hp-loss));
-                ActiveLoss(w,events,u,a.actor,skill,loss,"skill");
-            }
         const auto out=Effects(w,a.actor);
         const auto& stats=units_.at(actor.characterId).stats;
         const double chance=CriticalStats::Panel(stats,out,TeamCrit(w,actor)).chance;
@@ -1856,47 +1791,16 @@ public:
         }
         const bool configured=recipes_.Run("cast",{w,events},actor,cast,out.Stat(stats,"attack"),chance,
             out.Get("shield"),[&](const auto& id){return Effects(w,id).Get("shieldReceived");});
-        if (traits::Has("geometryRitual",a.skill))
-        {
-            for (const auto& u:w.battle.entities)
-                if (Active(u) && u.team==actor.team)
-                {
-                    auto& stacks=data["insight"][u.entityId];
-                    stacks=(stacks.is_number_integer()?stacks.get<int>():0)+(Level(actor.characterId)>=5?3:2);
-                }
-            data["enlighten"] = data.value("enlighten", 0) + (Level(actor.characterId)>=3?3:2);
+        const int circle=circles_.contains(skill) ? circles_.at(skill) : 0;
+        const bool attack=rates_.at(skill)>0;
+        const double roll=std::generate_canonical<double,53>(w.random);
+        if (attack) Attack(w,a,events,roll);
+        else if (buffs_.contains(skill) || circle || configured || support.target!=Support::None)
             events.push_back({{"type","cast"},{"actor",a.actor},{"skill",a.skill}});
-        }
-        else
-        {
-            const int circle=circles_.contains(skill) ? circles_.at(skill) : 0;
-            if (traits::Has("powerScaling",skill)) ChangeEureka(w,actor,2,events,"beforeRitual");
-            const bool attack=rates_.at(static_cast<int>(a.skill))>0;
-            const double roll=std::generate_canonical<double,53>(w.random);
-            if (attack) Attack(w,a,events,roll);
-            else if (buffs_.contains(skill) || circle || configured || support.target!=Support::None || traits::Has("noteSpend",skill/10))
-                events.push_back({{"type","cast"},{"actor",a.actor},{"skill",a.skill}});
-            else events.push_back({{"type","unverified"},{"actor",a.actor},{"skill",a.skill},{"reason","EFFECT_NOT_IMPLEMENTED"}});
-            if (buffs_.contains(skill) && (!attack || traits::Has("repeatRitual",skill)))
-            {
-                auto calls=buffs_.at(skill);
-                if (traits::Has("repeatRitual",skill) && Level(actor.characterId)>=3) calls.at(0)["applications"]=12;
-                mechanics::Buffs::Cast({w,events},a,actor,calls);
-            }
-            if (traits::Has("extendGroup",skill/10)) mechanics::Buffs::ExtendTeam({w,events},actor.team,traits::One("repeatMark"),1);
-            if (circle && mechanics::Enabled(data,"field")) mechanics::Field::Place({w,events},a,actor,circle);
-            const int group=skill/10;
-            if (traits::Has("law",group) && Eureka(actor)<=4) ChangeEureka(w,actor,skill%10,events,"law");
-            if (traits::Has("empower",group))
-            {
-                mechanics::Buffs::PurifyKinds({w,events},a.target,a.actor,2*(skill%10),{"weakening","ailment","control"});
-                if (ChangeEureka(w,actor,-5,events,"empower"))
-                    ApplyMark(w,events,a,Unit(w,a.target),5022,skill%10==3?3:2,1);
-                checkPool=true;
-            }
-            else if (support.target!=Support::None)
-                ApplySupport(w,events,a,units_.at(actor.characterId).stats,support,roll);
-        }
+        else events.push_back({{"type","unverified"},{"actor",a.actor},{"skill",a.skill},{"reason","EFFECT_NOT_IMPLEMENTED"}});
+        if (!attack && buffs_.contains(skill)) mechanics::Buffs::Cast({w,events},a,actor,buffs_.at(skill));
+        if (circle && mechanics::Enabled(data,"field")) mechanics::Field::Place({w,events},a,actor,circle);
+        if (support.target!=Support::None) ApplySupport(w,events,a,units_.at(actor.characterId).stats,support,roll);
         Drain(w,events,signalStart);
         const auto afterStart=events.size();
         recipes_.Notify({w,events},a.actor,"afterAction",{{"extra",a.payload.value("extraAction",false)},{"skill",a.skill},{"target",a.target}});
@@ -1923,11 +1827,7 @@ public:
         data.erase("healRoll");
         Modules::Finish({w,events},actor,a,passive_.at(actor.characterId),Level(actor.characterId));
         Drain(w,events,afterStart);
-        if (checkPool && std::none_of(events.begin()+signalStart,events.end(),[&](const Json& e) {
-                    return e.value("type","")=="poolDraw" && e.value("actor","")==a.actor && e.value("skill",0)==skill;
-                })) events.push_back({{"type","unverified"},{"reason","BUFF_POOL_PENDING"},{"skill",skill}});
         SyncGauge(w);
-        CheckFollow(w,events);
         mechanics::RefreshSources(w,events,passive_);
         std::erase_if(w.battle.hand, [&](const auto& card) { return Unit(w, card.uid).dead; });
         return true;

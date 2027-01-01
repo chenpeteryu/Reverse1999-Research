@@ -39,7 +39,7 @@ int main() try {
    rules->Begin(plan.world,events);
    const auto& snapshot=plan.world.mechanics.at("packageState").at("entity/ally-1");
    std::cout<<rank<<" "<<snapshot.dump()<<std::endl;
-   check(near(snapshot.at("rate").get<double>(),313./3000+.20+(rank?.20:0)) &&
+   check(near(snapshot.at("rate").get<double>(),313./3000+.20) &&
          near(snapshot.at("mult").get<double>(),1.6065),"live entry profile");
    check(unit.stats==raw,"unchanged catalog");
  }

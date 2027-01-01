@@ -9,26 +9,6 @@ struct BuffTable
 {
     Json rows=Json::object();
 
-    BuffTable()
-    {
-        // Keep the two pre-existing support skills usable without an exported catalog.
-        for (int rank=0;rank<3;++rank)
-        {
-            const int turns=rank==2?3:2;
-            const double amount=(15+rank*5)/100.0;
-            auto add=[&](int id,int group,const char* key,double value) {
-                rows[std::to_string(id)]={{"group",group},{"turns",turns},{"negative",value<0},
-                    {"modifiers",{{key,value}}}};
-            };
-            for (const auto& row:traits::Rules().defaults)
-            {
-                const int sign=row.at(4).get<int>();
-                add(row.at(0).get<int>()+rank*row.at(1).get<int>(),row.at(2).get<int>(),
-                    row.at(3).get_ref<const std::string&>().c_str(),sign==0?.10:sign*amount);
-            }
-        }
-    }
-
     static bool Valid(const Json& row)
     {
         if (row.contains("layerPolicy")) {
@@ -133,24 +113,10 @@ struct BuffTable
         for (const auto& [key,row]:table.items()) if (Valid(row)) rows[key]=row;
     }
 
-    Json Bind(const Json& effect,std::int64_t skill,bool hit) const
+    Json Bind(const Json& effect,std::int64_t,bool hit) const
     {
         Json calls=Json::array();
-        const auto group=skill/10;
-        const bool support=traits::Has("buffSupport",group);
-        const bool attack=traits::Has("buffAttack",group);
-        const auto repeat=traits::One("repeatMark");
-        const bool custom=effect.contains("numericBuffs") && effect.at("numericBuffs")==true;
-        if (traits::Has("repeatGroup",group) && hit && rows.contains(std::to_string(repeat)))
-        {
-            auto row=rows.at(std::to_string(repeat));
-            row["id"]=repeat;
-            row["targetCode"]="101";
-            row["applications"]=6;
-            calls.push_back(row);
-            return calls;
-        }
-        if (!custom && !(hit?attack:support)) return calls;
+        if (!effect.value("numericBuffs",false)) return calls;
         for (int i=1;i<=18;++i)
         {
             auto field=[&](const char* prefix) {
