@@ -849,6 +849,18 @@
     return c?.addonIcon ? `<img src="/data/addons/${encodeURIComponent(c.id)}.png" alt="" style="width:100%;height:100%;object-fit:contain">` : esc(c?.name?.slice(0,2) || "?");
   }
 
+  let pickedSlot=null;
+  function squadFace(c) {
+    const k=Number(c.identity?.career), stars=Number(c.identity?.rare)+1;
+    const career=["","岩","星","木","兽","灵","智","源"][k] || "·";
+    const grade=profileLabel(c).replace("洞悉三 · 60级","Ⅲ  Lv.60").replace("洞悉二 · 50级","Ⅱ  Lv.50");
+    const src=imageUrlForAsset(c.rosterAssetId)||imageUrlForAsset(c.portraitAssetId);
+    return `<span class="squad-picture">${src?`<img loading="lazy" alt="" src="${esc(src)}">`:addonAvatar(c)}</span>
+      <span class="affinity affinity-${k}" title="灵感 · ${career}">${career}</span>
+      <span class="squad-caption"><strong>${esc(c.name)}</strong><span>${esc(grade)}</span>
+      <span class="squad-stars">${stars>=1 && stars<=6?"✦".repeat(stars):""}</span></span>`;
+  }
+
   function renderFormationScreen() {
     const stage = selectedStage();
     if (!stage) return;
@@ -862,30 +874,30 @@
     dom.formationStageName.textContent = stage.name || "";
     dom.formationEnemySummary.textContent = enemyNameSummary(stage);
 
+    dom.allySlots.dataset.size=totalSlots;
+    if (pickedSlot>=totalSlots || state.partySlots[pickedSlot]) pickedSlot=null;
     dom.allySlots.innerHTML = state.partySlots.map((characterId, index) => {
       const character = characterId ? characterById(characterId) : null;
       const label = String(index + 1).padStart(2, "0") + (index >= fieldSlots ? " · 替补" : "");
       if (!character) {
-        return `<button class="ally-slot empty" data-slot="${index}" type="button">
-          <span class="slot-number">SLOT ${label}</span>
+        return `<button class="ally-slot empty ${pickedSlot===index?"picking":""}" data-slot="${index}" type="button">
+          <span class="slot-number">${label}</span>
           <span class="slot-empty-plus">＋</span>
-          <span class="slot-empty-text">空位 · 点击编入</span>
+          <span class="slot-empty-text">选择角色</span>
         </button>`;
       }
       return `<div class="ally-slot occupied" data-slot="${index}" role="button" tabindex="0" title="点击移到下一个空位">
-        <span class="slot-number">SLOT ${label}</span>
+        <span class="slot-number">${label}</span>
         <button class="slot-remove" data-remove-slot="${index}" type="button" title="移出编队" aria-label="移出编队">×</button>
-        <span class="slot-portrait">${addonAvatar(character)}</span>
-        <span class="slot-name">${esc(character.name)}</span>
+        ${squadFace(character)}
+        <button type="button" class="psy-empty" title="心相暂未开放" aria-label="心相暂未开放" disabled><span>＋</span></button>
         ${character.portrayLevels?.length === 5 ?
           `<button type="button" class="slot-portray" data-portray-id="${esc(character.id)}" title="选择塑造等级">塑造 ${state.portrays[character.id] || 0} / 5 ▾</button>` :
-          `<span class="slot-sub">${esc(character.id)} · 点击换位</span>`}
+          `<span class="slot-sub">塑造 —</span>`}
       </div>`;
     }).join("");
-    dom.slotHint.textContent = partyCount
-      ? `点击已上阵角色可移到下一个空位；点 × 移出。${reserveSlots > 0 ? `在场 ${fieldSlots} 名，后 ${reserveSlots} 名为替补。` : ""}`
-      : `编队为空。请从下方可用角色中编入至少一人后才能进入战斗。${reserveSlots > 0 ? `总编队 ${totalSlots}，在场 ${fieldSlots}，后 ${reserveSlots} 名为替补。` : ""}`;
-
+    dom.slotHint.textContent = pickedSlot!==null ? `请从右侧选择第 ${pickedSlot+1} 位角色` :
+      (partyCount?"点击队员换位，× 移出":"从右侧选择角色加入编队")+(reserveSlots?` · 后 ${reserveSlots} 位替补`:"");
     const query = document.getElementById("roster-search").value.trim().toLowerCase();
     const visible = allies.filter(c => [c.name,c.nameEn,c.id,c.numericId].join(" ").toLowerCase().includes(query));
     dom.rosterCount.textContent = `${visible.length} / ${allies.length} 名 · 可编入 ${allies.filter(c=>c.battleLogicStatus!=="catalog-only").length}`;
@@ -893,13 +905,9 @@
       const slot = state.partySlots.indexOf(character.id);
       const deployed = slot >= 0;
       const reserve = deployed && slot >= fieldSlots;
-      return `<button class="roster-card ${deployed ? "deployed" : ""}" type="button" data-roster-id="${esc(character.id)}" ${character.battleLogicStatus==="catalog-only" ? "disabled" : ""}>
-        <span class="roster-avatar">${addonAvatar(character,true)}</span>
-        <span class="roster-main">
-          <span class="roster-name">${esc(character.name)} <small>${esc(character.nameEn || "")}</small></span>
-          <span class="roster-meta">HP ${esc(character.stats?.maxHp ?? "—")} · ATK ${esc(character.stats?.attack ?? "—")} · ${esc(profileLabel(character))}</span>
-        </span>
-        <span class="roster-state">${character.battleLogicStatus==="catalog-only" ? "仅展示" : character.battleLogicStatus==="partial" ? "部分机制 · " : ""}${character.battleLogicStatus==="catalog-only" ? "" : deployed ? `${reserve ? "替补" : "已上阵"} · SLOT ${String(slot + 1).padStart(2, "0")}` : "＋ 上阵"}</span>
+      return `<button title="${esc(character.name)} · ${esc(profileLabel(character))} · HP ${esc(character.stats?.maxHp)} · ATK ${esc(character.stats?.attack)}${character.battleLogicStatus==="partial"?" · 部分机制":""}" class="roster-card ${deployed ? "deployed" : ""}" type="button" data-roster-id="${esc(character.id)}" ${character.battleLogicStatus==="catalog-only" ? "disabled" : ""}>
+        ${squadFace(character)}
+        <span class="roster-state">${deployed?`${reserve?"替补":"在队"} ${slot+1}`:character.battleLogicStatus==="catalog-only"?"仅展示":""}</span>
       </button>`;
     }).join("");
 
@@ -4204,8 +4212,6 @@
     for (const screen of document.querySelectorAll(".screen")) {
       screen.classList.toggle("active", screen.id === `screen-${name}`);
     }
-    dom.navStage.classList.toggle("active", name === "stage" || name === "battle");
-    dom.navFormation.classList.toggle("active", name === "formation");
   }
 
   async function enterStageScreen() {
@@ -4239,6 +4245,7 @@
   });
 
   async function enterFormationScreen() {
+    pickedSlot=null;
     const stage = selectedStage();
     if (!stage) return;
     leaveLocalMode({ keepScreen: true, silent: true });
@@ -4319,7 +4326,6 @@
       });
     }
     spineStage?.setAssets(state.assets);
-    dom.navFormation.disabled = !message.stages?.length;
     const stage = message.stages?.find((item) => item.id === "stage.10805") || message.stages?.[0];
     if (!stage) {
       setBootStatus("没有可用的关卡接口数据。");
@@ -4541,9 +4547,6 @@
   }
 
   function bindEvents() {
-    dom.navStage.addEventListener("click", () => { void enterStageScreen(); });
-    dom.navFormation.addEventListener("click", () => { if (!dom.navFormation.disabled) void enterFormationScreen(); });
-    dom.openFormation.addEventListener("click", () => { void enterFormationScreen(); });
     dom.cardSelect.addEventListener("click", () => { void enterFormationScreen(); });
     dom.stageInfo.addEventListener("click", () => openEvidenceModal("stage"));
     dom.formationBack.addEventListener("click", () => { void enterStageScreen(); });
@@ -4567,6 +4570,7 @@
     });
     window.addEventListener("resize", () => positionHudEntries());
 
+    document.getElementById("show-details").onclick=()=>document.getElementById("squad-profile").showModal();
     dom.allySlots.addEventListener("click", (event) => {
       const choice = event.target.closest("[data-portray-id]");
       if (choice) return choosePortray(characterById(choice.dataset.portrayId));
@@ -4582,14 +4586,13 @@
       if (!slot) return;
       const index = Number(slot.dataset.slot);
       if (state.partySlots[index]) {
+        state.detailCharacterId=state.partySlots[index];
+        pickedSlot=null;
+        renderCharacterDetail();
+        refreshMenuSpine("formation");
         moveCharacterSlot(index);
       } else {
-        const candidate = allyCharacters().find((character) => !state.partySlots.includes(character.id));
-        if (!candidate) {
-          showToast("没有可编入的我方角色。");
-          return;
-        }
-        state.partySlots[index] = candidate.id;
+        pickedSlot=pickedSlot===index?null:index;
         renderFormationScreen();
       }
     });
@@ -4605,7 +4608,14 @@
       const card = event.target.closest("[data-roster-id]");
       if (!card) return;
       state.detailCharacterId = card.dataset.rosterId;
-      toggleCharacterDeploy(card.dataset.rosterId);
+      if (pickedSlot!==null && !state.partySlots.includes(card.dataset.rosterId)) {
+        state.partySlots[pickedSlot]=card.dataset.rosterId;
+        pickedSlot=null;
+        renderFormationScreen();
+      } else {
+        pickedSlot=null;
+        toggleCharacterDeploy(card.dataset.rosterId);
+      }
       refreshMenuSpine("formation");
     });
     dom.battleIntel.addEventListener("click", () => openEvidenceModal("battle"));
@@ -4765,10 +4775,10 @@
 
   function cacheDom() {
     const ids = [
-      "app", "backdrop-image", "spine-canvas", "topbar", "nav-stage", "nav-formation",
+      "app", "backdrop-image", "spine-canvas", "topbar",
       "screens", "screen-boot", "boot-status", "screen-stage", "screen-formation", "screen-battle",
       "stage-eyebrow-index", "stage-eyebrow-chapter", "stage-title", "stage-title-en", "stage-desc",
-      "stage-meta", "btn-open-formation", "btn-stage-info", "stage-fineprint", "stage-card",
+      "stage-meta", "btn-stage-info", "stage-fineprint", "stage-card",
       "card-episode-id", "stage-cover", "card-chapter-name", "card-stage-title", "card-stage-en",
       "card-scene", "stage-facts", "btn-card-select", "formation-slot-badge", "formation-stage-name",
       "formation-enemy-summary", "ally-slots", "slot-hint", "roster-count", "roster", "enemy-preview",
@@ -4786,7 +4796,6 @@
     for (const id of ids) {
       const camel = id.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
       const key = ({
-        "btnOpenFormation": "openFormation",
         "btnStageInfo": "stageInfo",
         "btnCardSelect": "cardSelect",
         "btnFormationBack": "formationBack",

@@ -24,6 +24,7 @@
   <link rel="stylesheet" href="/extensions/inspiration/asfd.css">
   <script src="/extensions/inspiration/asfd.js" defer></script>
   <script src="./js/app.js" defer></script>
+  <link rel="stylesheet" href="./css/squad.css">
 </head>
 <body>
   <div id="startup-progress" hidden role="status">
@@ -53,10 +54,6 @@
             <div class="brand-sub">LOCAL BATTLE SIMULATION <span>·</span> WINDOWS</div>
           </div>
         </div>
-        <nav class="topnav" aria-label="主导航">
-          <button id="nav-stage" class="nav-btn active" type="button">关卡选择</button>
-          <button id="nav-formation" class="nav-btn" type="button">编队配置</button>
-        </nav>
         <div class="top-status">
           <span class="status-dot"></span>
           <span>OFFLINE · LOCAL DATA</span>
@@ -86,9 +83,6 @@
             <p class="stage-desc" id="stage-desc"></p>
             <div class="meta-chips" id="stage-meta"></div>
             <div class="hero-actions">
-              <button id="btn-open-formation" class="btn primary" type="button">
-                配置编队 <span class="btn-arrow">→</span>
-              </button>
               <button id="btn-stage-info" class="btn ghost" type="button">查看关卡数据</button>
             </div>
             <div class="home-fineprint" id="stage-fineprint"></div>
@@ -122,13 +116,7 @@
 
         <section id="screen-formation" class="screen" aria-label="编队配置">
           <section class="glass-panel formation-left">
-            <div class="panel-head">
-              <div>
-                <div class="panel-kicker">SQUAD SETUP</div>
-                <h2 class="panel-title">编队配置</h2>
-              </div>
-              <div class="panel-badge" id="formation-slot-badge">0 / 3</div>
-            </div>
+            <div class="squad-heading"><h2>编队配置</h2><span id="formation-slot-badge"></span></div>
             <div class="formation-stage-line">
               <span class="dot"></span>
               <span id="formation-stage-name"></span>
@@ -136,7 +124,7 @@
               <span id="formation-enemy-summary"></span>
             </div>
 
-            <div class="section-label"><span>我方站位</span><button type="button" id="team-library">保存 / 读取编队</button></div>
+            <div class="section-label"><button type="button" id="show-details">角色说明 ↗</button><button type="button" id="team-library">保存 / 读取编队</button></div>
             <dialog id="team-dialog" aria-labelledby="team-heading">
               <header><h2 id="team-heading">我的编队</h2><button type="button" aria-label="关闭" id="team-close">×</button></header>
               <section><small>当前编队</small><div id="team-current"></div>
@@ -148,13 +136,6 @@
             </dialog>
             <div id="ally-slots" class="ally-slots"></div>
             <div class="slot-hint" id="slot-hint"></div>
-
-            <div class="section-label roster-label"><span>可用角色</span><small id="roster-count"></small></div>
-            <input id="roster-search" type="search" placeholder="搜索名字、英文名或编号" aria-label="搜索角色">
-            <div id="roster" class="roster"></div>
-
-            <div class="section-label roster-label"><span>敌方配置</span><small>ENEMY GROUP</small></div>
-            <div id="enemy-preview" class="enemy-preview"></div>
 
             <div class="formation-actions">
               <button id="btn-formation-back" class="btn ghost" type="button">← 关卡选择</button>
@@ -168,7 +149,13 @@
           <div class="formation-spacer" aria-hidden="true"></div>
 
           <section class="glass-panel formation-right">
-            <div id="character-detail"></div>
+            <div class="section-label roster-label"><span>可用角色</span><small id="roster-count"></small></div>
+            <input id="roster-search" type="search" placeholder="搜索名字、英文名或编号" aria-label="搜索角色">
+            <div id="roster" class="roster"></div>
+
+            <dialog id="squad-profile"><form method="dialog"><button aria-label="关闭">×</button></form>
+              <div id="character-detail"></div><h3>敌方配置</h3><div id="enemy-preview" class="enemy-preview"></div>
+            </dialog>
           </section>
         </section>
 

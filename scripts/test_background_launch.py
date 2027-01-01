@@ -121,7 +121,7 @@ def main():
             time.sleep(.05)
         else:
             raise AssertionError("main view not ready")
-        cdp.evaluate("document.querySelector('#nav-formation').click()")
+        cdp.evaluate("document.querySelector('#btn-card-select').click()")
         time.sleep(.6)
         assert cdp.evaluate("document.querySelectorAll('[data-roster-id]').length") == 2
         assert find_host(proc.pid) == hwnd and verify_window(hwnd) == bounds

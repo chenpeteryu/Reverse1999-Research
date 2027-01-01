@@ -1906,6 +1906,12 @@ Json Engine::BuildCatalogMessage() const
             !std::filesystem::is_symlink(root_/camera) && std::filesystem::file_size(root_/camera)<=8388608)
             entry["cameraFile"]=camera;
         if (character.team=="ally" && std::filesystem::is_regular_file(root_/icon)) entry["packageIcon"]=icon;
+        if (const auto identity=character.definition.find("identity");
+            identity!=character.definition.end() && identity->is_object())
+        {
+            for (const auto key:{"career","rare","skinId"})
+                if (const auto value=GetInt64(*identity,key)) entry["identity"][key]=*value;
+        }
         if (character.definition.contains("portrayLevels"))
             entry["portrayLevels"]=character.definition.at("portrayLevels");
         if (character.definition.contains("statProfileSelection"))

@@ -61,7 +61,7 @@ def run():
             wait(f"!!{query}")
             js(query+".click()")
         wait("!!window.__re1999Test && !!document.querySelector('#stage-picker option')")
-        click("#nav-formation")
+        click("#btn-card-select")
         wait("__re1999Test.getState().screen==='formation'")
         click("#btn-start-battle")
         wait("__re1999Test.getState().localPhase==='select'")

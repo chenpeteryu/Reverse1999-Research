@@ -48,7 +48,7 @@ def run(n):
             wait(f"!!{query}")
             js(query+".click()")
         wait("!!window.__re1999Test && !!document.querySelector('#stage-picker option')")
-        click("#nav-formation")
+        click("#btn-card-select")
         wait("__re1999Test.getState().screen==='formation'")
         if n==6:
             click('[data-roster-id="character.3053"]:enabled')

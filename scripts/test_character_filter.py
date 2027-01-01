@@ -37,7 +37,7 @@ def check_roster(args, expected, port=None):
             if js("!!document.querySelector('#stage-picker option[value=\"stage.test5\"]')"):
                 break
             time.sleep(.1)
-        js("document.querySelector('#nav-formation').click()")
+        js("document.querySelector('#btn-card-select').click()")
         for _ in range(100):
             roster = js("Array.from(document.querySelectorAll('[data-roster-id]'),c=>c.dataset.rosterId)")
             if roster:

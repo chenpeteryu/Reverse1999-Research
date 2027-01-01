@@ -13,7 +13,7 @@ try:
    time.sleep(.1)
   raise RuntimeError(expr)
  wait('!!window.__re1999Test && __re1999Test.getAssets().length>600')
- js("document.querySelector('#nav-formation').click()")
+ js("document.querySelector('#btn-card-select').click()")
  wait("__re1999Test.getState().screen==='formation'")
  for n in [3083,3053]:
   js(f"""document.querySelector('[data-roster-id="character.{n}"]:not(.deployed)')?.click()""")

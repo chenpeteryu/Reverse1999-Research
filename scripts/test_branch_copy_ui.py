@@ -59,7 +59,7 @@ def verify(js):
     js("(()=>{const p=document.querySelector('#stage-picker');p.value='stage.test5';"
        "p.dispatchEvent(new Event('change',{bubbles:true}));return p.value})()")
     time.sleep(1)
-    click("#nav-formation")
+    click("#btn-card-select")
     wait("__re1999Test.getState().screen==='formation'")
     click('[data-roster-id="character.990098"]:not(.deployed)')
     click("#btn-start-battle")
