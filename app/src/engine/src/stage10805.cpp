@@ -398,7 +398,14 @@ public:
             }
         }
         recipes_.stat=[this](const World& world,const EntityRuntime& unit,const char* key) {
-            return Effects(world,unit.entityId).Stat(units_.at(unit.characterId).stats,key);
+            const auto& panel=units_.at(unit.characterId).stats;
+            const auto mods=Effects(world,unit.entityId);
+            if (std::string_view(key)=="crit")
+                return panel.value("crit",0.0)/1000+panel.value("technic",0.0)/3000+mods.Get("crit")+TeamCrit(world,unit)
+                    +(traits::Match("geometry",passive_.at(unit.characterId)) && Level(unit.characterId)>=1?.20:0);
+            if (std::string_view(key)=="critDamage")
+                return panel.value("critDmg",1000.0)/1000+panel.value("technic",0.0)/2000+mods.Get("critDamage");
+            return mods.Stat(panel,key);
         };
         for (const auto& u : built.world.battle.entities)
         {
@@ -939,15 +946,28 @@ public:
             } else if (op=="damage") {
                 Hit hit;
                 hit.attack=amount;
-                hit.genesis=true;
+                const auto category=row.value("kind","genesis");
+                const auto& atk=units_.at(owner.characterId).stats;
+                const auto& def=units_.at(target.characterId).stats;
+                const auto in=Effects(w,to);
+                hit.genesis=category=="genesis";
                 hit.finalFactor=d.value("additionalScale",1.0)*row.value("factor",1.0);
-                hit.genesisBonus=out.Get("genesis")-Effects(w,to).Get("genesisReduction");
+                hit.genesisBonus=out.Get("genesis")-in.Get("genesisReduction");
+                const bool advantage=!hit.genesis && Attributes::Advantage(owner.career,target.career);
+                if (!hit.genesis) {
+                    const bool mental=category=="mental";
+                    if (!mental && category!="reality") throw std::runtime_error("INVALID_EXTRA_DAMAGE_KIND");
+                    hit.defense=in.Stat(def,mental?"mdefense":"defense");
+                    hit.defenseDown=std::min(1.0,in.Get(mental?"mentalDown":"realityDown"));
+                    hit.penetration=std::min(1.0,out.Get("penetration"));
+                    if (advantage) hit.restraint=std::max(0.0,1.30+out.Get("restraint")+in.Get("restraintTaken"));
+                    hit.bonus=(atk.value("addDmg",0.0)-def.value("dropDmg",0.0))/1000+
+                        out.Get("damage")-in.Get("reduction")+in.Get("taken")+out.Get(mental?"mental":"reality");
+                    hit.finalFactor*=out.independent*in.independent*std::max(0.0,1+out.Get("finalDamage")-in.Get("finalReduction"));
+                }
                 bool critical=false;
                 if (row.value("ritualPower",false)) {hit.useGenesisPower=true;hit.power=out.Power(true,false);}
                 if (row.value("independentCrit",false)) {
-                    const auto& atk=units_.at(owner.characterId).stats;
-                    const auto& def=units_.at(target.characterId).stats;
-                    const auto in=Effects(w,to);
                     const auto chance=row.value("critChance",out.Get("crit")-in.Get("critResist")+
                         (atk.value("crit",0.0)-def.value("recri",0.0))/1000+atk.value("technic",0.0)/3000+TeamCrit(w,owner));
                     if (!(chance>=0 && chance<=1) && row.contains("critChance")) throw std::runtime_error("INVALID_CRIT_CHANCE");
@@ -956,7 +976,7 @@ public:
                         atk.value("technic",0.0)/2000+out.Get("critDamage")-in.Get("critDefense")+
                         std::max(0.0,chance-1)*out.Get("overflowToCritDamage"));
                 }
-                Deal(w,events,{from,row.value("sourceSkill",item.at("skill").get<int>()),to},hit,"genesis","extra",critical,false,false);
+                Deal(w,events,{from,row.value("sourceSkill",item.at("skill").get<int>()),to},hit,category,"extra",critical,false,advantage);
             } else throw std::runtime_error("UNKNOWN_QUEUED_EFFECT");
         }
     }

@@ -726,6 +726,45 @@ public:
         }
     }
 
+    void PassInstance(Context ctx,const Json& mark) const {
+        auto& w=ctx.world;
+        const auto from=mark.at("target").get<std::string>();
+        const auto& holder=Unit(w,from);
+        std::string best;
+        double top=-1;
+        for (const auto& u:w.battle.entities) {
+            if (u.entityId==from || u.team!=holder.team || !Active(u) || u.currentHp<=0) continue;
+            const double attack=stat(w,u,"attack");
+            if (attack>top) {top=attack;best=u.entityId;}
+        }
+        if (best.empty()) return;
+        auto& marks=w.mechanics.at("timed");
+        auto moving=std::find_if(marks.begin(),marks.end(),[&](const Json& m){
+            return m.value("instance",-1LL)==mark.at("instance") && m.at("target")==from;
+        });
+        if (moving==marks.end()) return;
+        auto merged=-1LL;
+        if (mark.value("stacking","")=="refresh") {
+            for (const auto& m:marks) {
+                if (m.at("target")!=best || m.value("buffGroup",0)!=mark.at("buffGroup") ||
+                    m.at("source")!=mark.at("source") || m.value("stacking","")!="refresh") continue;
+                const auto cap=mark.value("cap",0);
+                const int sum=m.value("layers",1)+mark.value("layers",1);
+                Buffs::Layers(ctx,*moving,cap>0?std::min(cap,sum):sum);
+                merged=m.at("instance").get<long long>();
+                break;
+            }
+        }
+        (*moving)["target"]=best;
+        ctx.events.push_back({{"type","buffPassed"},{"from",from},{"target",best},{"mark",*moving}});
+        if (merged>=0) {
+            marks.erase(std::remove_if(marks.begin(),marks.end(),[&](const Json& m){
+                return m.value("instance",-1LL)==merged;
+            }),marks.end());
+            if (w.mechanics.contains("buffState")) w.mechanics.at("buffState").erase(std::to_string(merged));
+        }
+    }
+
     void NotifyOne(Context ctx,const Json& mark,const std::string& signal,const Json& event,double factor=1) const {
         if (!mark.contains("definitionId")) return;
         const auto key=std::to_string(mark.at("definitionId").get<int>());
@@ -764,6 +803,12 @@ public:
                         for (const auto& op:reply.at("ops")) actions.push_back(op);
                     }
                 }
+            }
+            if (actions.size()==1 && actions.front().value("op","")=="passBuff") {
+                if (signal!="death" || actions.front().at("group")!=mark.at("buffGroup"))
+                    throw std::runtime_error("INVALID_PASS_PHASE");
+                PassInstance(ctx,mark);
+                actions.clear();
             }
             if (!actions.empty()) {
                 Recipes batch;
@@ -1585,6 +1630,7 @@ private:
                         {"variants",data.contains("portraySkills") && data.at("portraySkills").contains(u.characterId)?
                             data.at("portraySkills").at(u.characterId).value("variants",Json::object()):Json::object()},
                         {"career",u.career},{"rituals",data.contains("ritualIds")?data.at("ritualIds").value(u.entityId,Json::array()):Json::array()},
+                        {"crit",stat?stat(w,u,"crit"):0},{"critDamage",stat?stat(w,u,"critDamage"):1},
                         {"attack",stat?stat(w,u,"attack"):0},{"defense",stat?stat(w,u,"defense"):0},{"mdefense",stat?stat(w,u,"mdefense"):0},
                         {"damageFamily",data.value("damageFamilies",Json::object()).value(u.entityId,0)},
                         {"burn",data.contains("burn") && data.at("burn").contains(u.entityId)?data.at("burn").at(u.entityId).value("layers",0):0},
