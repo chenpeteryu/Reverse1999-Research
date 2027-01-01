@@ -1197,7 +1197,6 @@
     for (const id of enchants) {
       if (![10001,10005,10010].includes(id)) marks.push(cardArt.enchants?.[id] || "附魔");
     }
-    if (card.energy>0) marks.push("启示 ×"+card.energy);
     if (card.preDelete) marks.push("待移除");
     if (lock) marks.unshift(lock);
     return {marks,lock,blockade:enchants.has(10005),frozen:enchants.has(10001),
@@ -1211,10 +1210,12 @@
   }
 
   function cardVisualHtml(card) {
+    if (window.ASFD?.isAsfdSkill?.(card.skillId)) return window.ASFD.cardHtml(card);
     const art=cardArt[card.skillId];
     const banner = art ? typeLabels[art.type] || art.label :
       typeLabels[card.effectTag] || battleGroupBanner(card.group);
-    const flags=card.marks || [];
+    const flags=[...(card.marks || [])];
+    if (!window.ASFD && card.energy>0) flags.push("启示 ×"+card.energy);
     const marks=flags.map(label=>`<span title="${esc(label)}">${esc(label)}</span>`).join("");
     const ultimate=card.group?.startsWith("unique");
     const rank=ultimate ? 0 : Math.min(3,Math.max(0,Number(card.rank)||0));
@@ -1232,6 +1233,7 @@
       <span class="hc-marks">${marks}</span></span>
       <span class="hc-name">${esc(card.name)}</span>
       <span class="hc-banner" data-type="${esc(String(art?.type || ""))}" title="${esc(art?.label || banner)}">${cardImage(art?.tag,"hc-tag")}<span>${esc(banner)}</span></span>
+      ${card.energy>0 ? window.ASFD?.badgeHtml?.(card.energy) || "" : ""}
     </span>`;
   }
 
@@ -1459,9 +1461,13 @@
 
   function buildLocalCardsFromState(localState) {
     const hand = Array.isArray(localState?.battle?.hand) ? localState.battle.hand : [];
+    const entities = Array.isArray(localState?.battle?.entities) ? localState.battle.entities : [];
+    const emitterEnergy = localState?.battle?.asfdEmitterEnergy?.mySide;
     return hand.map((card, index) => {
       const skill = localCardName(card);
-      const name = (card.energy>0 ? `启示×${card.energy} · ` : "") + (skill?.description?.startsWith("【效果未实现】") ? "未实现 · " : "") + (skill?.name || `技能 #${card.skillId}`);
+      const owner = entities.find((entity) => entity.entityId === card.uid);
+      const asfd = window.ASFD?.isAsfdSkill?.(card.skillId);
+      const name = (asfd ? "即兴咒语" : "") + (skill?.description?.startsWith("【效果未实现】") ? "未实现 · " : "") + (skill?.name || (asfd ? "" : `技能 #${card.skillId}`));
       return {
         id: `local-card-${index}`,
         index,
@@ -1476,6 +1482,9 @@
         targetMode:skill?.targetMode, allyTarget:skill?.allyTarget,
         uid: card.uid || `hand-${index}`,
         cardType: card.cardType,
+        energy: Number(card.energy) || 0,
+        asfdCareer: owner?.career ?? card.career ?? null,
+        asfdEmitterEnergy: emitterEnergy ?? null,
         name,
         group: skill?.group || (card.cardType === 6 ? "active_3" : "active_1"),
         rank: Number(skill?.rank) || 0,
@@ -1484,6 +1493,27 @@
         actorKey: card.uid || "",
         glyph: Array.from(String(name || "?"))[0] || "?",
       };
+    });
+  }
+
+  // Display-only projection of ASFD team energy from local_result /
+  // BattleState. Bilibili reference BV1KWq8Y8Eh7 (4.2-era 2.4 gameplay,
+  // work/asfd/refs/ref_080.jpg) shows team energy=2 while a hand card holds
+  // energy=8: this field is independent from card.energy and is not derived.
+  function syncAsfdEnergy(localState) {
+    const battle = localState?.battle || localState || {};
+    const mechanics = localState?.mechanics || {};
+    const authoritative = Number(battle.asfdEnergy?.mySide) || 0;
+    const pool = Number(mechanics.pool) || 0;
+    const allocated = (Array.isArray(battle.hand) ? battle.hand : [])
+      .reduce((sum, card) => sum + (Number(card.energy) || 0), 0);
+    const emitterRaw = battle.asfdEmitterEnergy?.mySide;
+    const emitter = emitterRaw === null || emitterRaw === undefined ? null : Number(emitterRaw);
+    // The original icon starts hidden and appears after ASFD_TeamEnergyChange.
+    // Local 3108 never emits effect 275, so no icon is shown until the engine
+    // supplies a positive team energy; do not substitute hand-card energy.
+    window.ASFD?.setEnergy(authoritative, {
+      inspire: authoritative > 0, allocated, pool, emitter, derived: false,
     });
   }
 
@@ -1606,7 +1636,7 @@
       if (action.improvised) return BattleHud.note(action.improvised,i===0);
       const skill=findSkillAnywhere(action.skill)?.skill;
       const name=skill?.name || "技能 #"+action.skill;
-      const card={skillId:action.skill,name,rank:skill?.rank,group:action.ultimate?"unique":skill?.group,
+      const card={skillId:action.skill,name,energy:action.card?.energy ?? action.payload?.inspiration,rank:skill?.rank,group:action.ultimate?"unique":skill?.group,
         effectTag:skill?.effectTag,glyph:Array.from(name)[0],...cardFlags(action.card || {})};
       if (action.extra || action.payload?.extraAction) card.marks.unshift("追加");
       return `<span class="hand-card queue-card" role="listitem" data-actor="${esc(action.actor)}"
@@ -1663,7 +1693,7 @@
     dom.battleHand.style.setProperty("--card-fit",`calc((87vw - ${Math.max(0,cards.length-1)*1.6}vh) / ${Math.max(1,cards.length)})`);
     dom.battleHand.innerHTML = cards.map((card) => {
       const currentIndex = (local.handOrder || []).indexOf(card.id);
-      const tip = `类型 · ${cardArt[card.skillId]?.label || battleGroupBanner(card.group)} ${card.marks.join(" · ")}\n本地手牌 #${currentIndex + 1} · 拥有者 ${card.uid} · ${card.name}（技能 ${card.skillId}）\n${card.description}\n手动选入出牌槽；每次编辑发送完整 opers 预览。AP 以 draft.remaining 为准，不在页面自行计算返还。${locked ? "\n当前阶段已锁定" : ""}`;
+      const tip = `类型 · ${cardArt[card.skillId]?.label || battleGroupBanner(card.group)} ${card.marks.join(" · ")}${card.energy > 0 ? ` · 牌面启示 ×${card.energy}` : ""}\n本地手牌 #${currentIndex + 1} · 拥有者 ${card.uid} · ${card.name}（技能 ${card.skillId}）\n${card.description}\n手动选入出牌槽；每次编辑发送完整 opers 预览。AP 以 draft.remaining 为准，不在页面自行计算返还。${locked ? "\n当前阶段已锁定" : ""}`;
       const moveTools = `<span class="hand-move-tools" role="group" aria-label="移动 ${esc(card.name)}">${[-1, 1].map((direction) => {
         const label = direction < 0 ? "◀" : "▶";
         const action = direction < 0 ? "左移一位" : "右移一位";
@@ -1818,6 +1848,7 @@
       return unit?localEntityLabel(unit):id;
     });
     if (dom.skipPresentation) dom.skipPresentation.hidden = !local.presenting;
+    syncAsfdEnergy(local.state);
     if (dom.battleStats) {
       dom.battleStats.disabled = !local.active || !local.matchId;
       dom.battleStats.classList.toggle("stats-on", Boolean(local.statsOpen));
@@ -2233,11 +2264,32 @@
       return;
     }
     const playedActions = new Set();
-    let currentCast = null;
+    let currentCast = null, artPlayback=null;
     for (const event of list) {
       if (local.skipPresentation || local.generation !== state.local.generation) break;
       const type = String(event?.type || "");
       recordLocalEvent(event);
+      if (type === "improvised") {
+        if (!local.skipPresentation) {
+          artPlayback = await window.ASFD?.playImprovised?.({
+            event,
+            events: list,
+            index: list.indexOf(event),
+            localState: newState,
+            previousState,
+            skinResolver: (id) => characterById(id)?.identity?.skinId,
+            placements: state.actorPlacements,
+            assets: state.assets,
+            stage: spineStage,
+            layer: dom.battleEffectLayer,
+            skip: local.skipPresentation,
+          }).catch(error=>{console.warn("ASFD",error);return null;});
+          if(local.skipPresentation || local.generation!==state.local.generation){window.ASFD?.cancelAll();break;}
+        }
+        localLog(`即兴咒语触发：${event.points ?? "?"} 点启示，${event.hits ?? "?"} 次攻击（actor ${event.actor || "?"}）。`);
+        await localDelay(local.skipPresentation ? 0 : 120);
+        continue;
+      }
       const action = localActionForEvent(previousState, event);
       if (event?.retarget && typeof event.retarget === "object") {
         const target = event.retarget.target || event.target || "";
@@ -2271,6 +2323,15 @@
         continue;
       }
       if (type === "cast") {
+        if (window.ASFD?.isAsfdSkill?.(event.skill) || window.ASFD?.isLocalImprovSkill?.(event.skill)) {
+          currentCast = {
+            actor: event.actor,
+            skill: { id: event.skill, name: "即兴咒语", presentationEvents: [], effectAssets: [] },
+            hitByTimeline: true,
+            asfd: true,
+          };
+          continue;
+        }
         const actor = localEntityForEvent(previousState,newState,event.actor);
         const skill = characterById(actor?.characterId)?.skills?.find(s=>s.id===event.skill);
         currentCast = {actor:event.actor, skill};
@@ -2296,6 +2357,10 @@
         continue;
       }
       if (type === "damage" || type === "healing") {
+        const due=artPlayback?.due?.(event);
+        while(due>performance.now() && !local.skipPresentation && local.generation===state.local.generation)
+          await localDelay(Math.min(40,due-performance.now()));
+        if(local.skipPresentation || local.generation!==state.local.generation) break;
         const actorId = event.source || action?.actor || event.actor || "";
         const skillId = currentCast ? currentCast.skill?.id : action?.skill ?? event.skill;
         if (currentCast?.actor === actorId) playSkillEffect(currentCast.skill,actorId,"hit",event.recipient || event.target);
@@ -2826,6 +2891,7 @@
     const previousState = local.state;
     local.lastEvents = Array.isArray(message.events) ? localCopy(message.events) : [];
     panels.publish(nextState,local.lastEvents);
+    syncAsfdEnergy(nextState);
     for (const event of local.lastEvents) if (event.type==="improvised") BattleHud.perform(event);
     local.pendingState = nextState;
     local.presenting = true;
@@ -2923,6 +2989,7 @@
       else hideLocalResult();
     }
     applyLocalVisual(nextState);
+    syncAsfdEnergy(nextState);
     renderLocalSlots();
     renderLocalHand();
     refreshLocalChrome();
@@ -3043,6 +3110,8 @@
 
   function leaveLocalMode(options = {}) {
     window.BattlePresentation?.cancel();
+    window.ASFD?.cancelAll();
+    window.ASFD?.setEnergy(0, { inspire: false });
     dom.battleEffectLayer?.querySelectorAll(".skill-frame").forEach(el=>el.remove());
     const local = state.local;
     if (!local.active && !local.starting) {
@@ -3094,6 +3163,7 @@
     if (!local.presenting) return;
     local.skipPresentation = true;
     window.BattlePresentation?.cancel();
+    window.ASFD?.cancelAll();
     dom.battleEffectLayer?.querySelectorAll(".skill-frame").forEach(el=>el.remove());
     dom.battleEffectLayer?.querySelectorAll(".skill-frame").forEach(el=>el.remove());
     try {
@@ -3155,14 +3225,20 @@
 
   function authoritativeHandCards() {
     const hand = state.battleState?.hand || [];
+    const entities = Array.isArray(state.battleState?.entities) ? state.battleState.entities : [];
+    const emitterEnergy = state.battleState?.asfdEmitterEnergy?.mySide;
     return hand.map((card, index) => {
       const found = findSkillAnywhere(card.skillId);
       const skill = found?.skill || null;
-      const name = (card.energy>0 ? `启示×${card.energy} · ` : "") + (skill?.description?.startsWith("【效果未实现】") ? "未实现 · " : "") + (skill?.name || `技能 #${card.skillId}`);
+      const owner = entities.find((entity) => entity.entityId === card.uid);
+      const asfd = window.ASFD?.isAsfdSkill?.(card.skillId);
+      const name = (asfd ? "即兴咒语" : "") + (skill?.description?.startsWith("【效果未实现】") ? "未实现 · " : "") + (skill?.name || (asfd ? "" : `技能 #${card.skillId}`));
       const rule = state.cardRules?.hand?.[index] || null;
       return {
         id: `auth-${index}`,
-        energy:card.energy,
+        energy: Number(card.energy) || 0,
+        asfdCareer: owner?.career ?? card.career ?? null,
+        asfdEmitterEnergy: emitterEnergy ?? null,
         effectTag:skill?.effectTag,
         ...cardFlags(card),
         index,
@@ -3983,6 +4059,7 @@
     renderBattleSlots();
     renderBattleHand();
     refreshBattleChrome();
+    syncAsfdEnergy({ battle: bs });
     applyBattleStateHud();
     applyBattleStateChrome();
     addBattleLog(`已应用权威回放：回合 ${bs.round} → ${bs.phase}，手牌 ${Array.isArray(bs.hand) ? bs.hand.length : 0} 张，事件 ${Array.isArray(message.events) ? message.events.length : 0} 条。`);

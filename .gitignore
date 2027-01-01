@@ -32,6 +32,7 @@ tools/
 
 # R137 local art (generated from handoff and Unity render)
 /app/extensions/field/runtime/
+/app/extensions/inspiration/art/
 /app/extensions/blood/assets/
 /app/extensions/glow/assets/
 /app/extensions/eye/assets/

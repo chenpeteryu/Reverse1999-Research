@@ -1,0 +1,209 @@
+/* R138 ASFD / 即兴咒语（启示）UI + trigger overlays.
+ * Geometry comes from 4.2.0/190 fightcarditem.prefab + fightview.prefab
+ * RectTransforms (169x252 card, 100x100 icons). See
+ * docs/R138_ASFD_INSPIRATION_HANDOFF.md. Particle bursts are approximated
+ * with the original card sprites; timings follow the extracted clips. */
+
+/* ---------------- ordinary hand-card ASFD badge ---------------- */
+.hc-asfd-badge {
+  position: absolute;
+  left: 50%;
+  top: -18.8%;
+  width: 62.5%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  z-index: 6;
+  display: block;
+  pointer-events: none;
+  container-type: inline-size;
+  filter: drop-shadow(0 0 4px rgba(58, 130, 255, 0.55));
+}
+.hand-card:has(.hc-asfd-badge) { overflow: visible; }
+.hc-asfd-badge > img,
+.hc-asfd-badge > b { position: absolute; display: block; margin: 0; }
+.asfd-badge-base { left: 50%; top: 50%; width: 95.2cqw; height: 95.2cqw; transform: translate(-50%, -50%); }
+.asfd-badge-cri1 { left: 50%; top: 48.3%; width: 60cqw; height: 60cqw; transform: translate(-50%, -50%); }
+.asfd-badge-cri2 { left: 50%; top: 48.3%; width: 84cqw; height: 84cqw; transform: translate(-50%, -50%); display: none !important; }
+.asfd-badge-icon2 { left: 50%; top: 50%; width: 84cqw; height: 84cqw; transform: translate(-50%, -50%); }
+.asfd-badge-icon1 { left: 50%; top: 50%; width: 62cqw; height: 62cqw; transform: translate(-50%, -50%); }
+.asfd-badge-ying { left: 50%; top: 50%; width: 56cqw; height: 32cqw; transform: translate(-50%, -50%); }
+.asfd-badge-num {
+  left: 50%; top: 50%; transform: translate(-50%, -50%);
+  color: #fff; font: 600 32cqw/1 var(--sans, "Noto Sans SC", sans-serif);
+  letter-spacing: 0; text-shadow: 0 0 3px rgba(18, 58, 173, 0.95), 0 1px 2px rgba(0, 0, 0, 0.65);
+}
+.hc-asfd-badge.asfd-badge-open > img:not(.asfd-badge-cri2),
+.hc-asfd-badge.asfd-badge-open > b { animation: asfd-fade-in 333ms linear both; }
+
+/* ---------------- special ASFD card (即兴咒语) ---------------- */
+.hand-card:has(.hc-frame.asfd-special) {
+  overflow: visible;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+.btl-slot.filled:has(.hc-frame.asfd-special) .hand-card { box-shadow: none; }
+.hand-card .hc-frame.asfd-special {
+  display: block;
+  padding: 0;
+  overflow: visible;
+}
+.asfd-card-stage {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 100%;
+  aspect-ratio: 169 / 252;
+  transform: translateY(-50%);
+  container-type: inline-size;
+  pointer-events: none;
+  filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.45));
+}
+.asfd-card-stage span,
+.asfd-card-stage img { display: block; }
+.asfd-card-stage img { position: absolute; }
+.asfd-card-bg { position: absolute; left: 51.775%; top: 51.984%; width: 100%; height: 100%; transform: translate(-50%, -50%); z-index: 0; }
+.asfd-card-bg img { inset: 0; width: 100%; height: 100%; object-fit: fill; }
+.asfd-card-icon { position: absolute; left: 51.775%; top: 50%; width: 98.172%; height: 82.857%; transform: translate(-50%, -50%); z-index: 1; }
+.asfd-card-inner { left: 0; top: 0; width: 100%; height: 100%; object-fit: fill; }
+.asfd-card-noise { position: absolute; left: 48.795%; top: 49.521%; width: 101.036%; height: 101.197%; transform: translate(-50%, -50%); opacity: 0.4549; }
+.asfd-card-noise img { inset: 0; width: 100%; height: 100%; object-fit: fill; }
+.asfd-card-rings { position: absolute; inset: 0; }
+.asfd-ring1 { left: 52.634%; top: 52.730%; width: 81.710%; height: 64.922%; transform: translate(-50%, -50%); }
+.asfd-ring2 { left: 52.327%; top: 52.730%; width: 86.764%; height: 68.983%; transform: translate(-50%, -50%); }
+.asfd-tri1 { left: 50.482%; top: 49.856%; width: 58.450%; height: 46.440%; transform: translate(-50%, -50%); }
+.asfd-tri2 { left: 50.482%; top: 49.856%; width: 92.830%; height: 73.760%; transform: translate(-50%, -50%); }
+.asfd-card-open,
+.asfd-card-agg {
+  position: absolute; inset: 0; z-index: 4; opacity: 0; pointer-events: none;
+}
+.asfd-overlay-mask {
+  position: absolute;
+  left: 51.893%;
+  top: 54.762%;
+  width: 99.349%;
+  height: 93.929%;
+  transform: translate(-50%, -50%);
+  overflow: hidden;
+  display: block;
+}
+.asfd-overlay-mask img { position: absolute; display: block; }
+.asfd-overlay-bg {
+  left: 46.486%; top: 55.704%; width: 135.795%; height: 163.921%;
+  transform: translate(-50%, -50%); z-index: 0;
+}
+.asfd-overlay-edge {
+  left: 50%; top: 50%; width: 100.06%; height: 99.83%;
+  transform: translate(-50%, -50%); z-index: 1; opacity: 0.42;
+  mix-blend-mode: screen;
+}
+.asfd-overlay-frame {
+  left: 50%; top: 55.83%; width: 131.269%; height: 100%;
+  transform: translate(-50%, -50%); z-index: 2;
+  mix-blend-mode: screen;
+}
+.asfd-card-num {
+  position: absolute; left: 52.663%; top: 50.794%; z-index: 8;
+  transform: translate(-50%, -50%);
+  color: #fff; font: 600 18.935cqw/1 var(--sans, "Noto Sans SC", sans-serif);
+  letter-spacing: 0; text-shadow: 0 0 3px rgba(18, 58, 173, 0.95), 0 1px 2px rgba(0, 0, 0, 0.65);
+}
+.asfd-card-tag {
+  position: absolute; left: 50.947%; top: 94.008%; z-index: 7;
+  width: 99.408%; height: 22.222%; transform: translate(-50%, -50%);
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.45));
+}
+.asfd-card-tag img { inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.hc-frame.asfd-special.asfd-aggrandizing .asfd-card-agg {
+  animation: asfd-card-agg 667ms ease-out both;
+}
+
+/* ---------------- bottom-right team energy icon ---------------- */
+.asfd-energy {
+  position: absolute;
+  left: 87.5vw;
+  top: 41vh;
+  transform: translate(-50%, -50%);
+  z-index: 14;
+  width: clamp(54px, 7.6vh, 90px);
+  aspect-ratio: 1;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 167ms linear;
+}
+.asfd-energy[hidden] { display: none !important; }
+.asfd-energy.asfd-energy-closing { opacity: 0; }
+.asfd-energy-icon {
+  position: relative; width: 100%; height: 100%;
+  container-type: inline-size;
+  filter: drop-shadow(0 0 5px rgba(58, 130, 255, 0.5));
+}
+.asfd-energy-icon > img,
+.asfd-energy-icon > b { position: absolute; display: block; margin: 0; }
+.asfd-energy-bg { left: 50%; top: 50%; width: 140cqw; height: 140cqw; transform: translate(-50%, -50%); }
+.asfd-energy-cri2 { left: 50%; top: 48.3%; width: 84cqw; height: 84cqw; transform: translate(-50%, -50%); }
+.asfd-energy-cri1 { left: 50%; top: 48.3%; width: 76cqw; height: 76cqw; transform: translate(-50%, -50%); }
+.asfd-energy-icon2 { left: 50%; top: 50%; width: 84cqw; height: 84cqw; transform: translate(-50%, -50%); }
+.asfd-energy-icon1 { left: 50%; top: 50%; width: 62cqw; height: 62cqw; transform: translate(-50%, -50%); }
+.asfd-energy-ying { left: 50%; top: 50%; width: 56cqw; height: 32cqw; transform: translate(-50%, -50%); }
+.asfd-energy-glow { left: 50%; top: 50%; width: 194.3cqw; height: 194.3cqw; transform: translate(-50%, -50%); opacity: 0; }
+.asfd-energy-num {
+  left: 50%; top: 50%; transform: translate(-50%, -50%);
+  color: #fff; font: 600 32cqw/1 var(--sans, "Noto Sans SC", sans-serif);
+  letter-spacing: 0; text-shadow: 0 0 3px rgba(18, 58, 173, 0.95), 0 1px 2px rgba(0, 0, 0, 0.65);
+}
+.asfd-energy.asfd-energy-open .asfd-energy-icon { animation: asfd-energy-open 333.3ms linear both; }
+.asfd-energy.asfd-energy-click .asfd-energy-icon { animation: asfd-energy-click 120ms ease-out; }
+.asfd-energy.asfd-energy-click .asfd-energy-glow { animation: asfd-energy-glow 120ms ease-out; }
+
+/* ---------------- trigger flipbooks ---------------- */
+.btl-effect-layer .asfd-effect {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  z-index: 2;
+  line-height: 0;
+}
+.btl-effect-layer .asfd-effect-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+.asfd-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: block;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+}
+
+@keyframes asfd-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes asfd-card-agg {
+  0% { opacity: 0; transform: scale(0.985); }
+  5% { opacity: 0; transform: scale(0.985); }
+  10% { opacity: 1; transform: scale(1); }
+  78% { opacity: 1; transform: scale(1.006); }
+  100% { opacity: 0; transform: scale(1.012); }
+}
+@keyframes asfd-energy-open {
+  from { opacity: 0; transform: translateX(38%); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes asfd-energy-click {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.08); }
+  100% { transform: scale(1); }
+}
+@keyframes asfd-energy-glow {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.86); }
+  45% { opacity: 0.75; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.08); }
+}
+
+#battle-action-queue .inspiration-card:has(.asfd-special) {background:none;border:0;box-shadow:none;padding:0;display:block}
+.inspiration-card .asfd-caption {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

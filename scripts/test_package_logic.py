@@ -195,7 +195,7 @@ def run(n=0):
             import base64
             def capture(key):
                 snap=cdp.call("Page.captureScreenshot", {"format":"png"})
-                Path("work/r137-"+key+".png").write_bytes(base64.b64decode(snap["data"]))
+                Path("work/r139-"+key+".png").write_bytes(base64.b64decode(snap["data"]))
             wait("document.querySelector('#battle-field-chip').textContent.includes('test_field')")
             if not preview and not (runtime/"approved.json").exists():
                 js("""const state=__re1999Test.getLocalState();
@@ -243,14 +243,22 @@ def run(n=0):
             click("#ally-choice .cancel")
             assert not js("__re1999Test.getState().localOpers")
             for i in (2,1):
+                wait("!document.getElementById('ally-choice')")
                 click(".hand-card.local:enabled")
                 click(f'#ally-choice [data-unit="ally-{i}"]')
                 wait("__re1999Test.getState().localPreviewReady && !__re1999Test.getState().localPending")
             assert [op["toId"] for op in js("__re1999Test.getState().localOpers")]==["ally-2","ally-1"]
             click("#btn-battle-submit:enabled")
             wait("document.querySelector('#battle-action-queue .inspiration-card:last-child')?.textContent.includes('即兴咒语')")
+            if (root/"extensions/inspiration/art/vfx-meta.json").is_file():
+                wait("document.querySelector('.inspiration-card .asfd-card-bg img')?.naturalWidth>0")
+                assert js("document.querySelector('.inspiration-card .asfd-card-num').textContent")==str(js("__re1999Test.getLocalState().mechanics.actionArea.improvised.points"))
             capture("queue")
             wait("window.observed?.points>0")
+            if (root/"extensions/inspiration/art/vfx-meta.json").is_file():
+                wait("Array.from(document.querySelectorAll('[data-asset]')).some(n=>n.dataset.asset.startsWith('asfd.vfx.') && n.dataset.asset.includes('hit'))")
+                time.sleep(.12)
+                capture("impact")
             wait("__re1999Test.getLocalState().battle.round===2 && __re1999Test.getState().localPhase==='select'")
             result=state()["mechanics"]["timed"]
             assert {v["target"] for v in result if v["id"]==99135}=={"ally-1","ally-2"},result

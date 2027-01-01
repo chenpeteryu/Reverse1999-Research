@@ -347,7 +347,7 @@ window.BattleHud=(()=>{
     document.querySelectorAll(".field-live").forEach(n=>n.classList.remove("field-live"));
   }
   function note(n,first){
-    return '<span class="hand-card queue-card inspiration-card" role="listitem" aria-current="'+first+'" title="即兴咒语 · 计入启示 '+Number(n)+'"><b>✧</b>即兴咒语<small>启示 × '+Number(n)+'</small></span>';
+    return '<span class="hand-card queue-card inspiration-card" role="listitem" aria-current="'+first+'" title="即兴咒语 · 计入启示 '+Number(n)+'">'+(window.ASFD ? window.ASFD.cardHtml({skillId:2240001,energy:n})+'<span class="asfd-caption">即兴咒语</span>' : '<b>✧</b>即兴咒语<small>启示 × '+Number(n)+'</small>')+'</span>';
   }
   function perform(event){
     window.dispatchEvent(new CustomEvent("battle:improvised",{detail:{...event}}));
