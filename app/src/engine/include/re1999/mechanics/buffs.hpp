@@ -30,6 +30,7 @@ struct BuffTable
 
     static bool Valid(const Json& row)
     {
+        if (row.contains("poison")) return false; // Internal instance data only.
         if (!row.is_object() || !row.contains("modifiers") || !row.at("modifiers").is_object() ||
             (row.at("modifiers").empty() && !row.contains("immuneCategories") && !row.contains("roundHeal") && !row.contains("onHitGenesis") && !row.contains("featureTypes") && !row.contains("featureIds") &&
              !row.contains("typeId") && !row.contains("rebound"))) return false;
@@ -37,7 +38,7 @@ struct BuffTable
         if (row.contains("immuneCategories")) {
             if (!row.at("immuneCategories").is_array() || row.at("immuneCategories").empty()) return false;
             for (const auto& kind:row.at("immuneCategories"))
-                if (kind!="ailment" && kind!="weakening" && kind!="control") return false;
+                if (kind!="poison" && kind!="ailment" && kind!="weakening" && kind!="control") return false;
         }
         for (const auto* key:{"roundHeal","onHitGenesis"})
             if (row.contains(key) && (!row.at(key).is_number() || row.at(key)<=0)) return false;
@@ -251,7 +252,8 @@ struct Buffs
         if (negative) for (const auto& mark:marks) {
             if (mark.at("target")!=target.entityId || !mark.contains("immuneCategories")) continue;
             const auto& categories=mark.at("immuneCategories");
-            if (std::find(categories.begin(),categories.end(),category)==categories.end()) continue;
+            if (std::find(categories.begin(),categories.end(),category)==categories.end() &&
+                (!row.contains("poison") || std::find(categories.begin(),categories.end(),"poison")==categories.end())) continue;
             ctx.events.push_back({{"type","immune"},{"source",action.actor},{"target",target.entityId},{"id",row.at("id")}});
             return;
         }
@@ -315,7 +317,7 @@ struct Buffs
             {"category",category},{"dispellable",row.value("dispellable",true)},
             {"featureIds",row.value("featureIds",Json::array())},{"featureTypes",row.value("featureTypes",Json::array())},{"typeId",row.value("typeId",Json())},{"rebound",row.value("rebound",0.0)},
             {"negative",negative},{"modifiers",row.at("modifiers")}});
-        for (const auto* key:{"clock","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
+        for (const auto* key:{"poison","clock","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
             if (row.contains(key)) marks.back()[key]=row.at(key);
         marks.back()["sourceSkill"]=action.skill;
         ctx.events.push_back({{"type","status"},{"mark",marks.back()}});

@@ -3,6 +3,7 @@
 #include <random>
 #include "resources.hpp"
 #include "armament.hpp"
+#include "poison.hpp"
 #include "glow.hpp"
 #include "eureka.hpp"
 #include "re1999/package_logic.hpp"
@@ -174,7 +175,7 @@ public:
     {
         static const std::set<std::string> signals={"receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction"};
-        static const std::set<std::string> ops={"bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
+        static const std::set<std::string> ops={"poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
             "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","burn"};
         for (const auto& row:rows)
         {
@@ -252,7 +253,9 @@ public:
                 throw std::runtime_error("INVALID_PROJECTION");
             if ((op=="directUse" || op=="react") && (row.value("feeAmount",1)<1 || !row.at("cast").is_number_integer() || row.at("cast")<=0))
                 throw std::runtime_error("INVALID_DIRECT_SKILL");
-            if (op=="settleDot" && ((row.at("resource")!="burn" && row.at("resource")!="halo") ||
+            if (op=="poison" || op=="lockPoison" || op=="convertPoison" || row.contains("minPoison") ||
+                row.contains("maxPoison") || (op=="settleDot" && row.at("resource")=="poison")) Poison::Validate(row);
+            if (op=="settleDot" && ((row.at("resource")!="poison" && row.at("resource")!="burn" && row.at("resource")!="halo") ||
                 !row.at("rate").is_number() || row.at("rate")<0)) throw std::runtime_error("INVALID_DOT");
             if (op=="layerLimit" && (row.at("on")!="entry" || (row.at("resource")!="burn" && row.at("resource")!="halo") ||
                 row.at("bonus").get<int>()<0 || row.at("bonus").get<int>()>970))
@@ -831,6 +834,18 @@ public:
                     side=="actor"?target.entityId!=action.actor:target.entityId!=id)) continue;
                 if (row.contains("targetFamily") && data.value("damageFamilies",Json::object()).value(target.entityId,0)!=row.at("targetFamily")) continue;
                 const auto& to=target.entityId;
+                if (row.contains("minPoison") || row.contains("maxPoison")) {
+                    const auto count=Poison::Collect(w,to).size();
+                    if (count<row.value("minPoison",std::size_t{0}) || count>row.value("maxPoison",std::size_t{100000})) continue;
+                }
+                if (op=="poison") {
+                    Poison::Apply(ctx,grant,target,row,stat?stat(w,owner,"attack"):power);
+                    continue;
+                }
+                if (op=="convertPoison" || op=="lockPoison" || (op=="settleDot" && row.at("resource")=="poison")) {
+                    Poison::Select(ctx,grant,target,row);
+                    continue;
+                }
                 if (op=="temporary") {
                     auto& mods=data["actionAttributes"][to];
                     if (mods.is_null()) mods=Json::object();
@@ -1014,6 +1029,12 @@ private:
                 }
                 if (damage && action.payload.contains("shields")) context["shields"]=action.payload.at("shields");
                 if (damage && action.payload.contains("segmentId")) context["segmentId"]=action.payload.at("segmentId");
+                context["poisonCounts"]=Json::object();
+                if (data.contains("timed")) for (const auto& mark:data.at("timed")) if (mark.contains("poison")) {
+                    auto& counts=context["poisonCounts"];
+                    const auto victim=mark.at("target").get<std::string>();
+                    counts[victim]=counts.value(victim,0)+1;
+                }
                 context["ammo"]=Armament::Stock(w,owner.entityId);
                 if (data.contains("shot") && data.at("shot").at("actor")==action.actor) context["shot"]=data.at("shot");
                 context["eye"]=data.value("eye",0);

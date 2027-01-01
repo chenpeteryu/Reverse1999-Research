@@ -352,6 +352,54 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     auto scene=w;
                     auto& source=mechanics::Unit(scene,normal.actor);
                     Events trace;
+                    {
+                        auto test=w;
+                        Events output;
+                        mechanics::Recipes toxins;
+                        toxins.stat=[](const auto&,const auto& who,const char*) { return who.entityId=="ally-1"?1000.0:400.0; };
+                        toxins.Bind(source.characterId,re1999::Json::parse(R"([
+                            {"on":"cast","op":"poison","target":"target","turns":2,"rate":0.4},
+                            {"on":"beforeAction","op":"settleDot","resource":"poison","rate":1.25,"target":"target","minPoison":2}
+                        ])"),{});
+                        auto& a1=mechanics::Unit(test,"ally-1");
+                        auto& a2=mechanics::Unit(test,"ally-2");
+                        toxins.Bind(a2.characterId,re1999::Json::parse(R"([
+                            {"on":"cast","op":"poison","target":"target","turns":1,"rate":0.5}
+                        ])"),{});
+                        toxins.Run("cast",{test,output},a1,normal);
+                        toxins.Run("cast",{test,output},a2,{"ally-2",30530131,"enemy-1"});
+                        toxins.Run("beforeAction",{test,output},a1,normal);
+                        rules->BeforeAction(test,normal,output);
+                        const auto checkDots=[&](bool automatic,int expected){
+                            int n=0;
+                            for (const auto& hit:output) if (hit.contains("dot")) {
+                                ++n;
+                                const bool first=hit.at("source")=="ally-1";
+                                Check(hit.at("dot").at("automatic")==automatic && hit.at("category")=="genesis" &&
+                                    hit.at("periodic")==true && hit.at("critical")==false &&
+                                    hit.at("skill")== (first?30660111:30530131) &&
+                                    hit.at("calculation").at("attack")== (first?1000:400) &&
+                                    hit.at("calculation").at("rate")== (first?0.4:0.5)*(automatic?1.0:1.25),
+                                    "poison source, snapshot and independent multiplier");
+                            }
+                            Check(n==expected,"poison tick count");
+                            output.clear();
+                        };
+                        checkDots(false,2);
+                        auto dots=mechanics::Poison::Collect(test,"enemy-1");
+                        Check(dots.size()==2 && dots.front().at("left")==2 && dots.back().at("left")==1,"manual poison does not shorten duration");
+                        a2.dead=true;
+                        rules->End(test,output);
+                        checkDots(true,2);
+                        dots=mechanics::Poison::Collect(test,"enemy-1");
+                        Check(dots.size()==1 && dots.front().at("left")==1,"one poison expires independently");
+                        ++test.battle.round;
+                        rules->Begin(test,output);
+                        checkDots(true,0);
+                        rules->End(test,output);
+                        checkDots(true,1);
+                        Check(mechanics::Poison::Collect(test,"enemy-1").empty(),"poison expires after last tick");
+                    }
                     for (int shield:{0,40,150}) {
                         auto sample=w;
                         auto& caster=mechanics::Unit(sample,normal.actor);

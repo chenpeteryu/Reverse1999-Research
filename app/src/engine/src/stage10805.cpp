@@ -664,6 +664,30 @@ public:
         }
     }
 
+    void TickPoison(World& w,Events& events,const Json& batch,double factor,const std::string& trigger={},std::int64_t skill=0) const
+    {
+        for (const auto& mark:batch) {
+            const auto source=mark.at("source").get<std::string>();
+            const auto to=mark.at("target").get<std::string>();
+            const auto instance=mark.at("instance").get<std::int64_t>();
+            const auto& poison=mark.at("poison");
+            if (trigger.empty()) {
+                const auto& marks=w.mechanics.at("timed");
+                if (std::none_of(marks.begin(),marks.end(),[&](const Json& live){
+                    return live.contains("poison") && live.at("instance")==instance;
+                })) continue;
+            }
+            if (Active(Unit(w,to))) {
+                const auto hit=Periodic(w,source,to,poison.at("attack").get<double>(),poison.at("rate").get<double>()*factor);
+                Action strike{source,mark.at("sourceSkill").get<std::int64_t>(),to};
+                strike.payload["dot"]={{"resource","poison"},{"instance",instance},{"automatic",trigger.empty()},
+                    {"trigger",trigger},{"triggerSkill",skill}};
+                Deal(w,events,strike,hit,"genesis","periodic",false,false,false);
+            }
+            if (trigger.empty() && !poison.at("locked").get<bool>()) mechanics::Buffs::Adjust({w,events},instance,-1);
+        }
+    }
+
     static void RecordLoss(World& w,Events& events,const EntityRuntime& u,double loss,bool attacked) {
         const int old=w.mechanics.value("bloodEarned",0);
         Modules::Loss(w,loss,attacked);
@@ -756,6 +780,11 @@ public:
             }
             const Json item=d.at("effectQueue").front();
             d.at("effectQueue").erase(0);
+            if (item.contains("poisonBatch")) {
+                TickPoison(w,events,item.at("poisonBatch"),item.at("factor").get<double>(),
+                           item.at("trigger").get<std::string>(),item.at("triggerSkill").get<std::int64_t>());
+                continue;
+            }
             const auto& row=item.at("rule");
             const auto op=row.at("op").get<std::string>();
             auto& owner=Unit(w,item.at("owner").get<std::string>());
@@ -1161,6 +1190,7 @@ public:
             {"critical",critical},{"advantage",advantage},{"calculation",hit.Trace()},
             {"rawAmount",amount},{"rawLoss",lost},{"rawExcess",excess},{"rawAbsorbed",absorbed}});
         if (!shieldHits.empty()) events.back()["shields"]=shieldHits;
+        if (strike.payload.contains("dot")) events.back()["dot"]=strike.payload.at("dot");
         if (strike.payload.contains("segmentId")) events.back()["segmentId"]=strike.payload.at("segmentId");
         auto observed=strike;
         if (!shieldHits.empty()) observed.payload["shields"]=shieldHits;
@@ -1602,6 +1632,8 @@ public:
         for (auto& u:w.battle.entities) if (Active(u))
             recipes_.Run("roundEnd",{w,events},u,{u.entityId,0});
         auto& d=w.mechanics;
+        const auto poisons=mechanics::Poison::Collect(w,"");
+        TickPoison(w,events,poisons,1);
         for (const auto key:{"burn","halo"})
         {
             if (!d.contains(key)) continue;

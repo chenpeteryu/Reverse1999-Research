@@ -1,3 +1,9 @@
+## R133 中毒本源持续伤害
+
+- app/src/engine/include/re1999/mechanics/poison.hpp 维护实例、选取、传播、消耗和转换。buffs.hpp 复用异常状态免疫及净化。recipes.hpp 提供操作、目标数条件和 Lua 数量查询。
+- app/src/engine/src/stage10805.cpp 将主动结算和自然回合末结算接入本源周期伤害，保留原始来源。app/src/tests/main.cpp 覆盖跨来源、退场、倍率和期限。
+- 项目说明.md、docs/接口说明.md、docs/角色机制开发入口.md 指向 docs/R133_中毒接口.md。正式版仅同步程序和接口文档。引擎回归、隔离 72 条高生命序列和状态专项通过。未安装候选或上传资源。
+
 ## R132 稳态本源与生命流失纠正
 
 - app/src/engine/src/stage10805.cpp 移除阵营转换。hpLoss 对全场逐目标计算，保留数值、上限和可选保底。stableGenesis 及同类追加段以固定值进入通用伤害流程，正常吸盾。采用用户指定规则，未验证原版服务器回包。
