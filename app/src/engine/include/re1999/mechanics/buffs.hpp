@@ -36,7 +36,25 @@ struct BuffTable
         if (!row.is_object() || !row.contains("modifiers") || !row.at("modifiers").is_object() ||
             (row.at("modifiers").empty() && !row.contains("tags") && !row.contains("immuneCategories") && !row.contains("roundHeal") && !row.contains("onHitGenesis") && !row.contains("featureTypes") && !row.contains("featureIds") &&
              !row.contains("typeId") && !row.contains("rebound"))) return false;
-        if (row.contains("clock") && row.at("clock")!="round" && row.at("clock")!="manual") return false;
+        if (row.contains("clock") && row.at("clock")!="round" && row.at("clock")!="manual" && row.at("clock")!="event") return false;
+        if (row.value("clock","round")=="event" && !row.contains("timers")) return false;
+        if (row.contains("timers")) {
+            const auto& timers=row.at("timers");
+            if (!timers.is_array() || timers.empty() || timers.size()>32 || row.value("clock","round")=="manual") return false;
+            for (const auto& rule:timers) {
+                static const std::set<std::string> events={"beforeAction","afterAction","beforeDamage","afterDamage","hpLoss","receivedHeal","roundStart","roundEnd"};
+                if (!rule.is_object() || !rule.contains("event") || !rule.at("event").is_string() ||
+                    !events.contains(rule.at("event").get<std::string>()) || !rule.contains("delta") ||
+                    !rule.at("delta").is_number_integer() || rule.at("delta")==0 || rule.at("delta") < -100000 || rule.at("delta")>100000) return false;
+                for (const auto& [key,v]:rule.items()) {
+                    if (key=="event" || key=="delta") continue;
+                    if (rule.at("event")!="beforeAction" && rule.at("event")!="afterAction") return false;
+                    if (key=="extra" && v.is_boolean()) continue;
+                    if (key!="skills" || !v.is_array() || v.empty()) return false;
+                    for (const auto& skill:v) if (!skill.is_number_integer() || skill<=0 || skill>2147483647) return false;
+                }
+            }
+        }
         if (row.contains("immuneCategories")) {
             if (!row.at("immuneCategories").is_array() || row.at("immuneCategories").empty()) return false;
             for (const auto& kind:row.at("immuneCategories"))
@@ -77,7 +95,7 @@ struct BuffTable
         if (!row.contains("negative") || !row.at("negative").is_boolean() ||
             (row.contains("independent") && !row.at("independent").is_boolean())) return false;
         if (row.contains("stacking") && row["stacking"]!="replace" && row["stacking"]!="refresh" &&
-            row["stacking"]!="independent" && row["stacking"]!="extend") return false;
+            row["stacking"]!="independent") return false;
         if (row.contains("cap") && (!row["cap"].is_number_integer() || row["cap"]<0 || row["cap"]>2147483647)) return false;
         if (row.contains("count") && (!row.at("count").is_number_integer() ||
             row.at("count")<0 || row.at("count")>2147483647)) return false;
@@ -244,7 +262,15 @@ struct Buffs
         return static_cast<int>(kinds.size());
     }
 
-    static void Apply(Context ctx,const Action& action,const EntityRuntime& target,const Json& row)
+    static void Layers(Context ctx,Json& mark,int next)
+    {
+        const int before=mark.value("layers",1);
+        if (before==next) return;
+        mark["layers"]=next;
+        ctx.events.push_back({{"type","buffStacksChanged"},{"before",before},{"after",next},{"delta",next-before},{"mark",mark}});
+    }
+
+    static void Apply(Context ctx,const Action& action,const EntityRuntime& target,const Json& row,int amount=1,bool renew=true)
     {
         if (!Active(target)) return;
         auto& marks=ctx.world.mechanics["timed"];
@@ -288,19 +314,14 @@ struct Buffs
                 ctx.events.push_back({{"type","replaced"},{"mark",*it}});
                 it=marks.erase(it); continue;
             }
-            if (mode=="extend")
-            {
-                if (turns==0)
-                {
-                    (*it)["left"]=0;
-                    ctx.events.push_back({{"type","durationChanged"},{"mark",*it}});
-                }
-                else Adjust(ctx,it->at("instance").get<std::int64_t>(),turns);
+            if (mode=="refresh") {
+                const int before=it->value("layers",1);
+                const int limit=cap?cap:2147483647;
+                if (renew) (*it)["left"]=turns;
+                Layers(ctx,*it,std::min(before,limit)+std::min(amount,std::max(0,limit-before)));
+                if (renew) ctx.events.push_back({{"type","refreshed"},{"mark",*it}});
+                if (before>=limit) ctx.events.push_back({{"type","buffCapped"},{"target",target.entityId},{"group",group},{"refreshed",renew}});
                 return;
-            }
-            if (mode=="refresh" && it->at("left")!=0) {
-                (*it)["left"]=turns;
-                ctx.events.push_back({{"type","refreshed"},{"mark",*it}});
             }
             ++count;
             ++it;
@@ -314,12 +335,12 @@ struct Buffs
         const auto instance=ctx.world.mechanics.value("nextBuffInstance",std::int64_t{0})+1;
         ctx.world.mechanics["nextBuffInstance"]=instance;
         marks.push_back({{"id",row.at("id")},{"buffGroup",group},{"source",action.actor},
-            {"instance",instance},{"name",row.value("name","")},{"stacking",mode},
+            {"layers",mode=="refresh" && amount>1?(cap?std::min(cap,amount):amount):1},{"cap",cap},{"instance",instance},{"name",row.value("name","")},{"stacking",mode},
             {"target",target.entityId},{"left",turns},{"count",row.value("count",0)},{"trigger",row.value("trigger","")},{"positive",!negative},
             {"category",category},{"dispellable",row.value("dispellable",true)},
             {"featureIds",row.value("featureIds",Json::array())},{"featureTypes",row.value("featureTypes",Json::array())},{"typeId",row.value("typeId",Json())},{"rebound",row.value("rebound",0.0)},
             {"negative",negative},{"modifiers",row.at("modifiers")}});
-        for (const auto* key:{"definitionId","params","snapshotAttack","buffRate","tags","poison","clock","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
+        for (const auto* key:{"definitionId","params","snapshotAttack","buffRate","tags","poison","clock","timers","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
             if (row.contains(key)) marks.back()[key]=row.at(key);
         Status::Describe(marks.back());
         marks.back()["sourceSkill"]=action.skill;
@@ -341,6 +362,20 @@ struct Buffs
             return true;
         }
         return false;
+    }
+
+    static void Tick(Context ctx,const Json& mark,const std::string& signal,const Json& event)
+    {
+        if (!mark.contains("timers")) return;
+        for (const auto& rule:mark.at("timers")) {
+            if (rule.at("event")!=signal || (rule.contains("extra") && rule.at("extra")!=event.value("extra",false))) continue;
+            if (rule.contains("skills")) {
+                const auto& skills=rule.at("skills");
+                if (std::find(skills.begin(),skills.end(),event.value("skill",0))==skills.end()) continue;
+            }
+            Adjust(ctx,mark.at("instance").get<std::int64_t>(),rule.at("delta").get<int>());
+            break;
+        }
     }
 
     static void ExtendTeam(Context ctx,const std::string& team,int id,int delta)
@@ -380,7 +415,7 @@ struct Buffs
         if (!data.contains("timed")) return;
         for (const auto& mark:data.at("timed"))
             if (mark.at("target")==id && mark.contains("modifiers") && (mark.value("left",1)>0 || Permanent(mark)))
-                result.Add(mark.at("modifiers"));
+                result.Add(mark.at("modifiers"),mark.value("layers",1));
     }
 };
 }

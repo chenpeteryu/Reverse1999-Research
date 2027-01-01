@@ -65,11 +65,35 @@ if ctx.signal=="settle" and ctx.factor==1.25 then state.factor=ctx.factor end
 return {state=state}
 """,encoding="utf8")
 config["rules"].extend([
-    {"on":"entry","op":"addBuff","buffId":99131,"applications":2},
+    {"on":"entry","op":"addBuff","buffId":99131,"applications":4},
+    {"on":"entry","op":"buffStacks","buffId":99131,"mode":"consume","layers":2},
     {"on":"entry","op":"settleBuffs","tags":["probe","custom"],"excludeTags":["negative"],"factor":1.25},
     {"on":"entry","op":"resource","resource":"buffMatched","amount":1,"cap":2,
      "when":{"buffs":{"anyTags":["probe","missing"],"min":2,"max":2}}}
 ])
+counter=buff.parent/"buff_99133"
+counter.mkdir()
+(counter/"definition.json").write_text(json.dumps({
+    "format":"buff-v1","id":99133,"group":99133,"turns":0,"negative":False,"modifiers":{},
+    "tags":["counter"],"stacking":"refresh","cap":100,"dispellable":False
+}),encoding="utf8")
+config["rules"].extend([
+    {"on":"entry","op":"buffStacks","buffId":99133,"mode":"set","layers":99},
+    {"on":"entry","op":"buffStacks","buffId":99133,"mode":"add","layers":8},
+    {"on":"entry","op":"buffStacks","buffId":99133,"mode":"consume","layers":3},
+    {"on":"entry","op":"resource","resource":"layersOK","amount":1,"cap":2,
+     "when":{"buffs":{"buffId":99133,"countLayers":True,"min":97,"max":97}}},
+    {"on":"entry","op":"buffStacks","buffId":99133,"mode":"clear"},
+    {"on":"entry","op":"buffStacks","buffId":99133,"mode":"add","layers":5},
+])
+timer=buff.parent/"buff_99134"
+timer.mkdir()
+(timer/"definition.json").write_text(json.dumps({
+    "format":"buff-v1","id":99134,"group":99134,"turns":4,"negative":False,"modifiers":{},
+    "tags":["timer_probe"],"clock":"event","timers":[{"event":"roundEnd","delta":-2}],
+    "effects":[{"trigger":"durationChanged","op":"resource","resource":"clockChanged","amount":1,"cap":3}]
+}),encoding="utf8")
+config["rules"].append({"on":"entry","op":"addBuff","buffId":99134})
 toxin=buff.parent/"buff_99132"
 toxin.mkdir()
 (toxin/"definition.json").write_text(json.dumps({
@@ -145,6 +169,11 @@ def run(n=0):
         state=lambda:js("__re1999Test.getLocalState()")
         before=state()
         m=before["mechanics"]
+        assert next(v["left"] for v in m["timed"] if v["id"]==99134)==4
+        counts=[v for v in m["timed"] if v["id"]==99133]
+        assert len(counts)==1 and counts[0]["layers"]==5 and counts[0]["left"]==0,counts
+        assert m["charges"]["ally-1"]["layersOK"]==1
+        print("stack set/add/cap/consume/count/clear passed",flush=True)
         probes=[v for v in m["timed"] if v["id"]==99131]
         assert len(probes)==2 and len({v["instance"] for v in probes})==2
         assert all(m["buffState"][str(v["instance"])]=={"calls":2,"factor":1.25} for v in probes),m.get("buffState")
@@ -162,6 +191,10 @@ def run(n=0):
             click("#btn-battle-submit:enabled")
             wait("__re1999Test.getLocalState().battle.round===2 && __re1999Test.getState().localPhase==='select'")
             m=state()["mechanics"]
+            assert next(v["left"] for v in m["timed"] if v["id"]==99134)==2
+            assert m["charges"]["ally-1"]["clockChanged"]==1
+            assert next(v["layers"] for v in m["timed"] if v["id"]==99133)==5
+            print("event clock, durationChanged and permanent stacks passed",flush=True)
             closing=[x for x in m["history"] if x["skill"]==ritual and x["round"]==1]
             assert len(closing)==1 and closing[0]["extra"],closing
             assert m["charges"]["ally-1"]["paid"]==1

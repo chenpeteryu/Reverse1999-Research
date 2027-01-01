@@ -11,15 +11,15 @@
 
 namespace re1999::battle::local
 {
-void Attributes::Add(const Json& modifiers)
+void Attributes::Add(const Json& modifiers,int layers)
 {
     if (!modifiers.is_object()) return;
     for (const auto& [key,value]:modifiers.items())
     {
         if (!value.is_number()) continue;
         const double amount=value.get<double>();
-        if (key=="independent") independent*=std::max(0.0,1+amount);
-        else values[key]=values.value(key,0.0)+amount;
+        if (key=="independent") independent*=std::pow(std::max(0.0,1+amount),layers);
+        else values[key]=values.value(key,0.0)+amount*layers;
     }
 }
 
@@ -721,7 +721,9 @@ public:
                     if (mark.contains("definitionId")) {
                         if (kind=="status") recipes_.NotifyOne({w,events},mark,"apply",ev);
                         if (kind=="refreshed") recipes_.NotifyOne({w,events},mark,"refresh",ev);
-                        if (kind=="buffTriggered") recipes_.NotifyOne({w,events},mark,"stackChanged",ev);
+                        if (kind=="buffTriggered") recipes_.NotifyOne({w,events},mark,"chargeChanged",ev);
+                        if (kind=="buffStacksChanged") recipes_.NotifyOne({w,events},mark,"stackChanged",ev);
+                        if (kind=="durationChanged") recipes_.NotifyOne({w,events},mark,"durationChanged",ev);
                         if (kind=="expired" || kind=="consumed" || kind=="dispelled" || kind=="replaced") {
                             if (kind!="replaced") recipes_.NotifyOne({w,events},mark,kind=="expired"?"expire":kind=="consumed"?"consume":"dispel",ev);
                             recipes_.NotifyOne({w,events},mark,"remove",ev);
@@ -923,7 +925,7 @@ public:
                 Heal(w,events,mark.at("source").get<std::string>(),patient,
                     static_cast<double>(patient.maxHp)*mark.at("roundHeal").get<double>(),1,false,true);
             }
-            if (mark.value("clock","")=="manual") { keep.push_back(mark); continue; }
+            if (mark.value("clock","round")!="round") { keep.push_back(mark); continue; }
             const int left=mark.at("left").get<int>();
             if (mechanics::Buffs::Permanent(mark)) { keep.push_back(mark); continue; }
             mark["left"]=std::max(0,left-1);
@@ -1490,6 +1492,7 @@ public:
             auto basic=a;
             basic.target=legal[Pick(w,legal.size())];
             Attack(w,basic,events,1.0);
+            recipes_.Notify({w,events},a.actor,"afterAction",{{"skill",a.skill},{"target",basic.target},{"extra",a.payload.value("extraAction",false)}});
             return true;
         }
         auto& data = w.mechanics;
@@ -1596,7 +1599,7 @@ public:
         }
         Drain(w,events,signalStart);
         const auto afterStart=events.size();
-        recipes_.Notify({w,events},a.actor,"afterAction",{{"skill",a.skill},{"target",a.target}});
+        recipes_.Notify({w,events},a.actor,"afterAction",{{"extra",a.payload.value("extraAction",false)},{"skill",a.skill},{"target",a.target}});
         recipes_.Run("afterAction",{w,events},actor,a);
         for (auto& peer:w.battle.entities)
             if (peer.team==actor.team && peer.entityId!=actor.entityId && Active(peer))
@@ -1620,7 +1623,7 @@ public:
         w.mechanics.erase("hitScale");
         const auto start=events.size();
         auto& actor=Unit(w,action.actor);
-        recipes_.Notify({w,events},actor.entityId,"beforeAction",{{"skill",action.skill},{"target",action.target}});
+        recipes_.Notify({w,events},actor.entityId,"beforeAction",{{"extra",action.payload.value("extraAction",false)},{"skill",action.skill},{"target",action.target}});
         recipes_.Run("beforeAction",{w,events},actor,action);
         for (auto& peer:w.battle.entities)
             if (Active(peer) && peer.team==actor.team && peer.entityId!=actor.entityId)

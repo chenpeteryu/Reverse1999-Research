@@ -87,9 +87,9 @@ struct Status
         return found;
     }
     static int Count(const Json& matches,bool layers) {
-        int total=0;
+        std::int64_t total=0;
         for (const auto& m:matches) total+=layers?m.value("layers",1):1;
-        return total;
+        return static_cast<int>(std::min<std::int64_t>(total,2147483647));
     }
 };
 }

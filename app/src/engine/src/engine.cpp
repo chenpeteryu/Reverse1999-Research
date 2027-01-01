@@ -1348,7 +1348,7 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
             if (doc->contains("script")) (*doc)["program"]=battle::local::packages::LoadProgram(dir.path(),*doc);
             if (doc->contains("effects") && (!doc->at("effects").is_array() || doc->at("effects").size()>32))
                 throw std::runtime_error("invalid buff effects");
-            static const std::set<std::string> hooks={"apply","refresh","stackChanged","roundStart","roundEnd",
+            static const std::set<std::string> hooks={"apply","refresh","stackChanged","durationChanged","chargeChanged","roundStart","roundEnd",
                 "beforeAction","afterAction","beforeDamage","afterDamage","hpLoss","receivedHeal","settle",
                 "consume","dispel","expire","remove","death"};
             for (const auto& signal:doc->value("signals",Json::array()))

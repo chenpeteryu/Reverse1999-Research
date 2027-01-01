@@ -1,5 +1,7 @@
 # R134 Buff 接口与 M5 角色侧交接
 
+[R135 Buff 层数与特殊计时（当前规则）](R135_Buff层数与特殊计时.md)
+
 ## 给角色机制 Agent
 
 在 R133 隔离副本上覆盖交接包 overlay 目录内的文件，合并目录，保留角色、资源、扩展和本地配置。测试用 run.cmd --background --characters 3104,3032,3047。正式目录 D:\Codex Programes\Reverse1999-App 由核心对话维护。此包不含候选角色，不要直接安装到正式目录。
@@ -45,7 +47,7 @@
 ]
 ~~~
 
-addBuff 可覆盖 turns、rate、params、applications。rate 覆盖此实例各数值效果的倍率，多种倍率同时存在请用 params 和脚本分别指定。stacking 沿用 replace、refresh、independent、extend，cap 为同组上限。普通回合时钟在回合开始扣时间，turns=0 代表无限，clock=manual 自行维护时间。中毒专用 lockPoison 仅针对旧中毒实例。自定义锁时可用 manual 和 adjustDuration。独立定义不自动继承原生中毒的锁时规则。
+addBuff 可覆盖 turns、rate、params、applications。rate 覆盖此实例各数值效果的倍率，多种倍率同时存在请用 params 和脚本分别指定。stacking 沿用 replace、refresh、independent，cap 为同组上限。普通回合时钟在回合开始扣时间，turns=0 代表无限，clock=manual 自行维护时间。中毒专用 lockPoison 仅针对旧中毒实例。自定义锁时可用 manual 和 adjustDuration。独立定义不自动继承原生中毒的锁时规则。
 
 ## M3 事件、效果和 Lua
 
@@ -53,7 +55,7 @@ effects 每项指定 trigger 和 op。脚本在 definition.json 中声明 script
 
 |事件|触发含义|
 |---|---|
-|apply、refresh、stackChanged|施加、刷新、原生触发计数变化|
+|apply、refresh、stackChanged、chargeChanged|施加、刷新、层数变化、原生触发计数变化|
 |roundStart、roundEnd|在场持有者回合边界|
 |beforeAction、afterAction|持有者行动前后|
 |beforeDamage、afterDamage|持有者吸盾前及伤害记录产生后|

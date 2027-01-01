@@ -178,7 +178,7 @@ public:
     {
         static const std::set<std::string> signals={"receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction"};
-        static const std::set<std::string> ops={"addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
+        static const std::set<std::string> ops={"buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
             "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","burn"};
         for (const auto& row:rows)
         {
@@ -260,15 +260,24 @@ public:
                 const auto side=row.value("target","");
                 if ((side!="enemies" && side!="team" && side!="all") || !selector.at("take").is_number_integer() ||
                     selector.at("take")<1 || selector.at("take")>64 || row.at("on")=="hit" ||
-                    (op!="addBuff" && op!="grant" && op!="poison" && op!="settleBuffs" && op!="consumeBuffs" &&
+                    (op!="buffStacks" && op!="addBuff" && op!="grant" && op!="poison" && op!="settleBuffs" && op!="consumeBuffs" &&
                      op!="convertBuffs" && op!="removeBuffs" && op!="burn" && op!="halo" && op!="sturdy"))
                     throw std::runtime_error("INVALID_BUFF_RANKING");
             }
             if (row.contains("sourceSkill") && (!row.at("sourceSkill").is_number_integer() ||
                 row.at("sourceSkill")<=0 || row.at("sourceSkill")>2147483647)) throw std::runtime_error("INVALID_SOURCE_SKILL");
-            if (op=="addBuff" || op=="convertBuffs") {
-                const auto id=std::to_string(row.at(op=="addBuff"?"buffId":"into").get<int>());
+            if (op=="buffStacks") {
+                const auto mode=row.value("mode","");
+                if (mode!="set" && mode!="add" && mode!="consume" && mode!="clear") throw std::runtime_error("INVALID_STACK_MODE");
+                if (mode!="clear" && (!row.at("layers").is_number_integer() || row.at("layers")<(mode=="set"?0:1) ||
+                    row.at("layers")>2147483647)) throw std::runtime_error("INVALID_STACK_COUNT");
+            }
+            if (op=="buffStacks" || op=="addBuff" || op=="convertBuffs") {
+                const auto id=std::to_string(row.at(op=="convertBuffs"?"into":"buffId").get<int>());
                 if (!definitions_.contains(id)) throw std::runtime_error("UNKNOWN_BUFF_"+id);
+                if (op=="buffStacks" && (row.at("mode")=="add" || row.at("mode")=="set") &&
+                    definitions_.at(id).value("stacking","")!="refresh" && row.at("layers")>128)
+                    throw std::runtime_error("STACK_BATCH_TOO_LARGE");
                 if (row.contains("params") && (!row.at("params").is_object() || row.at("params").dump().size()>4096))
                     throw std::runtime_error("INVALID_BUFF_PARAMS");
                 if (row.contains("rate") && (!row.at("rate").is_number() || row.at("rate")<0))
@@ -479,7 +488,7 @@ public:
             {
                 const auto& unit=value.value("unit","owner")=="target"?action.target:owner.entityId;
                 if (unit.empty() || !w.mechanics.contains("timed")) return false;
-                int layers=0;
+                std::int64_t layers=0;
                 for (const auto& mark:w.mechanics.at("timed"))
                 {
                     if (mark.at("target")!=unit || (value.value("mine",false) && mark.value("source","")!=owner.entityId) ||
@@ -491,7 +500,7 @@ public:
                         const auto ids=mark.value("featureIds",Json::array());
                         if (std::find(ids.begin(),ids.end(),value.at("featureId"))==ids.end()) continue;
                     }
-                    ++layers;
+                    layers+=mark.value("layers",1);
                 }
                 if (layers<value.value("layers",value.value("min",1))) return false;
             }
@@ -548,7 +557,7 @@ public:
     }
 
     void AddDefinition(Context ctx,const Action& grant,const EntityRuntime& owner,const EntityRuntime& target,
-                       const Json& row,int id,double power) const {
+                       const Json& row,int id,double power,int amount=1,bool renew=true) const {
         auto spec=definitions_.at(std::to_string(id));
         spec["definitionId"]=id;
         spec["snapshotAttack"]=stat?stat(ctx.world,owner,"attack"):power;
@@ -556,7 +565,41 @@ public:
         if (row.contains("rate")) spec["buffRate"]=row.at("rate");
         if (row.contains("params")) spec["params"]=row.at("params");
         if (spec.contains("script") && !spec.contains("program")) throw std::runtime_error("MISSING_BUFF_PROGRAM");
-        Buffs::Apply(ctx,grant,target,spec);
+        Buffs::Apply(ctx,grant,target,spec,amount,renew);
+    }
+
+    void EditStacks(Context ctx,const Action& grant,const EntityRuntime& owner,const EntityRuntime& target,
+                    const Json& row,double power) const {
+        const int buff=row.at("buffId").get<int>();
+        const auto mode=row.at("mode").get<std::string>();
+        const auto& spec=definitions_.at(std::to_string(buff));
+        auto& marks=ctx.world.mechanics["timed"];
+        if (marks.is_null()) marks=Json::array();
+        auto matches=[&](const Json& m){return m.at("target")==target.entityId && m.value("definitionId",0)==buff;};
+        std::int64_t current=0;
+        for (const auto& m:marks) if (matches(m)) current+=m.value("layers",1);
+        const int n=mode=="clear"?0:row.at("layers").get<int>();
+        std::int64_t delta=mode=="add"?n:mode=="consume"?-n:n-current;
+        if (delta>0) {
+            const auto kind=spec.value("stacking",spec.value("independent",false)?"independent":"replace");
+            if (kind=="refresh") AddDefinition(ctx,grant,owner,target,row,buff,power,static_cast<int>(delta),false);
+            else if (kind=="independent" || !current) {
+                const int times=kind=="replace"?1:static_cast<int>(delta);
+                for (int i=0;i<times;++i) AddDefinition(ctx,grant,owner,target,row,buff,power);
+            }
+            return;
+        }
+        for (auto it=marks.begin();it!=marks.end() && delta<0;) {
+            if (!matches(*it)) { ++it; continue; }
+            const int old=it->value("layers",1);
+            const int spent=static_cast<int>(std::min<std::int64_t>(old,-delta));
+            delta+=spent;
+            const auto prior=*it;
+            Buffs::Layers(ctx,*it,old-spent);
+            if (spent<old) break;
+            ctx.events.push_back({{"type","consumed"},{"source",owner.entityId},{"target",target.entityId},{"mark",prior}});
+            it=marks.erase(it);
+        }
     }
 
     void SelectBuffs(Context ctx,const Action& grant,EntityRuntime& owner,EntityRuntime& target,
@@ -601,13 +644,13 @@ public:
                     auto copy=m;
                     copy["group"]=m.at("buffGroup");
                     copy["turns"]=m.at("left");
-                    Buffs::Apply(ctx,grant,owner,copy);
+                    Buffs::Apply(ctx,grant,owner,copy,m.value("layers",1));
                     --limit; continue;
                 }
                 Json patch={{"turns",m.at("left")}};
                 if (m.contains("buffRate")) patch["rate"]=m.at("buffRate");
                 if (m.contains("params")) patch["params"]=m.at("params");
-                AddDefinition(ctx,grant,owner,owner,patch,m.at("definitionId").get<int>(),power);
+                AddDefinition(ctx,grant,owner,owner,patch,m.at("definitionId").get<int>(),power,m.value("layers",1));
                 --limit;
                 continue;
             }
@@ -692,15 +735,16 @@ public:
                 batch.counterPrefix_="buff/"+instance+"/";
                 for (auto& rule:actions) {
                     const auto op=rule.at("op").get<std::string>();
-                    static const std::set<std::string> allowed={"damage","heal","hpLoss","stableGenesis","shield","addBuff",
+                    static const std::set<std::string> allowed={"damage","heal","hpLoss","stableGenesis","shield","buffStacks","addBuff",
                         "grant","cleanse","resource","sturdy","burn","halo","poison","removeBuffs","consumeBuffs","adjustDuration","temporary"};
                     if (!allowed.contains(op) || rule.contains("spend") || rule.contains("passive") || rule.contains("invoke"))
                         throw std::runtime_error("INVALID_BUFF_OPERATION");
                     if (!rule.contains("target")) rule["target"]="target";
                     rule["on"]=signal=="beforeAction"?"beforeAction":"cast";
                     if (op=="damage" || op=="heal" || op=="hpLoss" || op=="stableGenesis") {
-                        const double rate=mark.value("buffRate",rule.value("rate",1.0))*factor;
-                        double flat=rule.value("flat",0.0)*factor;
+                        const double scale=factor*(rule.value("perStack",false)?mark.value("layers",1):1);
+                        const double rate=mark.value("buffRate",rule.value("rate",1.0))*scale;
+                        double flat=rule.value("flat",0.0)*scale;
                         if (rule.value("snapshot",false)) {
                             flat+=mark.at("snapshotAttack").get<double>()*rate;
                             rule.erase("basis"); rule.erase("formula");rule["rate"]=0;
@@ -727,15 +771,19 @@ public:
         if (signal=="remove" && data.contains("buffState")) data.at("buffState").erase(instance);
     }
     void Notify(Context ctx,const std::string& target,const std::string& signal,const Json& event=Json::object()) const {
-        if (definitions_.empty() || !ctx.world.mechanics.contains("timed")) return;
+        if (!ctx.world.mechanics.contains("timed")) return;
         Json snapshot=Json::array();
         for (const auto& m:ctx.world.mechanics.at("timed"))
-            if (m.contains("definitionId") && m.at("target")==target) snapshot.push_back(m);
+            if ((m.contains("definitionId") || m.contains("timers")) && m.at("target")==target) snapshot.push_back(m);
         for (const auto& m:snapshot) {
             const auto& active=ctx.world.mechanics.at("timed");
-            if (std::any_of(active.begin(),active.end(),[&](const Json& item){
+            auto found=std::find_if(active.begin(),active.end(),[&](const Json& item){
                 return item.contains("instance") && item.at("instance")==m.at("instance");
-            })) NotifyOne(ctx,m,signal,event);
+            });
+            if (found==active.end()) continue;
+            const Json current=*found;
+            NotifyOne(ctx,current,signal,event);
+            Buffs::Tick(ctx,current,signal,event);
         }
     }
 
@@ -1090,6 +1138,7 @@ public:
                     const auto count=Status::View(w,to,{{"tags",Json::array({"poison"})}}).size();
                     if (count<row.value("minPoison",std::size_t{0}) || count>row.value("maxPoison",std::size_t{100000})) continue;
                 }
+                if (op=="buffStacks") { EditStacks(ctx,grant,owner,target,row,power); continue; }
                 if (op=="addBuff") {
                     for (int n=0;n<row.value("applications",1);++n) AddDefinition(ctx,grant,owner,target,row,row.at("buffId").get<int>(),power);
                     continue;
@@ -1144,9 +1193,11 @@ public:
                             (row.contains("buffId") && it->at("id")!=row.at("buffId")) ||
                             (row.contains("category") && it->value("category","")!=row.at("category").get<std::string>()) ||
                             (row.value("mine",false) && it->value("source","")!=id)) { ++it; continue; }
+                        const int available=it->value("layers",1);
+                        if (left<available) { Buffs::Layers(ctx,*it,available-left); break; }
                         ctx.events.push_back({{"type","consumed"},{"source",id},{"target",to},{"mark",*it}});
                         it=marks.erase(it);
-                        --left;
+                        left-=available;
                     }
                 }
                 if (op=="pool") {

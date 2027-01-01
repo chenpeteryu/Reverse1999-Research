@@ -1,3 +1,11 @@
+## R135（三种 Buff 叠加规则与事件计时）
+
+- app/src/engine/include/re1999/mechanics/buffs.hpp 实现共享层、封顶刷新、按事件调整时长，移除 extend。status.hpp 防止合计溢出。recipes.hpp 增加 buffStacks，调整条件、复制、部分消耗与按层结算。
+- app/src/engine/include/re1999/combat_math.hpp 与 app/src/engine/src/stage10805.cpp 按层数计算属性，区分行动与自然时钟。app/src/engine/src/engine.cpp 注册层数、次数和时间事件。
+- app/src/tests/main.cpp 与 scripts/test_package_logic.py 验证独立到期、计数、封顶、清零、时钟和脚本。引擎、隔离后台和正式程序加载回归通过。
+- 项目说明.md、docs/接口说明.md、docs/角色机制开发入口.md、docs/R103_BUFFS.md、docs/R134_Buff接口与M5交接.md 指向 docs/R135_Buff层数与特殊计时.md。STATUS.md 和 docs/ENGINEERING_LOG.md 记录本次范围。
+- 正式 Reverse1999-App 同步 re1999_win.exe、R134 与 R135 Buff 说明。work/R135-Buff-Delta.zip 供角色侧 M5 隔离迁移。未改角色或美术。
+
 ## R134 Buff M1–M4
 
 - app/src/engine/include/re1999/mechanics/status.hpp 统一标签、筛选、实例与层数视图。buffs.hpp、resources.hpp、armament.hpp 接入状态标签、护盾和弹药；poison.hpp 将主动结算交给通用入口。

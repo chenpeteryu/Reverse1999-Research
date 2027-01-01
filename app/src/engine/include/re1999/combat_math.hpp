@@ -18,7 +18,7 @@ struct Attributes
 {
     Json values=Json::object();
     double independent=1;
-    void Add(const Json& modifiers);
+    void Add(const Json& modifiers,int layers=1);
     double Get(const char* key) const { return values.value(key,0.0); }
     double Stat(const Json& stats, const char* key) const;
     double Power(bool ritual, bool extra) const;
