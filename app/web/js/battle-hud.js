@@ -236,7 +236,10 @@ window.BattleHud=(()=>{
       previous=index;
       // The simulator has a 2D formation. Calibrate the spell plane from the
       // two party centroids, using the default field's 5.2 world-unit offset.
-      if(item.viewWidth!==innerWidth || item.viewHeight!==innerHeight || !item.placed){
+      if(clip.fullScene){
+        node.style.cssText="inset:0;width:100%;height:100%;aspect-ratio:auto;transform:scaleX("+side+")";
+        for(const img of layers)img.style.objectFit="cover";
+      } else if(item.viewWidth!==innerWidth || item.viewHeight!==innerHeight || !item.placed){
         const centers=["ally","enemy"].map(team=>{
           const units=[...document.querySelectorAll(".actor-hud."+team)].filter(n=>!n.hidden&&n.offsetWidth);
           return units.length?units.reduce((sum,n)=>sum+n.getBoundingClientRect().left+n.offsetWidth/2,0)/units.length:null;
@@ -259,10 +262,12 @@ window.BattleHud=(()=>{
     item.frame=requestAnimationFrame(render);
     return item;
   }
-  function syncField(current,local,chip){
+  function syncField(current,local,chip,skinResolver){
     const source=current?.source||current?.owner;
     const team=current?.team||local.state?.battle?.entities?.find(u=>u.entityId===source)?.team;
-    const key=current?JSON.stringify([local.matchId,current.id,current.key,current.level,source,team]):"";
+    const owner=local.state?.battle?.entities?.find(u=>u.entityId===source);
+    const skin=current?.skinId || owner?.skinId || skinResolver?.(owner?.characterId);
+    const key=current?JSON.stringify([local.matchId,current.id,current.key,current.level,source,team,skin,current.skillFlow]):"";
     function updateLabel(row){
       if(!current?.name && row?.name)chip.textContent="✧  "+row.name+"   ·   "+(current.left>0?current.left:"∞")+" 回合";
     }
@@ -282,17 +287,18 @@ window.BattleHud=(()=>{
       if(!index||key!==fieldKey||version!==serial)return;
       const levels=index.bindings?.[current.key];
       const id=current.id??(Array.isArray(levels)?levels[(current.level||1)-1]:null)??current.key;
-      const row=index.rows?.[id];
+      const base=(current.skillFlow && index.skill_flow?.[id]) || index.rows?.[id];
+      const row=index.skin?.[id+":"+skin] || base;
       if(!row?.loop)return;
       updateLabel(row);
       playing=playField(row,team==="enemy"?-1:1);
     });
   }
-  function field(chip,local,label){
+  function field(chip,local,label,skinResolver){
     if(!chip||!local.active) return;
     const m=local.state?.mechanics||{};
     const current=m.circle||(m.objects||[]).find(o=>o.kind==="field");
-    syncField(current,local,chip);
+    syncField(current,local,chip,skinResolver);
     const root=chip.closest(".battle")||chip.closest("section");
     if(current){
       const source=current.source||current.owner;

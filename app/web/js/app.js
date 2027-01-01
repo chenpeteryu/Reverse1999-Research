@@ -500,6 +500,7 @@
         return {
           key: spec.key,
           characterId: spec.characterId,
+          trackSkin:String(characterById(spec.characterId)?.identity?.skinId||''),
           displayName: spec.displayName || "",
           assetId: spec.assetId,
           placement: spec.placement,
@@ -554,23 +555,57 @@
       if (actor.shotClipped) return;
       const width = this.width;
       const height = this.height;
-      const placement = actor.shotPlacement || actor.placement;
+      let placement = actor.shotPlacement || actor.placement;
+      // Standalone type 31 on the default orthographic stage (no active type 30).
+      const local=actor.entityMotion?.values;
+      if(placement && !placement.mvp && local) {
+        const unit=placement.height/(placement.worldHeight || window.BattleProjection.worldHeight(actor.characterId) || 2.6403);
+        placement={...placement,x:placement.x+(local["position.x"]||0)*unit*height/width,
+          baseline:placement.baseline-(local["position.y"]||0)*unit};
+      }
       if (!placement) return;
-      const zoom = actor.bounds.height / (placement.height * height);
+      let bounds=actor.bounds;
+      if (placement.units) {
+        bounds={height:placement.units,centerX:0,centerY:placement.units/2};
+      } else if (actor.fitPose) {
+        const offset=new window.spine.Vector2(),size=new window.spine.Vector2();
+        actor.skeleton.getBounds(offset,size,[]);
+        if (!(size.y>0 && Number.isFinite(size.y) && Number.isFinite(offset.x))) return;
+        bounds={height:size.y,centerX:offset.x+size.x/2,centerY:offset.y+size.y/2};
+      }
+      const zoom = bounds.height / (placement.height * height);
       const centerPxX = placement.x * width;
       const centerPxYFromBottom = (1 - (placement.baseline - placement.height / 2)) * height;
       const camera = this.renderer.camera;
       camera.zoom = zoom;
-      const boundsCenterX = actor.flipX ? -actor.bounds.centerX : actor.bounds.centerX;
+      const boundsCenterX = actor.flipX && !actor.fitPose ? -bounds.centerX : bounds.centerX;
       camera.position.x = boundsCenterX - (centerPxX - width / 2) * zoom;
-      camera.position.y = actor.bounds.centerY - (centerPxYFromBottom - height / 2) * zoom;
+      camera.position.y = bounds.centerY - (centerPxYFromBottom - height / 2) * zoom;
       camera.update();
       this.renderer.begin();
+      if (placement.mvp) this.renderer.batcherShader.setUniform4x4f(window.spine.Shader.MVP_MATRIX,placement.mvp);
       const color = actor.skeleton.color;
-      const alpha = color.a;
-      color.a *= actor.shotAlpha ?? 1;
-      try { this.renderer.drawSkeleton(actor.skeleton, false); }
-      finally { color.a = alpha; }
+      const {r,g,b,a}=color;
+      const values=actor.entityMotion?.values;
+      if(values) {
+        for(const channel of "rgb") {
+          const tint=values["material._MainColor."+channel]??1;
+          const emission=values["material._EmissionColor."+channel]??0;
+          color[channel]=Math.max(0,color[channel]*tint+emission);
+        }
+        // Preserve hue in the SDR WebGL framebuffer. The HDR values remain available to shader adapters.
+        const peak=Math.max(1,color.r,color.g,color.b);
+        for(const channel of "rgb") {
+          color[channel]/=peak;
+        }
+      }
+      color.a *= (actor.shotAlpha ?? 1)*(values?.["material._MainColor.a"]??1);
+      let restore;
+      try {
+        restore=window.BattleProjection.applyMaterials(actor,this.renderer);
+        this.renderer.drawSkeleton(actor.skeleton, false);
+      }
+      finally { Object.assign(color,{r,g,b,a}); restore?.(); }
       this.renderer.end();
     }
 
@@ -1052,7 +1087,9 @@
     const layerRect = dom.actorHudLayer.getBoundingClientRect();
     const viewportHeight = window.innerHeight;
     for (const entry of state.hudEntries) {
-      const { placement, element, offset } = entry;
+      const { element, offset } = entry;
+      const actor = spineStage?.actors.find(a => a.key === entry.entityId);
+      const placement = actor?.shotPlacement || entry.placement;
       const topFraction = placement.baseline - placement.height;
       const height=Math.round(placement.height*viewportHeight);
       if (entry.wardHeight!==height) {
@@ -1926,7 +1963,7 @@
     BattleHud.field(dom.battleFieldChip,local,id=>{
       const unit=local.state?.battle?.entities?.find(e=>e.entityId===id);
       return unit?localEntityLabel(unit):id;
-    });
+    },id=>characterById(id)?.identity?.skinId);
     if (dom.skipPresentation) dom.skipPresentation.hidden = !local.presenting;
     syncAsfdEnergy(local.state);
     if (dom.battleStats) {
@@ -2332,7 +2369,9 @@
     return window.BattlePresentation.play({
       skill, caster, target, defenders, stage:spineStage, hud:state.hudEntries,
       skin:Math.floor(Number(skill.id)/100), backdrop:dom.backdropImage, layer:dom.battleEffectLayer,
-      cast:epoch => playSkillEffect(skill,caster,"cast",target,epoch,defenders)
+      cast:epoch => playSkillEffect(skill,caster,"cast",target,epoch,defenders),
+      hit:targetKey => playSkillEffect(skill,caster,"hit",targetKey),
+      positionHud:positionHudEntries
     });
   }
 
@@ -2357,7 +2396,7 @@
             index: list.indexOf(event),
             localState: newState,
             previousState,
-            skinResolver: (id) => characterById(id)?.identity?.skinId,
+            skinResolver: (id) => characterById("character."+id)?.identity?.skinId,
             placements: state.actorPlacements,
             assets: state.assets,
             stage: spineStage,
@@ -2414,7 +2453,8 @@
         }
         const actor = localEntityForEvent(previousState,newState,event.actor);
         const skill = characterById(actor?.characterId)?.skills?.find(s=>s.id===event.skill);
-        currentCast = {actor:event.actor, skill};
+        currentCast = {actor:event.actor, skill,
+          hitByTimeline:Boolean(skill?.presentationEvents?.some(e=>e.type===8||e.type===28))};
         playedActions.add(`${event.actor}:${event.skill}`);
         const defenders = new Set();
         for (let i=list.indexOf(event)+1; i<list.length && list[i].type!=="cast"; ++i) {
@@ -2443,7 +2483,8 @@
         if(local.skipPresentation || local.generation!==state.local.generation) break;
         const actorId = event.source || action?.actor || event.actor || "";
         const skillId = currentCast ? currentCast.skill?.id : action?.skill ?? event.skill;
-        if (currentCast?.actor === actorId) playSkillEffect(currentCast.skill,actorId,"hit",event.recipient || event.target);
+        if (currentCast?.actor === actorId && !currentCast.hitByTimeline)
+          playSkillEffect(currentCast.skill,actorId,"hit",event.recipient || event.target);
         const key = `${actorId}:${skillId}`;
         if (!currentCast && event.periodic !== true && event.kind !== "periodic" && event.category !== "periodic" &&
             actorId && skillId !== undefined && !playedActions.has(key)) {
@@ -3961,6 +4002,7 @@
           paint.globalCompositeOperation = "copy";
           paint.drawImage(source,0,0);
           img.style.visibility = "visible";
+          if (scene && binding?.matte) scene.style.backgroundColor=binding.matte;
         };
         source.onerror = () => { pending = false; };
         const calibration = asset.type==="vfx" && window.BattleProjection.calibration(fx);
@@ -3979,7 +4021,8 @@
           mixBlendMode: (layer.blend || asset.blend)==="additive" ? "plus-lighter" : "normal",
           visibility:"hidden"
         });
-        dom.battleEffectLayer.appendChild(img);
+        const scene=binding?.plane==="back" && document.querySelector(".ritual-scene");
+        (scene || dom.battleEffectLayer).appendChild(img);
         const fps = asset.fps || 1;
         const start = epoch + Math.max(0,Number(fx.delayMs)||0) + Math.max(0,Number(layer.delayMs)||0);
         const ttl = Math.min(30000,Math.max(1,Number(fx.durationMs)||Number(asset.durationMs)||1000*layer.frames.length/fps));
@@ -4016,6 +4059,24 @@
             img.style.left = ((from.x*(1-t)+shot.x*t)*100)+"%";
             const offset = calibration?.rootWidth ? 0 : .5;
             img.style.top = (((from.baseline-from.height*offset)*(1-t)+(shot.baseline-shot.height*offset)*t)*100)+"%";
+          }
+          if (screen && binding.cover) {
+            let {x,y,zoom=1}=binding;
+            const keys=binding.framing;
+            if (keys?.length) {
+              const next=keys.findIndex(k=>k[0]>age);
+              const a=keys[next<0?keys.length-1:Math.max(0,next-1)],b=keys[next]||a;
+              const t=a===b?0:Math.max(0,(age-a[0])/(b[0]-a[0]));
+              [x,y,zoom]=a.slice(1).map((v,i)=>v+t*(b[i+1]-v));
+            }
+            const size=Math.max(innerWidth,innerHeight)*Math.max(1,zoom);
+            x=Math.min(1-innerWidth/(2*size),Math.max(innerWidth/(2*size),x));
+            y=Math.min(1-innerHeight/(2*size),Math.max(innerHeight/(2*size),y));
+            img.style.width=size/scale+"px";
+            img.style.transformOrigin="50% 50%";
+            img.style.transform="translate(-50%,-50%) scale("+scale+")";
+            img.style.left=(innerWidth/2+(0.5-x)*size)+"px";
+            img.style.top=(innerHeight/2+(0.5-y)*size)+"px";
           }
           if (age>=ttl) { img.remove(); return; }
           if (age>=0) {
@@ -4054,10 +4115,12 @@
     if (!spineStage) return;
     let offset = 120;
     const casts = new Set();
+    const castMeta = new Map();
     for (const event of Array.isArray(events) ? events : []) {
       const fromId = typeof event.fromId === "string" ? event.fromId : "";
       const actId = Number(event.actId || 0);
       const step = event.step == null ? event : JSON.stringify([event.phase,event.step,fromId,actId]);
+      const metaKey = `${event.phase??""}|${event.step??""}|${fromId}|${actId}`;
       if (fromId && actId && !casts.has(step)) {
         casts.add(step);
         const targets = new Set(events.filter(e => (event.step==null ? e===event :
@@ -4066,6 +4129,10 @@
         const skill = findSkillAnywhere(actId)?.skill || null;
         const anim = skill?.presentationAnimation || "";
         const actor = spineStage.actors.find((item) => item.key === fromId);
+        const actionStart = skill?.presentationEvents?.find(e => e.type === 9)?.startMs ?? 0;
+        const hitEvent = skill?.presentationEvents?.find(e => e.type === 8 || e.type === 28);
+        castMeta.set(metaKey, {start:offset,
+          hitDelay:hitEvent ? Math.max(0, hitEvent.startMs - actionStart) : null});
         if (skill && anim && actor && actor.available.includes(anim)) {
           const seconds = animationDurationSeconds(fromId, anim);
           scheduleSpineAction(offset, fromId, anim, {
@@ -4081,11 +4148,15 @@
         const character = actor ? characterById(actor.characterId) : null;
         if (fromId && actId && targetId) {
           const skill = findSkillAnywhere(actId)?.skill;
-          state.animationTimers.push(setTimeout(()=>playSkillEffect(skill,fromId,"hit",targetId),offset+120));
+          const meta = castMeta.get(metaKey);
+          const hitAt = meta && meta.hitDelay != null ? meta.start + meta.hitDelay : offset + 120;
+          state.animationTimers.push(setTimeout(()=>playSkillEffect(skill,fromId,"hit",targetId),hitAt));
         }
+        const meta = castMeta.get(metaKey);
+        const hitAt = meta && meta.hitDelay != null ? meta.start + meta.hitDelay : offset + 120;
         const hitAnim = character?.animations?.hit || "";
         if (actor && hitAnim && actor.available.includes(hitAnim)) {
-          scheduleSpineAction(offset + 120, targetId, hitAnim, { skill: null });
+          scheduleSpineAction(hitAt, targetId, hitAnim, { skill: null });
         }
       }
     }
@@ -4379,10 +4450,9 @@
     await cardReady;
     state.catalog = message;
     panels.mount(message,{state,dom,localEntityLabel,send,localLog,refreshLocalChrome,reportState,selectedStage,esc,openModal});
-    for (const character of message.characters || []) {
-      if (character.cameraFile) window.BattleProjection.load(character).catch(error =>
-        console.warn("Camera unavailable", character.id, error));
-    }
+    await Promise.all((message.characters || []).filter(c=>c.cameraFile).map(character=>
+      window.BattleProjection.load(character).catch(error =>
+        console.warn("Camera unavailable", character.id, error))));
     state.assets = message.assets || {};
     state.notices = message.notices || [];
     state.local.configured = Boolean(message.localFixture);

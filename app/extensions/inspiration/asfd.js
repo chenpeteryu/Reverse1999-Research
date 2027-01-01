@@ -115,7 +115,14 @@
       if (fromEntity) return fromEntity;
       try { return Number(skinResolver?.(id)) || 0; } catch (_) { return 0; }
     };
-    if (has(3141)) return VARIANTS.lsj;
+    const m=localState?.mechanics;
+    const field=m?.circle || m?.objects?.find(o=>o.kind==="field");
+    const circle=Number(field?.id ?? field?.key);
+    const source=field?.source || field?.owner;
+    const team=field?.team || teamEntities(localState).find(e=>e.entityId===source)?.team;
+    if (field && team!=="enemy" && field.left!==0 &&
+        (field.asfdVariant==="lsj" || (circle>=40001 && circle<=45004 && circle%1000>=1 && circle%1000<=4)))
+      return VARIANTS.lsj;
     if (has(3113)) {
       const skin = skinOf(3113);
       if (skin === 311304) return VARIANTS.v4a1;
@@ -131,8 +138,9 @@
   }
 
   function projectWorld(wx, wy, stage) {
-    const aspect = (stage?.width > 0 && stage?.height > 0) ? stage.width / stage.height : 16 / 9;
-    return { x: 0.5 + wx / (2 * ORTHO_REF * aspect), y: 0.5 - (wy - 2) / (2 * ORTHO_REF) };
+    // Calibrate the emitter plane to the battle viewport. Keep variant offsets.
+    const aspect = stage?.width>0 && stage?.height>0 ? stage.width/stage.height : 16/9;
+    return { x: 0.795 + (wx-7.92)/(2*ORTHO_REF*aspect), y: 0.203 - (wy-4.2)/(2*ORTHO_REF) };
   }
   function actorCenter(key, placements) {
     const place = placements?.get?.(key) || null;

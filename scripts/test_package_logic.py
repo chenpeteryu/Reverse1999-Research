@@ -21,7 +21,7 @@ for folder in ("web", "extensions", "data", "resources/card-ui", "resources/inte
 # Preview clips are opt-in and only mounted in this disposable app.
 runtime=root/"extensions/field/runtime"
 preview="--preview-fields" in sys.argv
-if preview:
+if preview and not (runtime/"approved.json").exists():
     shutil.copy2(runtime/"index.json",runtime/"approved.json")
 if "--formal-web" in sys.argv:
     for item in ("web/js/battle-hud.js","web/css/battle-hud.css"):
@@ -195,7 +195,7 @@ def run(n=0):
             import base64
             def capture(key):
                 snap=cdp.call("Page.captureScreenshot", {"format":"png"})
-                Path("work/r139-"+key+".png").write_bytes(base64.b64decode(snap["data"]))
+                Path("work/r142-"+key+".png").write_bytes(base64.b64decode(snap["data"]))
             wait("document.querySelector('#battle-field-chip').textContent.includes('test_field')")
             if not preview and not (runtime/"approved.json").exists():
                 js("""const state=__re1999Test.getLocalState();
@@ -227,12 +227,17 @@ def run(n=0):
                     click(".resource-button")
                     wait("!!document.querySelector('#resource-info[open]')")
                     click("#resource-info .cancel")
-                for circle in ("10002","10004","10006","22100003"):
+                for circle in ("10002","10004","10006","40002","40004","22100003"):
                     js(f'hudProbe(null,0,"{circle}",1)')
-                    wait(f'document.querySelector(".magic-field")?.dataset.field==="{circle}" && document.querySelector(".magic-field img")?.naturalWidth===512')
+                    wait(f'document.querySelector(".magic-field")?.dataset.field==="{circle}" && document.querySelector(".magic-field img")?.naturalWidth>0')
+                    if circle=="40004":
+                        capture("scene")
+                        assert js("document.querySelector('.magic-field').offsetWidth >= innerWidth*.95")
+                        assert js("ASFD.pickVariant({mechanics:{circle:{id:40004,team:'ally'}}}).emitter.includes('lsj')")
+                        assert not js("ASFD.pickVariant({battle:{entities:[{team:'ally',characterId:'character.3141'}]}}).emitter.includes('lsj')")
                 js('hudProbe(null,0,null,0)')
                 wait("!document.querySelector('.magic-field,.resource-button')")
-                print("3 resource controls, 3 field tiers, 4 legacy fields, replacement, release, tip passed",flush=True)
+                print("3 resource controls, 3 field tiers, 4 legacy fields, 2 scenes, replacement, release, tip passed",flush=True)
             js("window.addEventListener('battle:improvised',e=>window.observed=e.detail);0")
             js("window.addEventListener('battle:module-request',e=>window.clickedModule=e.detail.module);0")
             click(".module-chip:enabled")
