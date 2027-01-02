@@ -1561,6 +1561,18 @@ bool Engine::Load(const std::filesystem::path& appRoot, Diagnostics& diagnostics
     }
 
     LoadAddons(root_/"data/addons",files.extensions,content_,resources_,diagnostics,report);
+    const auto holdPath=root_/"extensions/party-hold.json";
+    if (std::filesystem::is_regular_file(holdPath))
+    {
+        const auto held=ReadJsonFile(holdPath,diagnostics,"extensions/party-hold.json");
+        if (!held || !held->is_object())
+        {
+            diagnostics.Add("INVALID_PARTY_HOLD","extensions/party-hold.json","expected character id map");
+            return false;
+        }
+        for (auto& [id,member]:content_.characters)
+            if (member.team=="ally" && held->contains(id)) member.battleLogicStatus="catalog-only";
+    }
     if (!characterNumbers.empty())
     {
         auto missing=characterNumbers;

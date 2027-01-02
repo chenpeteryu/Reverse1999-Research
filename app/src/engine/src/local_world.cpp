@@ -137,6 +137,10 @@ WorldBuildResult BuildWorldFromContent(const ContentCatalog& content, const std:
         {
             return Error("INVALID_PARTY_MEMBER", "missing or non-ally character: " + id);
         }
+        if (found->second.battleLogicStatus=="catalog-only")
+        {
+            return Error("PARTY_MEMBER_UNAVAILABLE", "character is display-only: " + id);
+        }
     }
 
     struct OrderedEnemySlot

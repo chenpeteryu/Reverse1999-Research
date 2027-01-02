@@ -15,7 +15,13 @@ int main() try {
  for(const auto& [id,u]:catalog.characters){
    if(u.team!="ally") continue;
    std::cout<<id<<" "<<u.battleLogicStatus<<" "<<u.skills.size();
-   if(u.battleLogicStatus!="catalog-only") try{
+   if(u.battleLogicStatus=="catalog-only"){
+     const auto single=BuildWorldFromContent(catalog,"stage.test4",{id});
+     const auto mixed=BuildWorldFromContent(catalog,"stage.test4",{"character.37",id});
+     if(single.ok || mixed.ok || single.code!="PARTY_MEMBER_UNAVAILABLE" ||
+        mixed.code!="PARTY_MEMBER_UNAVAILABLE") ++failed;
+     else std::cout<<" blocked";
+   }else try{
      auto plan=BuildWorldFromContent(catalog,"stage.test4",{id});
      auto rules=CreateStage10805(plan,catalog);
      if(!rules) throw std::runtime_error("no rules");
