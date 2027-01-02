@@ -1930,10 +1930,54 @@
     }
   });
 
+  function renderTurnButtons(local) {
+    let panel=document.getElementById("turn-choices");
+    if (!panel) {
+      panel=document.createElement("section");
+      panel.id="turn-choices";
+      panel.setAttribute("aria-label","独立行动");
+      document.getElementById("tuning").after(panel);
+    }
+    panel.hidden=true;
+    panel.replaceChildren();
+    if (!local.active || local.phase!=="select") return;
+    const m=local.state?.mechanics;
+    if (m?.extraSelection?.independent) {
+      panel.hidden=false;
+      panel.className="turn-active";
+      panel.textContent=m.extraSelection.label || "额外回合";
+      return;
+    }
+    panel.className="";
+    if (m?.extraSelection || requiredChoice(local)) return;
+    for (const spec of Object.values(m?.choices || {})) {
+      if (spec.layout!=="turnButton") continue;
+      const unit=local.state.battle.entities.find(u=>u.entityId===spec.owner);
+      if (!unit || unit.dead || unit.isSub || unit.inList===false) continue;
+      panel.hidden=false;
+      const button=document.createElement("button");
+      button.type="button";
+      const energy=document.createElement("strong");
+      energy.textContent=spec.energyLabel ?? "";
+      button.append(spec.label || spec.key,energy);
+      const revision=local.revision;
+      button.title=local.opers.length?"请先撤销已选行动":spec.description || unit.name || spec.owner;
+      button.disabled=Boolean(local.opers.length || local.inFlight || local.submitLocked || local.presenting || spec.enabled===false);
+      button.onclick=()=>{
+        if (button.disabled || local.revision!==revision || local.phase!=="select" || local.opers.length || local.inFlight || local.submitLocked) return;
+        const tuning={choice:spec.id,counts:{[spec.options[0].id]:1}};
+        local.submitLocked=true;
+        if (!sendLocalRequest("local_submit",{opers:[{tuning}]})) local.submitLocked=false;
+        refreshLocalChrome();
+      };
+      panel.append(button);
+    }
+  }
+
   function renderTuning(local) {
     const panel = document.getElementById("tuning");
     const t = local.state?.mechanics?.tuning;
-    panel.hidden = !local.active || !t || local.phase !== "select";
+    panel.hidden = !local.active || !t || local.phase !== "select" || !!local.state?.mechanics?.extraSelection?.independent;
     if (panel.hidden) return;
     const projected = local.draft?.tuningPower;
     const bonus = projected > t.power ? " +" + (projected-t.power) : "";
@@ -1958,6 +2002,7 @@
       if (!sendLocalRequest("local_submit",{opers:[{tuning:{id,index}}]})) local.submitLocked=false;
     }
     for (const spec of Object.values(local.state.mechanics.choices || {})) {
+      if (spec.layout==="turnButton") continue;
       const owner=local.state.battle.entities.find(u=>u.entityId===spec.owner);
       if (owner && !owner.dead && owner.inList!==false && !owner.isSub)
         button(spec.label || spec.key,"选择",false,()=>openBattleChoice(local,spec));
@@ -1980,6 +2025,7 @@
   }
 
   function refreshLocalChrome() {
+    renderTurnButtons(state.local);
     renderTuning(state.local);
     const local = state.local;
     const phase = local.phase || "idle";

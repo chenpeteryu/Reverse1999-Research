@@ -315,7 +315,7 @@ class StageRules final : public LocalRulesBase
         Json stats;
         int limit=5;
         std::vector<int> ordinary, rituals;
-        std::set<int> ritualLike;
+        std::set<int> ritualLike,actionSkills;
         std::map<int,int> costs;
         int Cost(int id) const { return costs.contains(id)?costs.at(id):limit; }
         bool Ritual(int id) const { return std::find(rituals.begin(),rituals.end(),id)!=rituals.end(); }
@@ -569,6 +569,8 @@ public:
             Profile profile{c.stats};
             CriticalStats::Prepare(profile.stats);
             const auto& def=c.definition;
+            for (const auto& skill:c.skills)
+                if (skill.group!="passive" && skill.raw.contains("effect")) profile.actionSkills.insert(static_cast<int>(skill.id));
             profile.boss=def.value("boss",false);
             if (def.contains("identity")) profile.damageFamily=def.at("identity").value("dmgType",0);
             if (def.contains("skillGroups") && def.at("skillGroups").contains("uniqueSkillPoint") &&
@@ -1370,6 +1372,7 @@ public:
             auto& choices=w.mechanics.at("choices");
             const auto key=request.at("choice").get<std::string>();
             const auto spec=choices.at(key);
+            if (!spec.value("enabled",true)) throw std::runtime_error("CHOICE_DISABLED");
             auto& owner=Unit(w,spec.at("owner").get<std::string>());
             const auto& counts=request.at("counts");
             if (!Active(owner) || owner.team!="ally" || !counts.is_object() || counts.size()!=spec.at("options").size())
@@ -1409,6 +1412,38 @@ public:
             recipes_.Run("choiceConfirmed",{w,events},owner,{owner.entityId,0,target,false,{{"choice",receipt}}});
             Drain(w,events,0);
             w.mechanics.erase("resolvingChoice");
+            if (spec.value("layout","")=="turnButton" && !w.mechanics.contains("turnRequest"))
+                throw std::runtime_error("TURN_NOT_GRANTED");
+            if (w.mechanics.contains("turnRequest")) {
+                auto& req=w.mechanics.at("turnRequest");
+                if (req.at("actor")!=owner.entityId || w.mechanics.contains("extraSelection") ||
+                    w.mechanics.contains("pendingSelection") || PendingChoice(w) ||
+                    std::any_of(w.reactions.begin(),w.reactions.end(),[](const Action& a){return a.payload.value("immediateChoice",false);}))
+                    throw std::runtime_error("TURN_CONFLICT");
+                const auto& profile=units_.at(owner.characterId);
+                const int tail=req.value("tailSkill",0);
+                if (tail && (!profile.actionSkills.contains(tail) || !rates_.contains(tail))) throw std::runtime_error("INVALID_TAIL_SKILL");
+                req["tailUltimate"]=profile.Ritual(tail);
+                if (!req.value("inheritHand",true)) w.battle.hand.clear();
+                for (int skill:req.value("cards",std::vector<int>{})) {
+                    if (!profile.actionSkills.contains(skill) || !Cards().Find(skill) || w.battle.hand.size()>=128)
+                        throw std::runtime_error("INVALID_TURN_CARD");
+                    CardState card;
+                    card.uid=owner.entityId;
+                    card.skillId=skill;
+                    w.battle.hand.push_back(card);
+                }
+                const auto actors=req.value("actors",std::set<std::string>{});
+                const auto skills=req.value("skills",std::set<int>{});
+                std::erase_if(w.battle.hand,[&](const auto& card) {
+                    return (!actors.empty() && !actors.contains(card.uid)) ||
+                        (!skills.empty() && !skills.contains(static_cast<int>(card.skillId))) ||
+                        !Active(Unit(w,card.uid));
+                });
+                if (w.battle.hand.empty() || std::none_of(w.battle.hand.begin(),w.battle.hand.end(),[&](const auto& card){
+                    return !card.unnamedLocked && !Controlled(w,{card.uid,card.skillId,"",units_.at(Unit(w,card.uid).characterId).Ritual(card.skillId)});
+                })) throw std::runtime_error("NO_TURN_CARDS");
+            }
             SyncGauge(w);
             for (const auto& event:events) if (event.value("type","")=="packageError" ||
                 (event.value("type","")=="teamPayment" && !event.value("ok",false))) throw std::runtime_error("CHOICE_EFFECT_FAILED");

@@ -961,3 +961,11 @@ button { font: inherit; color: inherit; }
 .choice-cards strong+p { max-width:65vw; margin:1vh auto; line-height:1.55; font-size:max(14px,2vh); min-height:7vh; white-space:pre-line }
 .choice-cards .choice-close { position:absolute; top:2vh; right:3vw }
 .choice-cards .choice-ok { width:20vw; font: bold 3vh serif; background:linear-gradient(110deg,#eca364,#da7439)!important; letter-spacing:.22em }
+
+#turn-choices {position:absolute;left:2%;bottom:30%;z-index:16;width:clamp(150px,15vw,230px);pointer-events:auto;max-height:26%;overflow:auto}
+#turn-choices button,#turn-choices.turn-active {color:#ffe5ab;border:1px solid #b7985c;background:linear-gradient(110deg,#1a292bf5,#2a2721f5);padding:10px 12px;font:600 clamp(13px,1.1vw,18px) var(--serif)}
+#turn-choices button {display:flex;width:100%;justify-content:space-between;gap:8px;cursor:pointer;margin-top:4px}
+#turn-choices button:hover:enabled {background:#414437}
+#turn-choices button:disabled {opacity:.55;cursor:default}
+#turn-choices strong {color:#a8e2d8}
+#turn-choices.turn-active {bottom:4%;text-align:center;letter-spacing:.12em}

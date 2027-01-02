@@ -60,6 +60,12 @@ struct Frame
     bool pendingFollowUps = false;
     bool opening = false;
     bool resumeSelection = false;
+    struct SavedSelection {
+        std::vector<CardState> hand;
+        std::int64_t ap;
+        Json tuning;
+    };
+    std::optional<SavedSelection> suspended;
     std::vector<Action> deferredReactions;
     bool closing = false;
     Json cardStartHp=Json::object();

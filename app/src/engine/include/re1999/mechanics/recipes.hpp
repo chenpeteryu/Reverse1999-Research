@@ -325,7 +325,7 @@ public:
             if (op=="invoke" && (!packages::ValidKey(row.at("method").get<std::string>()) ||
                 (row.contains("module") && !row.at("module").get<std::string>().starts_with("ext_"))))
                 throw std::runtime_error("INVALID_CALL");
-            if (op=="extraSelection" && (row.at("on")!="afterAction" || !row.at("ap").is_number_integer() ||
+            if (op=="extraSelection" && ((row.at("on")!="afterAction" && row.at("on")!="choiceConfirmed") || !row.at("ap").is_number_integer() ||
                 row.at("ap")<1 || row.at("ap")>16)) throw std::runtime_error("INVALID_EXTRA_SELECTION");
             if (row.value("project",false) && (op!="grant" || !row.contains("buff") || !row.contains("skill") ||
                 row.at("on")!="cast" || row.contains("when") || row.contains("perRound") || row.contains("spend") ||
@@ -1115,6 +1115,14 @@ public:
                     power,chance,outgoing,received,spentKey,damage);
             }
             else if (op=="extraSelection") {
+                if (signal=="choiceConfirmed") {
+                    if (!data.value("resolvingChoice",false) || data.contains("extraSelection") ||
+                        data.contains("turnRequest") || owner.team!="ally" || !Active(owner))
+                        throw std::runtime_error("INVALID_TURN_REQUEST");
+                    data["turnRequest"]=row;
+                    data["turnRequest"]["actor"]=id;
+                    continue;
+                }
                 if (!data.contains("actionArea") || data.at("actionArea").value("side","")!="ally" ||
                     owner.team!="ally" || !Active(owner) || signal!="afterAction" ||
                     data.contains("extraSelection") || data.contains("pendingSelection") ||
@@ -1301,6 +1309,11 @@ public:
                 spec["owner"]=id;
                 spec["id"]=choiceKey;
                 spec["issuedRound"]=w.battle.round;
+                if (row.value("layout","")=="turnButton") {
+                    if (row.value("required",false) || row.value("repeatable",false) || row.contains("targets") ||
+                        row.at("options").size()!=1 || row.at("total")!=1) throw std::runtime_error("INVALID_TURN_BUTTON");
+                    spec["expireRound"]=true;
+                }
                 std::set<std::string> keys;
                 int capacity=0;
                 for (const auto& option:row.at("options")) {

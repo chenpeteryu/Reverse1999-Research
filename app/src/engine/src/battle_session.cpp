@@ -52,6 +52,10 @@ void CheckRoster(const World& world)
 void Finish(Frame& frame, Events& events, const char* reason)
 {
     frame.world.battle.isFinish = true;
+    if (frame.suspended) {
+        frame.suspended.reset();
+        frame.world.mechanics.erase("extraSelection");
+    }
     frame.world.mechanics.erase("requiredChoices");
     frame.world.mechanics.erase("choices");
     frame.phase = Phase::Finished;
@@ -211,7 +215,7 @@ void PublishActionArea(Frame& frame)
     auto& area=world.mechanics["actionArea"];
     area={{"cursor",frame.cursor},{"side",frame.closing?"closing":frame.opening?"opening":ally?"ally":"enemy"},
           {"actions",Json::array()},{"pending",Json::array()}};
-    if (ally && !frame.opening && !frame.closing && world.mechanics.value("inspire",false) &&
+    if (ally && !frame.suspended && !frame.opening && !frame.closing && world.mechanics.value("inspire",false) &&
         world.mechanics.contains("teamModules") && world.mechanics.at("teamModules").contains("inspiration")) {
         int points=world.mechanics.value("used",0);
         for (size_t i=frame.cursor;i<queue.size();++i) points+=queue[i].payload.value("inspiration",0);
@@ -391,6 +395,24 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
         if (resolved) ScheduleFollowUps(frame,rules,ally,action);
         if (frame.cursor < queue.size()) return;
     }
+    if (ally && frame.suspended) {
+        if (CheckElimination(frame,events)) return;
+        auto& saved=*frame.suspended;
+        std::erase_if(saved.hand,[&](const auto& card){return !Present(world,card.uid,"ally");});
+        world.battle.hand=std::move(saved.hand);
+        world.battle.actPoint=saved.ap;
+        if (!saved.tuning.is_null()) world.mechanics["tuning"]=std::move(saved.tuning);
+        world.reactions=std::move(frame.deferredReactions);
+        events.push_back({{"type","turnResumed"},{"actor",world.mechanics.at("extraSelection").at("actor")}});
+        world.mechanics.erase("extraSelection");
+        world.mechanics.erase("actionArea");
+        world.actionCards.clear();
+        frame.suspended.reset();
+        frame.allies.clear();
+        frame.cursor=0;
+        frame.phase=Phase::Select;
+        return;
+    }
     // Optional decision point after the complete ally queue (including reactions).
     // Ordinary follow-ups never enter this path or alter AP.
     if (ally && !frame.opening && !frame.closing && world.mechanics.contains("pendingSelection")) {
@@ -502,6 +524,17 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
         frame.allies = std::move(draft.actions);
         if (world.mechanics.contains("extraSelection"))
             for (auto& a:frame.allies) a.payload["origin"]="extraSelection";
+        if (frame.suspended) {
+            const auto& req=world.mechanics.at("extraSelection");
+            Require(!frame.allies.empty(),"TURN_PLAY_REQUIRED");
+            const int tail=req.value("tailSkill",0);
+            if (tail) {
+                Require(frame.insertedThisRound<64,"ACTION_CHAIN_LIMIT");
+                ++frame.insertedThisRound;
+                frame.allies.push_back({req.at("actor").get<std::string>(),tail,"",req.value("tailUltimate",false),
+                    {{"origin","turnTail"},{"extraAction",true},{"autoTarget",true}}});
+            }
+        }
     }
         frame.phase = Phase::Allies;
         break;
@@ -641,7 +674,22 @@ Result Session::Advance(const Rules& rules, std::uint64_t expectedRevision, cons
         if (operations && operations->is_array() && operations->size()==1 && operations->at(0).contains("tuning"))
         {
             Require(work.phase==Phase::Select && operations->at(0).size()==1,"INVALID_TUNING_PHASE");
+            Require(!work.suspended,"TURN_ALREADY_ACTIVE");
             rules.Tune(work.world,operations->at(0).at("tuning"),events);
+            auto& data=work.world.mechanics;
+            if (data.contains("turnRequest")) {
+                auto req=data.at("turnRequest");
+                data.erase("turnRequest");
+                const auto& prior=frame_.world;
+                Require(work.allies.empty() && work.cursor==0 && !work.opening && !work.closing,"TURN_CONTEXT_BUSY");
+                work.suspended=Frame::SavedSelection{prior.battle.hand,prior.battle.actPoint,prior.mechanics.value("tuning",Json())};
+                work.deferredReactions=std::move(work.world.reactions);
+                work.world.reactions.clear();
+                req["independent"]=true;
+                data["extraSelection"]=req;
+                work.world.battle.actPoint=req.at("ap").get<int>();
+                events.push_back({{"type","turnStarted"},{"request",req}});
+            }
             auto& queue=work.world.reactions;
             if (std::any_of(queue.begin(),queue.end(),[](const Action& a){return a.payload.value("immediateChoice",false);})) {
                 Require(!work.world.mechanics.contains("extraSelection"),"NESTED_SELECTION");
