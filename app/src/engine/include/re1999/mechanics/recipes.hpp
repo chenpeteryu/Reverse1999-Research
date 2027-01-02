@@ -243,9 +243,9 @@ public:
 
     void Bind(const std::string& key,const Json& rows,const Passives& passives)
     {
-        static const std::set<std::string> signals={"allyDebuffApplied","receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","positionChanged","positionsSampled","beforeReceiveHit","sourceHitComplete","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
+        static const std::set<std::string> signals={"areaCommitted","shareIncoming","layersDecayed","allyDebuffApplied","receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","positionChanged","positionsSampled","beforeReceiveHit","sourceHitComplete","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","activeLoss","beforeSelect","choiceConfirmed","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction","afterPayment"};
-        static const std::set<std::string> ops={"samplePositions","skipHit","discardSkills","groupLimit","enablePoisonCrit","buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
+        static const std::set<std::string> ops={"appendAction","shareDamage","samplePositions","skipHit","discardSkills","groupLimit","enablePoisonCrit","buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
             "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","primaryHit","fieldPolicy","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","forceAdvantage","focusAilments","upgradeHand","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
         for (const auto& row:rows)
         {
@@ -398,6 +398,14 @@ public:
                 for (const auto& skill:ids) if (!skill.is_number_integer() || skill<=0)
                     throw std::runtime_error("INVALID_DISCARD_ID");
             }
+            if ((op=="appendAction" || row.at("on")=="areaCommitted") &&
+                (op!="appendAction" || row.at("on")!="areaCommitted" || !row.at("cast").is_number_integer() ||
+                 row.at("cast")<=0 || row.value("priorityMark",0)<0))
+                throw std::runtime_error("INVALID_COMMIT_ACTION");
+            if ((op=="shareDamage" || row.at("on")=="shareIncoming") &&
+                (op!="shareDamage" || row.at("on")!="shareIncoming" || !row.contains("ratio") ||
+                 !row.at("ratio").is_number() || row.at("ratio")<=0 || row.at("ratio")>1))
+                throw std::runtime_error("INVALID_DAMAGE_SHARE");
             if (op=="skipHit" && row.at("on")!="beforeReceiveHit")
                 throw std::runtime_error("INVALID_SKIP_HIT_PHASE");
             if (op=="groupLimit" && (row.at("on")!="cast" || !row.at("count").is_number_integer() ||
@@ -881,7 +889,7 @@ public:
         }
     }
 
-    void NotifyOne(Context ctx,const Json& mark,const std::string& signal,const Json& event,double factor=1) const {
+    void NotifyOne(Context ctx,const Json& mark,const std::string& signal,const Json& event,double factor=1,Json* onContact=nullptr) const {
         if (!mark.contains("definitionId")) return;
         const auto key=std::to_string(mark.at("definitionId").get<int>());
         if (!definitions_.contains(key)) return;
@@ -919,6 +927,19 @@ public:
                         for (const auto& op:reply.at("ops")) actions.push_back(op);
                     }
                 }
+            }
+            // Freeze per-contact grants before the holder consumes the originating buff.
+            Json grants=Json::array();
+            if (onContact) {
+                Json once=Json::array();
+                for (auto op:actions) {
+                    if (op.value("target","")!="hitTarget") { once.push_back(op); continue; }
+                    if (op.at("op")!="burn" && op.at("op")!="halo") throw std::runtime_error("INVALID_CONTACT_GRANT");
+                    const int n=op.at("layers").get<int>();
+                    if (n<1 || n>100000) throw std::runtime_error("INVALID_CONTACT_COUNT");
+                    grants.push_back({{"op",op.at("op")},{"layers",n},{"on","cast"},{"target","target"}});
+                }
+                actions=std::move(once);
             }
             if (actions.size()==1 && actions.front().value("op","")=="passBuff") {
                 if (signal!="death" || actions.front().at("group")!=mark.at("buffGroup"))
@@ -963,13 +984,14 @@ public:
                 batch.Run(run,{trial,ignored},Unit(trial,source),origin,panel);
                 batch.Run(run,ctx,actor,origin,panel);
             }
+            if (onContact) for (const auto& grant:grants) onContact->push_back(grant);
             if (!nextState.is_null()) data["buffState"][instance]=nextState;
         } catch (const std::exception& e) {
             ctx.events.push_back({{"type","buffError"},{"instance",mark.at("instance")},{"signal",signal},{"reason",e.what()}});
         }
         if (signal=="remove" && data.contains("buffState")) data.at("buffState").erase(instance);
     }
-    void Notify(Context ctx,const std::string& target,const std::string& signal,const Json& event=Json::object()) const {
+    void Notify(Context ctx,const std::string& target,const std::string& signal,const Json& event=Json::object(),Json* onContact=nullptr) const {
         if (!ctx.world.mechanics.contains("timed")) return;
         Json snapshot=Json::array();
         for (const auto& m:ctx.world.mechanics.at("timed"))
@@ -981,7 +1003,7 @@ public:
             });
             if (found==active.end()) continue;
             const Json current=*found;
-            NotifyOne(ctx,current,signal,event);
+            NotifyOne(ctx,current,signal,event,1,onContact);
             Buffs::Tick(ctx,current,signal,event);
         }
     }
@@ -1460,6 +1482,13 @@ public:
                 if (slots.size()>row.at("count").get<size_t>()) slots.resize(row.at("count").get<size_t>());
                 ctx.events.push_back({{"type","positionsSampled"},{"actor",id},{"positions",slots}});
             }
+            else if (op=="appendAction") {
+                ctx.events.push_back({{"type","committedTail"},{"actor",id},{"skill",row.at("cast")},
+                    {"extra",true},{"priorityMark",row.value("priorityMark",0)}});
+            }
+            else if (op=="shareDamage") {
+                ctx.events.push_back({{"type","shareRequest"},{"actor",id},{"ratio",row.at("ratio")}});
+            }
             else if (op=="skipHit") {
                 if (id==action.target) ctx.events.push_back({{"type","hitSkipped"},{"actor",action.actor},
                     {"target",id},{"skill",action.skill}});
@@ -1801,12 +1830,14 @@ private:
                     {"eventResource",action.payload.value("eventResource","")},{"eventBuff",action.payload.value("eventBuff",0)},
                     {"round",w.battle.round},{"ap",w.battle.actPoint},{"attack",power},{"crit",chance},
                     {"units",Json::array()},{"hand",Json::array()}};
-                for (const auto* keyName:{"requested","added","overflow","total","before","after","delta","targetCount","hitFamily","spent","rank","ritualSpent"})
+                for (const auto* keyName:{"requested","added","overflow","total","before","after","delta","targetCount","hitFamily","spent","rank","baseRank","effectiveRank","ritualSpent"})
                     if (action.payload.contains(keyName) && action.payload.at(keyName).is_number())
                         context[keyName]=action.payload.at(keyName);
                 for (const auto* attackField:{"attackPhase","attackPrimary","phaseIndex","hitIndex","attackTargets","hitCount","segmentId"})
                     if (action.payload.contains(attackField)) context[attackField]=action.payload.at(attackField);
-                if (signal=="beforeReceiveHit" || signal=="beforeHit" || damage)
+                if (action.payload.contains("sharedFrom")) context["sharedFrom"]=action.payload.at("sharedFrom");
+                if (signal=="shareIncoming") context["incoming"]=action.payload.at("incoming");
+                if (signal=="beforeReceiveHit" || signal=="beforeHit" || signal=="shareIncoming" || damage)
                     context["sourceType"]=action.payload.value("sourceType",damage?damage->kind:std::string("skill"));
                 if (signal=="afterAction") context["removedCards"]=action.payload.value("removedCards",Json::array());
                 context["replayed"]=action.payload.value("replayed",false);

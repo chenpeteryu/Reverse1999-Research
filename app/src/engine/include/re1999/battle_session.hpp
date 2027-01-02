@@ -121,6 +121,8 @@ struct Rules
     virtual void Reinforcements(World&, Events&) const;
     virtual void Begin(World&, Events&) const = 0;
     virtual void ResumeHand(World&,Events&) const {}
+    virtual void DescribeArea(World&) const {}
+    virtual std::vector<Action> CommittedActions(World&,Events&) const { return {}; }
     virtual void BeforeAction(World&,const Action&,Events&) const {}
     virtual void Depart(World&,EntityRuntime&,Events&) const {}
     virtual void Killed(World&,const std::string&,const std::string&,std::int64_t,Events&) const {}

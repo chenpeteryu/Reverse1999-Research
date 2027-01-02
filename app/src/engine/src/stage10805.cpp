@@ -831,6 +831,7 @@ public:
         auto& dot=w.mechanics.at(key).at(to);
         if (dot.at("layers")<=0) return;
         const auto policy=mechanics::LayeredDot::Rules(w,to,key);
+        const int before=dot.at("layers").get<int>();
         if (policy.preserve) keep=-1;
         const auto batches=dot.contains("sources")?dot.at("sources"):Json::array({dot});
         if (keep>=0) {
@@ -847,13 +848,22 @@ public:
             dot["layers"]=keep;
             dot["sources"]=std::move(retained);
         }
+        const int after=keep<0?before:keep;
+        if (before!=after) {
+            Action decay{to,0,to};
+            decay.payload={{"eventResource",key},{"before",before},{"after",after},{"delta",after-before}};
+            events.push_back({{"type","layersDecayed"},{"target",to},{"resource",key},{"before",before},{"after",after}});
+            for (auto& watcher:w.battle.entities)
+                if (Active(watcher)) recipes_.Run("layersDecayed",{w,events},watcher,decay);
+        }
         if (policy.immune) return;
         const double attack=Effects(w,to).Stat(units_.at(target.characterId).stats,"attack");
         for (const auto& batch:batches) {
             const auto source=batch.at("source").get<std::string>();
             const double base=key=="halo"?batch.at("attack").get<double>():attack;
-            const auto hit=Periodic(w,source,to,base,rate*batch.at("layers").get<int>());
-            Deal(w,events,{source,batch.value("skill",0),to},hit,"genesis","periodic",false,false,false);
+            auto hit=Periodic(w,source,to,base,rate*batch.at("layers").get<int>());
+            hit.periodicFactor*=policy.settlementFactor;
+            Deal(w,events,{source,batch.value("skill",0),to},hit,"genesis","periodic",false,false,false,policy.minHpRatio);
         }
     }
 
@@ -1106,10 +1116,12 @@ public:
                     TickPoison(w,events,Json::array({m}),factor,item.at("trigger").get<std::string>(),item.at("triggerSkill").get<std::int64_t>());
                 else if (native=="burn" || native=="halo") {
                     const auto from=m.at("source").get<std::string>();
-                    if (mechanics::LayeredDot::Rules(w,to,native).immune) continue;
+                    const auto policy=mechanics::LayeredDot::Rules(w,to,native);
+                    if (policy.immune) continue;
                     const auto panel=native=="halo"?m.at("attack").get<double>():recipes_.stat(w,Unit(w,to),"attack");
-                    Deal(w,events,{from,m.value("skill",0),to},Periodic(w,from,to,panel,.04*factor*m.at("layers").get<int>()),
-                         "genesis","periodic",false,false,false);
+                    auto hit=Periodic(w,from,to,panel,.04*factor*m.at("layers").get<int>());
+                    hit.periodicFactor*=policy.settlementFactor;
+                    Deal(w,events,{from,m.value("skill",0),to},hit,"genesis","periodic",false,false,false,policy.minHpRatio);
                 } else recipes_.NotifyOne({w,events},m,"settle",item,factor);
                 continue;
             }
@@ -1746,12 +1758,47 @@ public:
     }
 
     void Deal(World& w,Events& events,const Action& strike,const Hit& hit,const std::string& category,
-              const std::string& kind,bool critical,bool shared,bool advantage) const
+              const std::string& kind,bool critical,bool shared,bool advantage,double minHpRatio=0) const
+    {
+        const double amount=hit.Calculate();
+        auto& victim=Unit(w,strike.target);
+        double remaining=amount;
+        std::vector<std::pair<std::string,double>> portions;
+        if (amount>0 && Hp(w,victim)>0 && (kind=="primary" || kind=="segment") && !strike.actor.empty() &&
+            Unit(w,strike.actor).team!=victim.team) {
+            auto query=strike;
+            query.payload["incoming"]={{"amount",amount},{"category",category},{"kind",kind},{"critical",critical}};
+            for (auto& guard:w.battle.entities) {
+                if (remaining<=0) break;
+                if (guard.team!=victim.team || guard.entityId==strike.target || !Active(guard) || Hp(w,guard)<=0) continue;
+                Events requests;
+                recipes_.Run("shareIncoming",{w,requests},guard,query);
+                bool accepted=false;
+                for (const auto& request:requests) {
+                    if (request.value("type","")!="shareRequest") { events.push_back(request); continue; }
+                    if (accepted) continue;
+                    const double part=std::min(remaining,amount*request.at("ratio").get<double>());
+                    portions.emplace_back(guard.entityId,part);
+                    remaining-=part;
+                    accepted=true;
+                }
+            }
+        }
+        Deliver(w,events,strike,hit,category,kind,critical,shared,advantage,remaining,minHpRatio);
+        for (const auto& [id,part]:portions) {
+            auto split=strike;
+            split.payload["sharedFrom"]=strike.target;
+            split.target=id;
+            Deliver(w,events,split,hit,category,"sharedDamage",critical,true,advantage,part,0);
+        }
+    }
+
+    void Deliver(World& w,Events& events,const Action& strike,const Hit& hit,const std::string& category,
+                 const std::string& kind,bool critical,bool shared,bool advantage,double amount,double minHpRatio) const
     {
         auto& target=Unit(w,strike.target);
         const double hp=Hp(w,target);
-        recipes_.Notify({w,events},target.entityId,"beforeDamage",{{"skill",strike.skill},{"source",strike.actor},{"category",category},{"kind",kind}});
-        const double amount=hit.Calculate();
+        recipes_.Notify({w,events},target.entityId,"beforeDamage",{{"skill",strike.skill},{"source",strike.actor},{"category",category},{"kind",kind},{"amount",amount}});
         Json shieldHits=Json::array();
         if (amount>0 && w.mechanics.contains("timed"))
             for (const auto& mark:w.mechanics.at("timed"))
@@ -1759,7 +1806,7 @@ public:
                     shieldHits.push_back({{"instance",mark.value("instance",0LL)},{"source",mark.value("source","")},
                         {"skill",mark.value("sourceSkill",0)},{"before",mark.at("value")},{"broken",mark.at("value")<=amount}});
         const double absorbed=mechanics::Shields::Absorb(w,target,amount);
-        const double lost=std::min(hp,amount-absorbed);
+        const double lost=std::min(std::max(0.,hp-target.maxHp*minHpRatio),amount-absorbed);
         const double excess=amount-absorbed-lost;
         if (target.team=="ally") RecordLoss(w,events,target,lost,true);
         w.mechanics["hp"][strike.target]=hp-lost;
@@ -1770,11 +1817,13 @@ public:
         events.back().update(Json{{"skill",strike.skill},{"kind",kind},{"periodic",kind=="periodic"},
             {"critical",critical},{"advantage",advantage},{"calculation",hit.Trace()},
             {"rawAmount",amount},{"rawLoss",lost},{"rawExcess",excess},{"rawAbsorbed",absorbed}});
+        if (strike.payload.contains("sharedFrom")) events.back()["sharedFrom"]=strike.payload.at("sharedFrom");
+        if (amount!=hit.Calculate()) events.back()["calculation"]["allocated"]=amount;
         if (!shieldHits.empty()) events.back()["shields"]=shieldHits;
         if (strike.payload.contains("dot")) events.back()["dot"]=strike.payload.at("dot");
-        for (const auto* key:{"segmentId","attackPrimary","attackPhase","phaseIndex","hitIndex"})
+        for (const auto* key:{"segmentId","attackPrimary","attackPhase","phaseIndex","hitIndex","baseRank","effectiveRank","rank"})
             if (strike.payload.contains(key)) events.back()[key]=strike.payload.at(key);
-        if (target.dead && hp>0 && (kind=="primary" || kind=="segment" || kind=="extra") && !strike.actor.empty() &&
+        if (target.dead && hp>0 && (kind=="primary" || kind=="segment" || kind=="extra" || kind=="sharedDamage") && !strike.actor.empty() &&
             Unit(w,strike.actor).team!=target.team) InterceptLethal(w,events,target,strike);
         if (kind=="independent") {
             events.back()["calculation"]["baseDamage"]=hit.attack;
@@ -1853,6 +1902,9 @@ public:
         events.push_back({{"type","cast"},{"actor",a.actor},{"skill",skill}});
         const auto primaryCount=targets.size();
         std::vector<std::string> contacted;
+        Json contactGrants=Json::array();
+        const auto actionId=data.value("attackSerial",0LL)+1;
+        data["attackSerial"]=actionId;
         std::size_t hitCount=0;
         for (std::size_t index=0;index<targets.size() || (finishAll && index==primaryCount);++index)
         {
@@ -1879,7 +1931,7 @@ public:
             strike.payload["attackPhase"]=finishing?"finishAll":bounce?"bounce":"primary";
             strike.payload["phaseIndex"]=finishing?index-primaryCount+1:index+1;
             strike.payload["hitIndex"]=hitCount+1;
-            if (const auto* card=Cards().Find(static_cast<int>(a.skill))) strike.payload["rank"]=card->skillLevel;
+            if (!strike.payload.contains("baseRank")) StampRanks(w,strike);
             strike.payload["targetCount"]=finishing?targets.size()-primaryCount:primaryCount;
             auto out=attackPanel;
             strike.payload["hitFamily"]=mental?2:1;
@@ -1891,7 +1943,20 @@ public:
                     return e.value("type","")=="hitSkipped";
                 })) continue;
             ++hitCount;
-            if (std::find(contacted.begin(),contacted.end(),target)==contacted.end()) contacted.push_back(target);
+            if (std::find(contacted.begin(),contacted.end(),target)==contacted.end()) {
+                if (!shared && contacted.empty())
+                    recipes_.Notify({w,events},a.actor,"holderBeforeHit",{{"target",target},{"actionId",actionId},
+                        {"skill",skill},{"ultimate",a.ultimate},{"extra",a.payload.value("extraAction",false)},
+                        {"baseRank",strike.payload.at("baseRank")},{"effectiveRank",strike.payload.at("effectiveRank")},
+                        {"sourceType",strike.payload.at("sourceType")},{"hitFamily",strike.payload.at("hitFamily")}},&contactGrants);
+                if (!contactGrants.empty()) {
+                    mechanics::Recipes grants;
+                    grants.stat=recipes_.stat;
+                    grants.Bind(actor.characterId,contactGrants,{});
+                    grants.Run("cast",{w,events},actor,strike,recipes_.stat(w,actor,"attack"));
+                }
+                contacted.push_back(target);
+            }
             data.erase("hitPower");
             data.erase("primaryHit");
             if (!shared) recipes_.Run("beforeHit",{w,events},actor,strike,out.Stat(atk,"attack"));
@@ -2088,11 +2153,63 @@ public:
         }
     }
 
+    // Statistics only. Never change card identity, upgrade paths, costs or skill coefficients.
+    void StampRanks(World& w, Action& action) const {
+        const auto assign=[&](Json& dst,const std::string& id,int skill,bool ultimate) {
+            const auto* card=Cards().Find(skill);
+            const int base=card && !ultimate ? card->skillLevel : 0;
+            int rank=base;
+            if (base>=1 && base<=3 && w.mechanics.contains("timed")) {
+                for (const auto& mark:w.mechanics.at("timed"))
+                    if (mark.contains("rankShift") && mark.at("target")==id)
+                        rank+=mark.at("rankShift").get<int>();
+                rank=std::clamp(rank,1,3);
+            }
+            dst["baseRank"]=base;
+            dst["rank"]=dst["effectiveRank"]=rank;
+        };
+        assign(action.payload,action.actor,static_cast<int>(action.skill),action.ultimate);
+        if (!w.mechanics.contains("actionArea")) return;
+        auto& area=w.mechanics.at("actionArea");
+        if (!area.contains("actions")) return;
+        for (auto& item:area.at("actions")) {
+            if (!item.contains("actor") || !item.contains("skill")) continue;
+            const auto id=item.at("actor").get<std::string>();
+            const int key=item.at("skill").get<int>();
+            assign(item,id,key,item.value("ultimate",false) ||
+                std::any_of(w.battle.entities.begin(),w.battle.entities.end(),[&](const auto& u){
+                    return u.entityId==id && units_.at(u.characterId).ritualLike.contains(key);
+                }));
+        }
+    }
+
+    void DescribeArea(World& w) const override {
+        Action unused;
+        StampRanks(w,unused);
+    }
+    std::vector<Action> CommittedActions(World& w,Events& events) const override {
+        const auto first=events.size();
+        // All subscribers read the same committed queue, before any tail is published.
+        for (auto& owner:w.battle.entities) {
+            if (owner.team!="ally" || !Active(owner) || Hp(w,owner)<=0) continue;
+            recipes_.Run("areaCommitted",{w,events},owner,{owner.entityId,0,""});
+        }
+        std::vector<Action> tail;
+        for (auto i=first;i<events.size();++i) {
+            const auto& event=events[i];
+            if (event.value("type","")!="committedTail") continue;
+            tail.push_back({event.at("actor").get<std::string>(),event.at("skill").get<int>(),"",false,
+                {{"extraAction",true},{"origin","committedTail"},{"autoTarget",true},{"priorityMark",event.at("priorityMark")}}});
+        }
+        return tail;
+    }
+
     bool Resolve(World& w, const Action& input, std::size_t, Events& events) const override
     {
         auto a=input;
         const bool specialCard=units_.at(Unit(w,a.actor).characterId).ritualLike.contains(static_cast<int>(a.skill));
         if (specialCard) a.ultimate=true;
+        StampRanks(w,a);
         struct ScopedAction {
             Json& state;
             ~ScopedAction() { state.erase("forceAdvantage"); state.erase("groupLimits"); state.erase("segments"); state.erase("hitBasis"); state.erase("actionAttributes"); state.erase("actionTags"); state.erase("additionalScale"); state.erase("hitScale"); }
@@ -2129,7 +2246,7 @@ public:
             Attack(w,basic,events,criticals,anyCritical);
             mechanics::Buffs::Trigger({w,events},a.actor,"afterAttack");
             expireOwnerMarks();
-            recipes_.Notify({w,events},a.actor,"afterAction",{{"anyCritical",anyCritical},{"ultimate",a.ultimate},{"skill",a.skill},{"target",basic.target},{"extra",a.payload.value("extraAction",false)}});
+            recipes_.Notify({w,events},a.actor,"afterAction",{{"baseRank",a.payload.at("baseRank")},{"effectiveRank",a.payload.at("effectiveRank")},{"anyCritical",anyCritical},{"ultimate",a.ultimate},{"skill",a.skill},{"target",basic.target},{"extra",a.payload.value("extraAction",false)}});
             return true;
         }
         auto& data = w.mechanics;
@@ -2208,7 +2325,7 @@ public:
         const auto afterStart=events.size();
         if (attack) mechanics::Buffs::Trigger({w,events},a.actor,"afterAttack");
         expireOwnerMarks();
-        recipes_.Notify({w,events},a.actor,"afterAction",{{"anyCritical",anyCritical},{"ultimate",a.ultimate},{"extra",a.payload.value("extraAction",false)},{"skill",a.skill},{"target",a.target}});
+        recipes_.Notify({w,events},a.actor,"afterAction",{{"baseRank",a.payload.at("baseRank")},{"effectiveRank",a.payload.at("effectiveRank")},{"anyCritical",anyCritical},{"ultimate",a.ultimate},{"extra",a.payload.value("extraAction",false)},{"skill",a.skill},{"target",a.target}});
         auto completed=a;
         completed.payload.erase("placedCircle");
         completed.payload["removedCards"]=Json::array();
@@ -2229,7 +2346,10 @@ public:
         for (auto& peer:w.battle.entities)
             if (peer.team==actor.team && peer.entityId!=actor.entityId && Active(peer))
                 recipes_.Run("allyAction",{w,events},peer,completed);
-        data["history"].push_back({{"owner",a.actor},{"skill",a.skill},{"round",w.battle.round},{"target",a.target},
+        for (auto i=signalStart;i<afterStart;++i)
+            if (events[i].value("type","")=="cast" && events[i].value("actor","")==a.actor && events[i].value("skill",0LL)==a.skill)
+                for (const auto* key:{"baseRank","effectiveRank","rank"}) events[i][key]=a.payload.at(key);
+        data["history"].push_back({{"baseRank",a.payload.at("baseRank")},{"effectiveRank",a.payload.at("effectiveRank")},{"rank",a.payload.at("rank")},{"owner",a.actor},{"skill",a.skill},{"round",w.battle.round},{"target",a.target},
             {"extra",a.payload.value("extraAction",false)},{"ultimate",a.ultimate},{"played",a.played.has_value()},
             {"original",a.played?a.played->skillId:0},{"enchants",a.played?a.played->enchants:std::vector<int>{}}});
         data.erase("hitScale");
@@ -2245,10 +2365,11 @@ public:
     {
         auto action=input;
         if (units_.at(Unit(w,action.actor).characterId).ritualLike.contains(static_cast<int>(action.skill))) action.ultimate=true;
+        StampRanks(w,action);
         w.mechanics.erase("hitScale");
         const auto start=events.size();
         auto& actor=Unit(w,action.actor);
-        recipes_.Notify({w,events},actor.entityId,"beforeAction",{{"ultimate",action.ultimate},{"extra",action.payload.value("extraAction",false)},{"skill",action.skill},{"target",action.target}});
+        recipes_.Notify({w,events},actor.entityId,"beforeAction",{{"baseRank",action.payload.at("baseRank")},{"effectiveRank",action.payload.at("effectiveRank")},{"ultimate",action.ultimate},{"extra",action.payload.value("extraAction",false)},{"skill",action.skill},{"target",action.target}});
         recipes_.Run("beforeAction",{w,events},actor,action);
         for (auto& peer:w.battle.entities)
             if (Active(peer) && peer.team==actor.team && peer.entityId!=actor.entityId)

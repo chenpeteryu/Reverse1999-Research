@@ -295,6 +295,7 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
         if (!frame.segment)
         {
             PublishActionArea(frame);
+            rules.DescribeArea(world);
             ResetLedger(world);
         }
         bool resolved = false;
@@ -531,6 +532,15 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
         frame.allies = std::move(draft.actions);
         if (world.mechanics.contains("extraSelection"))
             for (auto& a:frame.allies) a.payload["origin"]="extraSelection";
+        if (!frame.suspended && !world.mechanics.contains("extraSelection") && !frame.allies.empty()) {
+            frame.phase=Phase::Allies;
+            PublishActionArea(frame);
+            rules.DescribeArea(world);
+            auto tail=rules.CommittedActions(world,events);
+            Require(frame.insertedThisRound+tail.size()<=64,"ACTION_CHAIN_LIMIT");
+            frame.insertedThisRound+=static_cast<unsigned>(tail.size());
+            for (auto& item:tail) frame.allies.push_back(std::move(item));
+        }
         if (frame.suspended) {
             const auto& req=world.mechanics.at("extraSelection");
             Require(!frame.allies.empty() || (FullTurn(frame) && world.battle.hand.empty()),"TURN_PLAY_REQUIRED");
@@ -756,8 +766,10 @@ Result Session::Advance(const Rules& rules, std::uint64_t expectedRevision, cons
             }
         }
         else Step(work, rules, operations, events);
-        if (work.phase==Phase::Allies || work.phase==Phase::Enemies)
+        if (work.phase==Phase::Allies || work.phase==Phase::Enemies) {
             PublishActionArea(work);
+            rules.DescribeArea(work.world);
+        }
         else if (work.world.mechanics.contains("actionArea"))
             work.world.mechanics["actionArea"]["pending"]=Json::array();
         CheckRoster(work.world);

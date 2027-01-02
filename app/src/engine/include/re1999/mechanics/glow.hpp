@@ -5,13 +5,15 @@ namespace re1999::battle::local::mechanics
 {
 struct LayeredDot
 {
-    struct Policy { bool immune=false,preserve=false,protectedLayers=false; int bonus=0; };
+    struct Policy { bool immune=false,preserve=false,protectedLayers=false; int bonus=0; double settlementFactor=1,minHpRatio=0; };
     static Policy Rules(const World& w,const std::string& id,const std::string& resource) {
         Policy result;
         if (w.mechanics.contains("timed")) for (const auto& mark:w.mechanics.at("timed")) {
             if (!mark.contains("layerPolicy") || mark.at("target")!=id) continue;
             const auto& spec=mark.at("layerPolicy");
             if (spec.at("resource")!=resource) continue;
+            result.settlementFactor*=spec.value("settlementFactor",1.);
+            result.minHpRatio=std::max(result.minHpRatio,spec.value("minHpRatio",0.));
             result.immune|=spec.value("immune",false);
             result.preserve|=spec.value("preserve",false);
             result.protectedLayers|=spec.value("protected",false);
