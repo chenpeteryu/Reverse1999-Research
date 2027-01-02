@@ -1760,12 +1760,32 @@
     dom.battleHand.classList.toggle("is-empty", cards.length === 0);
   }
 
+  function requiredChoice(local) {
+    const m=local.state?.mechanics;
+    return local.phase==="select" && m?.choices?.[m.requiredChoices?.[0]];
+  }
+
+  function syncBattleChoice(local) {
+    document.getElementById("battle-choice")?.remove();
+    const pending=requiredChoice(local);
+    if (pending) {
+      local.submitLocked=true;
+      openBattleChoice(local,pending);
+    }
+  }
+
   function openBattleChoice(local, spec) {
-    if (!local.active || local.phase !== "select" || local.inFlight || local.submitLocked ||
+    const pending=requiredChoice(local);
+    if (pending && pending.id!==spec.id) return;
+    if (!local.active || local.phase !== "select" || local.inFlight || (local.submitLocked && !pending) ||
         local.presenting || local.opers.length || document.getElementById("battle-choice")) return;
     const revision = local.revision;
     const dialog = document.createElement("dialog");
     dialog.id = "battle-choice";
+    if (pending) {
+      dialog.oncancel=e=>e.preventDefault();
+      dialog.onkeydown=e=>{ if(e.key==="Escape"){e.preventDefault();e.stopPropagation();} };
+    }
     dialog.style.cssText = "margin:auto;background:#112125;color:#f4ecd9;border:1px solid #b69a64;border-radius:12px;padding:24px;min-width:310px;box-shadow:0 0 0 100vmax #0009";
     function add(parent,tag,label) {
       const el = document.createElement(tag);
@@ -1792,7 +1812,7 @@
     }
     const summary=add(dialog,"p","");
     summary.style.margin="16px 0";
-    const cancel=add(dialog,"button","取消");
+    const cancel=add(dialog,"button",pending?"退出战斗":"取消");
     const ok=add(dialog,"button","确认");
     for (const b of [cancel,ok]) b.style.cssText="background:#e1c890;color:#172426;padding:8px 23px;margin-right:10px;border-radius:5px";
     function update() {
@@ -1801,16 +1821,57 @@
       ok.disabled=sum!==spec.total || (target && !target.value);
       ok.style.opacity=ok.disabled?".4":"1";
     }
+    if (pending) {
+      cancel.style.cssText="background:transparent;color:#beb9ac;padding:8px 14px;border:1px solid #756f60;border-radius:5px;margin-right:14px";
+      ok.style.minWidth="100px";
+    }
+    if (spec.layout==="cards" && spec.total===1 && !target) {
+      dialog.className="choice-cards";
+      dialog.removeAttribute("style");
+      const strip=document.createElement("div");
+      strip.className="choice-strip";
+      summary.before(strip);
+      const detail=add(dialog,"div","");
+      summary.before(detail);
+      const title=add(detail,"strong","");
+      const description=add(detail,"p","");
+      ok.textContent=spec.confirmLabel || "确认";
+      cancel.className="choice-close";
+      ok.className="choice-ok";
+      if (!spec.cost) summary.hidden=true;
+      const buttons=spec.options.map((opt,i)=>{
+        entries[i][1].parentElement.style.display="none";
+        const btn=add(strip,"button",opt.label || opt.id);
+        btn.className="hand-card";
+        btn.setAttribute("aria-label",opt.label || opt.id);
+        btn.setAttribute("aria-pressed","false");
+        if (Number.isSafeInteger(opt.skill)) btn.innerHTML=cardVisualHtml({skillId:opt.skill,rank:opt.rank || 1,
+          group:opt.ultimate?"unique":"active_"+(Number(opt.rank)||1),glyph:(opt.label || opt.id)[0],name:opt.label || opt.id});
+        btn.onclick=()=>{
+          entries.forEach(([,el],j)=>{
+            el.value=i===j?"1":"0";
+            buttons[j].setAttribute("aria-pressed",String(i===j));
+          });
+          title.textContent=ok.textContent+"【"+(opt.label || opt.id)+"】";
+          description.textContent=opt.description || "";
+          update();
+        };
+        return btn;
+      });
+      title.textContent="请选择一张卡牌";
+    }
     dialog.onchange=update;
     dialog.onclose=()=>dialog.remove();
-    cancel.onclick=()=>dialog.close();
+    cancel.onclick=()=>{ if (pending) void enterFormationScreen(); else dialog.close(); };
     ok.onclick=()=>{
-      dialog.close();
+      if (ok.disabled) return;
+      if (!pending) dialog.close();
       if(local!==state.local || revision!==local.revision || local.inFlight || local.opers.length || local.phase!=="select") return;
       const counts=Object.fromEntries(entries.map(([key,el])=>[key,Number(el.value)]));
       const tuning={choice:spec.id,counts,target:target?.value || ""};
       local.submitLocked=true;
-      if(!sendLocalRequest("local_submit",{opers:[{tuning}]})) local.submitLocked=false;
+      if(!sendLocalRequest("local_submit",{opers:[{tuning}]})) local.submitLocked=!!pending;
+      else if (pending) ok.disabled=true;
     };
     document.body.append(dialog);
     update();
@@ -2876,6 +2937,9 @@
   function sendLocalRequest(type, fields = {}) {
     const local = state.local;
     if (!local.active || !local.matchId || local.inFlight) return false;
+    const required=requiredChoice(local);
+    if (required && (type!=="local_submit" || fields.opers?.length!==1 ||
+        fields.opers[0]?.tuning?.choice!==required.id)) return false;
     const request = {
       protocol: 1,
       type,
@@ -3414,6 +3478,7 @@
       onLocalPreviewResult(message, flight);
     } else if (flight.type === "local_submit") {
       onLocalSubmitResult(message, flight);
+      if (requiredChoice(local) && !local.submitLocked) syncBattleChoice(local);
     } else if (flight.type === "local_step") {
       onLocalStepResult(message, flight);
     }
@@ -3448,6 +3513,7 @@
       if (local.phase === "finished") showLocalFinished();
       else hideLocalResult();
     }
+    syncBattleChoice(local);
     applyLocalVisual(nextState);
     syncAsfdEnergy(nextState);
     renderLocalSlots();
@@ -3569,6 +3635,7 @@
   }
 
   function leaveLocalMode(options = {}) {
+    document.getElementById("battle-choice")?.remove();
     window.BattlePresentation?.cancel();
     window.ASFD?.cancelAll();
     window.ASFD?.setEnergy(0, { inspire: false });

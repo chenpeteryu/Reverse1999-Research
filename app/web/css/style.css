@@ -949,3 +949,15 @@ button { font: inherit; color: inherit; }
   30%,68% {opacity:1;transform:translate(-50%,-58%)}
   100% {opacity:0;transform:translate(-50%,-108%)}
 }
+
+/* Single-choice skill preview */
+#battle-choice.choice-cards { margin:auto; width:100vw; max-width:none; padding:3vh 4vw 4vh; border:none; background:linear-gradient(90deg,#100f10aa,#171719f5,#100f10aa); color:#eee4d1; text-align:center; font-family:serif }
+.choice-cards::backdrop { background:#09080599; backdrop-filter:blur(5px) }
+.choice-cards h3 { color:#edcb90; letter-spacing:.16em; font-size:3.3vh; margin:0 }
+.choice-strip { display:flex; gap:3vh; padding:3vh; overflow:auto; justify-content:safe center }
+.choice-strip .hand-card { position:relative; flex:none; width:min(18vh,23vw); height:min(32vh,41vw); transform:none; background:#242122; color:#f1d197; cursor:pointer }
+.choice-strip .hand-card[aria-pressed=true] { outline:2px solid #ff9a51; box-shadow:0 0 18px #ff853575 }
+.choice-cards strong { font-size:2.5vh; color:#f3d29c }
+.choice-cards strong+p { max-width:65vw; margin:1vh auto; line-height:1.55; font-size:max(14px,2vh); min-height:7vh; white-space:pre-line }
+.choice-cards .choice-close { position:absolute; top:2vh; right:3vw }
+.choice-cards .choice-ok { width:20vw; font: bold 3vh serif; background:linear-gradient(110deg,#eca364,#da7439)!important; letter-spacing:.22em }

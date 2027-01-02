@@ -52,6 +52,8 @@ void CheckRoster(const World& world)
 void Finish(Frame& frame, Events& events, const char* reason)
 {
     frame.world.battle.isFinish = true;
+    frame.world.mechanics.erase("requiredChoices");
+    frame.world.mechanics.erase("choices");
     frame.phase = Phase::Finished;
     frame.reason = reason;
     events.push_back({{"type", "finished"}, {"reason", reason}});

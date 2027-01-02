@@ -107,7 +107,7 @@ struct BuffTable
         {
             const auto& t=row.at("trigger");
             if (!t.is_string() || (t!="controlBlocked" && t!="cast" && t!="critical" &&
-                t!="attacked" && t!="damaged" && t!="roundStart" && t!="kill")) return false;
+                t!="afterAttack" && t!="attacked" && t!="damaged" && t!="roundStart" && t!="kill")) return false;
             if (t=="controlBlocked" && (!row.contains("featureTypes") ||
                 std::find(row.at("featureTypes").begin(),row.at("featureTypes").end(),"ControlImmune")==row.at("featureTypes").end())) return false;
         }
@@ -171,8 +171,9 @@ struct Buffs
                 if (mark.value("target","")!=id || !mark.contains("modifiers") ||
                     (mark.value("left",1)<=0 && !Permanent(mark))) continue;
                 const auto& m=mark.at("modifiers");
-                flat+=m.value("maxHpFlat",0.0)*mark.value("layers",1);
-                rate+=m.value("maxHp",0.0)*mark.value("layers",1);
+                const int factor=mark.value("trigger","")=="afterAttack"?1:mark.value("layers",1);
+                flat+=m.value("maxHpFlat",0.0)*factor;
+                rate+=m.value("maxHp",0.0)*factor;
             }
             if (flat==0 && rate==0 && (!d.contains("baseMaxHp") || !d.at("baseMaxHp").contains(id))) continue;
             auto& base=d["baseMaxHp"][id];
@@ -250,6 +251,13 @@ struct Buffs
         {
             if (it->at("target")!=owner || it->value("trigger","")!=event) { ++it; continue; }
             if (event=="attacked" && it->value("onePerHit",false) && !spentGroups.insert(it->value("buffGroup",0)).second) { ++it; continue; }
+            if (event=="afterAttack") {
+                const int remaining=it->value("layers",1)-1;
+                ctx.events.push_back({{"type","buffTriggered"},{"condition",event},{"mark",*it}});
+                if (remaining>0) { Layers(ctx,*it,remaining); ++it; }
+                else { ctx.events.push_back({{"type","expired"},{"mark",*it}}); it=marks.erase(it); }
+                continue;
+            }
             const int n=it->value("count",0);
             if (n>0) (*it)["count"]=n-1;
             ctx.events.push_back({{"type","buffTriggered"},{"condition",event},{"mark",*it}});
@@ -455,7 +463,7 @@ struct Buffs
         if (!data.contains("timed")) return;
         for (const auto& mark:data.at("timed"))
             if (mark.at("target")==id && mark.contains("modifiers") && (mark.value("left",1)>0 || Permanent(mark)))
-                result.Add(mark.at("modifiers"),mark.value("layers",1));
+                result.Add(mark.at("modifiers"),mark.value("trigger","")=="afterAttack"?1:mark.value("layers",1));
     }
 };
 }

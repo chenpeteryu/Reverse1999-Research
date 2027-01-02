@@ -462,6 +462,51 @@ public:
                     throw std::runtime_error("UNKNOWN_STAGE_MODULE_"+key);
             }
         }
+        recipes_.upgradeHand=[this](World& world,EntityRuntime& caster,Events& log,const Json& config) {
+            const int limit=config.value("amount",1);
+            const auto costs=config.value("powerCosts",std::vector<int>{0,0});
+            if (limit<1 || limit>128 || costs.size()!=2 || costs[0]<0 || costs[1]<0)
+                throw std::runtime_error("INVALID_UPGRADE");
+            auto& hand=world.battle.hand;
+            std::set<size_t> used;
+            for (int draw=0;draw<limit;++draw) {
+                std::vector<size_t> candidates;
+                int lowest=3;
+                std::map<size_t,int> ranks;
+                for (size_t i=0;i<hand.size();++i) {
+                    const auto& card=hand[i];
+                    if (used.contains(i) || (config.value("selfOnly",false) && card.uid!=caster.entityId)) continue;
+                    const auto& holder=Unit(world,card.uid);
+                    if (!Active(holder) || holder.team!=caster.team) continue;
+                    const auto* rule=Cards().Find(card.skillId);
+                    if (!rule || rule->isBigSkill || !rule->playable || rule->nextSkillId<=0) continue;
+                    int rank=0;
+                    for (int first:units_.at(holder.characterId).ordinary) {
+                        if (first==card.skillId) { rank=1; break; }
+                        const auto* base=Cards().Find(first);
+                        if (base && base->nextSkillId==card.skillId) rank=2;
+                    }
+                    if (!rank || costs[rank-1]>Eureka(caster)) continue;
+                    if (config.value("lowFirst",false)) {
+                        if (rank>lowest) continue;
+                        if (rank<lowest) candidates.clear();
+                        lowest=rank;
+                    }
+                    candidates.push_back(i);
+                    ranks[i]=rank;
+                }
+                if (candidates.empty()) break;
+                const auto index=candidates[Pick(world,candidates.size())];
+                const int cost=costs[ranks.at(index)-1];
+                if (cost && !ChangeEureka(world,caster,-cost,log,"upgradeHand")) break;
+                auto& card=hand[index];
+                const auto from=card.skillId;
+                card.skillId=Cards().Find(from)->nextSkillId;
+                if (!config.value("repeatCard",false)) used.insert(index);
+                log.push_back({{"type","cardUpgraded"},{"actor",caster.entityId},{"owner",card.uid},
+                    {"index",index},{"from",from},{"skill",card.skillId},{"powerSpent",cost}});
+            }
+        };
         recipes_.panelSnapshot=[this](const World& world,const EntityRuntime& unit) {
             const auto effects=Effects(world,unit.entityId);
             Json base=Json::object();
@@ -1139,6 +1184,16 @@ public:
         const auto signalStart=events.size();
         auto& b=w.battle;
         auto& data=w.mechanics;
+        if (data.contains("choices")) {
+            auto& choices=data.at("choices");
+            for (auto it=choices.begin();it!=choices.end();)
+                if (it->value("expireRound",false) && it->at("issuedRound")!=b.round) it=choices.erase(it); else ++it;
+            if (data.contains("requiredChoices")) {
+                auto& queue=data.at("requiredChoices");
+                for (auto it=queue.begin();it!=queue.end();)
+                    if (!choices.contains(it->get<std::string>())) it=queue.erase(it); else ++it;
+            }
+        }
         SyncGauge(w);
         tuning::Gain(data.at("tuning"),0,0,0,true);
         if (data.contains("circle") && data.at("circle").contains("policy") &&
@@ -1295,9 +1350,22 @@ public:
         Drain(w,events,before);
     }
 
+    static bool PendingChoice(const World& w)
+    {
+        return w.mechanics.contains("requiredChoices") && !w.mechanics.at("requiredChoices").empty();
+    }
+
     void Tune(World& w,const Json& request,Events& events) const override
     {
         auto& b=w.battle;
+        if (PendingChoice(w)) {
+            if (!request.is_object() || !request.contains("choice") ||
+                request.at("choice")!=w.mechanics.at("requiredChoices").front())
+                throw std::runtime_error("CHOICE_REQUIRED");
+            for (const auto& [field,value]:request.items())
+                if (field!="choice" && field!="counts" && field!="target")
+                    throw std::runtime_error("INVALID_CHOICE");
+        }
         if (request.contains("choice")) {
             auto& choices=w.mechanics.at("choices");
             const auto key=request.at("choice").get<std::string>();
@@ -1331,10 +1399,16 @@ public:
                 pool[resource]=balance-fee;
                 events.push_back({{"type","teamPayment"},{"ok",true},{"key",key},{"resource",resource},{"before",balance},{"after",balance-fee}});
             }
+            if (spec.value("required",false)) {
+                auto& queue=w.mechanics.at("requiredChoices");
+                queue.erase(queue.begin());
+            }
             if (!spec.value("repeatable",false)) choices.erase(key);
             events.push_back(receipt);
+            w.mechanics["resolvingChoice"]=true;
             recipes_.Run("choiceConfirmed",{w,events},owner,{owner.entityId,0,target,false,{{"choice",receipt}}});
             Drain(w,events,0);
+            w.mechanics.erase("resolvingChoice");
             SyncGauge(w);
             for (const auto& event:events) if (event.value("type","")=="packageError" ||
                 (event.value("type","")=="teamPayment" && !event.value("ok",false))) throw std::runtime_error("CHOICE_EFFECT_FAILED");
@@ -1409,6 +1483,7 @@ public:
 
     Draft Plan(World& w, const Json& ops) const override
     {
+        if (PendingChoice(w)) throw std::runtime_error("CHOICE_REQUIRED");
         if (!ops.is_array()) throw std::runtime_error("INVALID_OPERATIONS");
         for (const auto& op : ops)
         {
@@ -1969,6 +2044,7 @@ public:
             auto basic=a;
             if (std::find(legal.begin(),legal.end(),a.target)==legal.end()) basic.target=legal[Pick(w,legal.size())];
             Attack(w,basic,events,1.0);
+            mechanics::Buffs::Trigger({w,events},a.actor,"afterAttack");
             expireOwnerMarks();
             recipes_.Notify({w,events},a.actor,"afterAction",{{"skill",a.skill},{"target",basic.target},{"extra",a.payload.value("extraAction",false)}});
             return true;
@@ -2045,6 +2121,7 @@ public:
         if (support.target!=Support::None) ApplySupport(w,events,a,units_.at(actor.characterId).stats,support,roll);
         Drain(w,events,signalStart,&a);
         const auto afterStart=events.size();
+        if (attack) mechanics::Buffs::Trigger({w,events},a.actor,"afterAttack");
         expireOwnerMarks();
         recipes_.Notify({w,events},a.actor,"afterAction",{{"extra",a.payload.value("extraAction",false)},{"skill",a.skill},{"target",a.target}});
         auto completed=a;
@@ -2126,6 +2203,16 @@ public:
         const auto cleanup=events.size();
         mechanics::Buffs::OnExit({w,events},lost.entityId);
         Drain(w,events,cleanup);
+        if (w.mechanics.contains("choices")) {
+            auto& choices=w.mechanics.at("choices");
+            for (auto it=choices.begin();it!=choices.end();)
+                if (it->at("owner")==lost.entityId) it=choices.erase(it); else ++it;
+            if (w.mechanics.contains("requiredChoices")) {
+                auto& queue=w.mechanics.at("requiredChoices");
+                for (auto it=queue.begin();it!=queue.end();)
+                    if (!choices.contains(it->get<std::string>())) it=queue.erase(it); else ++it;
+            }
+        }
         events.push_back({{"type","unitExit"},{"actor",lost.entityId},{"characterId",lost.characterId},
             {"team",lost.team},{"position",lost.position},{"reason",lost.dead?"death":"leave"}});
     }

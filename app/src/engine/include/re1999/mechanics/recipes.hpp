@@ -23,6 +23,7 @@ class Recipes
     std::map<std::int64_t,std::int64_t> ranks_;
     std::string counterPrefix_;
 public:
+    std::function<void(World&,EntityRuntime&,Events&,const Json&)> upgradeHand;
     // The host supplies effective panel stats. Resolve against the actual world, including script trial copies.
     std::function<double(const World&,const EntityRuntime&,const char*)> stat;
     std::function<Json(const World&,const EntityRuntime&)> panelSnapshot;
@@ -193,7 +194,7 @@ public:
         static const std::set<std::string> signals={"allyDebuffApplied","receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","positionChanged","positionsSampled","beforeReceiveHit","sourceHitComplete","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","activeLoss","beforeSelect","choiceConfirmed","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction","afterPayment"};
         static const std::set<std::string> ops={"samplePositions","skipHit","discardSkills","groupLimit","enablePoisonCrit","buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
-            "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","primaryHit","fieldPolicy","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
+            "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","primaryHit","fieldPolicy","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","upgradeHand","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
         for (const auto& row:rows)
         {
             if (row.contains("passive") && !passives.contains(row.at("passive").get<int>())) continue;
@@ -1240,6 +1241,7 @@ public:
                 Json spec=row;
                 spec["owner"]=id;
                 spec["id"]=choiceKey;
+                spec["issuedRound"]=w.battle.round;
                 std::set<std::string> keys;
                 int capacity=0;
                 for (const auto& option:row.at("options")) {
@@ -1250,6 +1252,17 @@ public:
                 }
                 if (!row.at("options").is_array() || !row.at("total").is_number_integer() ||
                     row.at("total")<1 || row.at("total")>capacity) throw std::runtime_error("INVALID_CHOICE");
+                const bool required=row.value("required",false);
+                if (required && (owner.team!="ally" || !Active(owner) || row.value("repeatable",false)))
+                    throw std::runtime_error("INVALID_REQUIRED_CHOICE");
+                if (required || data.contains("requiredChoices")) {
+                    auto& queue=data["requiredChoices"];
+                    if (queue.is_null()) queue=Json::array();
+                    const auto existing=std::find(queue.begin(),queue.end(),choiceKey);
+                    if (existing==queue.end()) {
+                        if (required) queue.push_back(choiceKey);
+                    } else if (!required) throw std::runtime_error("REQUIRED_CHOICE_CONFLICT");
+                }
                 data["choices"][choiceKey]=spec;
             }
             else if (op=="replay") {
@@ -1273,6 +1286,10 @@ public:
                     return true;
                 });
                 if (!removed.empty()) ctx.events.push_back({{"type","handDiscarded"},{"actor",id},{"cards",removed}});
+            }
+            else if (op=="upgradeHand") {
+                if (signal!="beforeSelect" || !upgradeHand) throw std::runtime_error("INVALID_HAND_PHASE");
+                upgradeHand(w,owner,ctx.events,row);
             }
             else if (op=="editHand") {
                 if (signal!="beforeSelect") throw std::runtime_error("INVALID_HAND_PHASE");
@@ -1423,9 +1440,11 @@ public:
                 card.tempCard=row.value("temporary",card.tempCard);
                 if (row.contains("enchant")) card.enchants={row.at("enchant").get<int>()};
                 const int copies=row.value("copies",1);
-                if (copies<1 || copies>64 || w.nextHand.size()+copies>128) throw std::runtime_error("CARD_QUEUE_LIMIT");
-                for (int n=0;n<copies;++n) w.nextHand.push_back(card);
-                ctx.events.push_back({{"type","cardsPrepared"},{"actor",id},{"skill",card.skillId},{"count",copies}});
+                const bool instant=row.value("immediate",false) && data.value("resolvingChoice",false);
+                auto& destination=instant?w.battle.hand:w.nextHand;
+                if (copies<1 || copies>64 || destination.size()+copies>128) throw std::runtime_error("CARD_QUEUE_LIMIT");
+                for (int n=0;n<copies;++n) destination.push_back(card);
+                ctx.events.push_back({{"type",instant?"cardsGranted":"cardsPrepared"},{"actor",id},{"skill",card.skillId},{"count",copies}});
             }
             else for (auto& target:w.battle.entities)
             {
