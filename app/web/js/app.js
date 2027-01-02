@@ -2013,11 +2013,31 @@
     return " · " + bar.title;
   }
 
+  // Package panels are inert text snapshots. Only the owning entity supplies content.
+  function renderEntityPanel(host, panel, round) {
+    host.querySelector(".entity-readout")?.remove();
+    if (!panel || panel.round!==round || typeof panel.title!=="string" || !panel.title) return;
+    const box=document.createElement("section");
+    box.className="entity-readout";
+    box.style.cssText="position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);width:max-content;max-width:185px;background:linear-gradient(115deg,#381923f5,#1b171cf5);border:1px solid #af886a;color:#ffe9ca;padding:6px 10px;box-shadow:0 4px 14px #12081050;font:13px/1.35 serif;pointer-events:none;overflow-wrap:anywhere";
+    for (const [key,size] of [["title",12],["value",18],["detail",12]]) {
+      const text=panel[key];
+      if (typeof text!=="number" && typeof text!=="string") continue;
+      const line=document.createElement("div");
+      line.style.fontSize=size+"px";
+      line.textContent=String(text).slice(0,80);
+      box.append(line);
+    }
+    host.append(box);
+  }
+
   function applyLocalHud(localState) {
     const battle = localState?.battle || {};
     const entities = new Map((battle.entities || []).map((entity) => [entity.entityId, entity]));
     for (const entry of state.hudEntries) {
       const entity = entities.get(entry.entityId);
+      const panel=localState?.mechanics?.packageState?.["entity/"+entry.entityId]?.hudPanel;
+      renderEntityPanel(entry.element,localInFieldEntities(localState).includes(entity)?panel:null,battle.round);
       if (!entity) continue;
       const revived=spineStage?.actors.find(a=>a.key===entry.entityId && a.hitRetired);
       if(revived && !entity.dead && entity.currentHp>0){
@@ -2394,7 +2414,7 @@
     return outcome;
   }
 
-  function playTrack(skill, caster, target, defenders, effects=[], impact=null) {
+  function playTrack(skill, caster, target, defenders, effects=[], impact=null, step=null) {
     // Runtime exports can merge multiple source events sharing a flipbook.
     const rows=skillEffectAssets(skill), events=skill.presentationEvents || [];
     const id=e=>window.BattleProjection.eventId(e);
@@ -2405,7 +2425,7 @@
       if(fx) playSkillEffect({effectAssets:[fx]},caster,fx.trigger,key,epoch,targets,event);
     };
     return window.BattlePresentation.play({
-      skill, caster, target, defenders, impact, stage:spineStage, hud:state.hudEntries,
+      skill, caster, target, defenders, impact, step, stage:spineStage, hud:state.hudEntries,
       skin:Number(characterById(spineStage.actors.find(a=>a.key===caster)?.characterId)?.identity?.skinId)||Math.floor(Number(skill.id)/100), backdrop:dom.backdropImage, layer:dom.battleEffectLayer,
       buff:e=>{
         const character=characterById(spineStage.actors.find(a=>a.key===caster)?.characterId);
@@ -2436,9 +2456,9 @@
     });
   }
 
-  async function playSequence(character,skill,caster,target,defenders,effects=[],followUps=[],canPlay=()=>true,impact=null) {
+  async function playSequence(character,skill,caster,target,defenders,effects=[],followUps=[],canPlay=()=>true,impact=null,step=null) {
     const api=window.BattleProjection;
-    const queue=[{skill,target,defenders,effects,impact}];
+    const queue=[{skill,target,defenders,effects,impact,step}];
     for(const s of api.feedback(character,effects))queue.push({skill:s,target,defenders});
     for(const row of followUps||[]){
       const next=api.resolve(character,row.skill,row.variant,row.timeline);
@@ -2447,7 +2467,7 @@
       queue.push({skill:next,target:key,defenders:new Set(row.targets?.length?row.targets:[key]),effects:row.actEffect});
     }
     for(const row of queue){
-      if(!canPlay()||!await playTrack(row.skill,caster,row.target,row.defenders,row.effects,row.impact))return false;
+      if(!canPlay()||!await playTrack(row.skill,caster,row.target,row.defenders,row.effects,row.impact,row.step))return false;
     }
     return true;
   }
@@ -2616,6 +2636,16 @@
       if (local.skipPresentation || local.generation !== state.local.generation) break;
       const type = String(event?.type || "");
       recordLocalEvent(event);
+      if (type==="unitExit" || type==="positionMove")
+        state.hudEntries.find(h=>h.entityId===event.actor)?.element.querySelector(".entity-readout")?.remove();
+      if (type==="entityPanel") {
+        // A cleared panel stays through the action animation. applyLocalHud reconciles the final snapshot.
+        const snap=previousState?.battle ? previousState : newState;
+        const host=state.hudEntries.find(h=>h.entityId===event.actor)?.element;
+        if (host && event.panel && localInFieldEntities(snap).some(u=>u.entityId===event.actor))
+          renderEntityPanel(host,event.panel,snap.battle.round);
+        continue;
+      }
       if (type === "improvised") {
         if (!local.skipPresentation) {
           artPlayback = await window.ASFD?.playImprovised?.({
@@ -2714,11 +2744,12 @@
         currentCast = {actor:event.actor, skill,
           hitByTimeline:Boolean(skill?.presentationEvents?.some(e=>e.type===8||e.type===28))};
         playedActions.add(`${event.actor}:${event.skill}`);
-        const defenders = new Set(), damageRows=[];
+        const defenders = new Set(), damageRows=[], actionEvents=[event];
         for(let i=eventIndex+1;i<list.length && !["cast","extraCast","hiddenCast","presentation","finished","cancelled"].includes(list[i].type);++i){
           const source=list[i].mark?.source||list[i].source;
           if(!event.actEffect && (!source || source===event.actor))effects.push(list[i]);
           const hit = list[i];
+          actionEvents.push(hit);
           const recipient = hit.recipient || hit.target;
           if (recipient && hit.type==="damage" && (!hit.source || hit.source===event.actor))
             { defenders.add(recipient);damageRows.push(hit); }
@@ -2728,7 +2759,8 @@
         if (target && !defenders.size) defenders.add(target);
         if (skill?.presentationEvents?.length && spineStage && window.BattlePresentation) {
           const completed=await playSequence(character,skill,event.actor,target,defenders,effects,event.followUps,
-            ()=>!local.skipPresentation && local.generation===state.local.generation,ledger.bind(skill,damageRows));
+            ()=>!local.skipPresentation && local.generation===state.local.generation,ledger.bind(skill,damageRows),
+            {events:actionEvents,actEffect:event.actEffect||[]});
           if(!completed)break;
         } else {
           playSkillEffect(skill,event.actor,"cast",target,performance.now(),defenders);
@@ -3559,7 +3591,7 @@
     if (!local.presenting) return;
     local.skipPresentation = true;
     dom.battleEffectLayer?.querySelectorAll("[data-impact]").forEach(el=>el.remove());
-    window.BattlePresentation?.cancel();
+    window.BattlePresentation?.skip();
     window.ASFD?.cancelAll();
     dom.battleEffectLayer?.querySelectorAll(".skill-frame").forEach(el=>el.remove());
     dom.battleEffectLayer?.querySelectorAll(".skill-frame").forEach(el=>el.remove());

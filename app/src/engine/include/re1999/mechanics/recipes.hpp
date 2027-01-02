@@ -20,10 +20,12 @@ class Recipes
     Json shared_=Json::object();
     mutable Json definitions_=Json::object();
     std::map<std::string,std::set<std::int64_t>> allowedSkills_;
+    std::map<std::int64_t,std::int64_t> ranks_;
     std::string counterPrefix_;
 public:
     // The host supplies effective panel stats. Resolve against the actual world, including script trial copies.
     std::function<double(const World&,const EntityRuntime&,const char*)> stat;
+    std::function<Json(const World&,const EntityRuntime&)> panelSnapshot;
     static bool ValidBasis(const std::string& key)
     {
         static const std::set<std::string> keys={"attack","defense","mdefense","targetAttack","targetDefense","targetMdefense",
@@ -75,7 +77,10 @@ public:
     {
         if (c.definition.contains("program")) programs_["unit/"+c.id]=c.definition.at("program");
         for (const auto& skill:c.skills)
+        {
+            ranks_[skill.id]=skill.rank;
             if (skill.raw.contains("effect")) allowedSkills_[c.id].insert(skill.id);
+        }
     }
 
     void RequireFeature(const std::string& owner,const std::string& key)
@@ -185,9 +190,9 @@ public:
 
     void Bind(const std::string& key,const Json& rows,const Passives& passives)
     {
-        static const std::set<std::string> signals={"allyDebuffApplied","receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
+        static const std::set<std::string> signals={"allyDebuffApplied","receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","sourceHitComplete","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","activeLoss","beforeSelect","choiceConfirmed","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction","afterPayment"};
-        static const std::set<std::string> ops={"enablePoisonCrit","buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
+        static const std::set<std::string> ops={"discardSkills","groupLimit","enablePoisonCrit","buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
             "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","primaryHit","fieldPolicy","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
         for (const auto& row:rows)
         {
@@ -242,8 +247,10 @@ public:
             }
             if (op=="tag" && (!row.at("tag").is_string() || row.at("on")!="beforeAction")) throw std::runtime_error("INVALID_TAG");
             if (op=="temporary") {
-                if ((row.at("on")!="ammoStart" && row.at("on")!="beforeAction" && row.at("on")!="cast") || !row.at("modifiers").is_object())
+                if ((row.at("on")!="ammoStart" && row.at("on")!="beforeAction" && row.at("on")!="cast" && row.at("on")!="beforeHit") || !row.at("modifiers").is_object())
                     throw std::runtime_error("INVALID_TEMPORARY");
+                if (row.contains("entityId") && (!row.at("entityId").is_string() || row.at("entityId")==""))
+                    throw std::runtime_error("INVALID_TEMPORARY_ENTITY");
                 for (const auto& v:row.at("modifiers")) if (!v.is_number()) throw std::runtime_error("INVALID_MODIFIER");
             }
             if (op=="move" && (row.value("target","self")=="team" || row.value("target","self")=="enemies" || !row.at("position").is_number_integer() || row.at("position")<1 || row.at("position")>5))
@@ -322,6 +329,15 @@ public:
                     (dir!="deposit" && dir!="withdraw") || row.at("amount").get<int>()<1 || row.at("cap").get<int>()<1)
                     throw std::runtime_error("INVALID_TRANSFER");
             }
+            if (op=="discardSkills") {
+                const auto& ids=row.at("skills");
+                if (row.at("on")!="cast" || !ids.is_array() || ids.empty() || ids.size()>64)
+                    throw std::runtime_error("INVALID_DISCARD_SKILLS");
+                for (const auto& skill:ids) if (!skill.is_number_integer() || skill<=0)
+                    throw std::runtime_error("INVALID_DISCARD_ID");
+            }
+            if (op=="groupLimit" && (row.at("on")!="cast" || !row.at("count").is_number_integer() ||
+                row.at("count")<1 || row.at("count")>64)) throw std::runtime_error("INVALID_GROUP_LIMIT");
             if (op=="segment") {
                 if ((row.contains("finishAll") && !row.at("finishAll").is_boolean()) ||
                     (row.contains("bounceCount") && (!row.value("finishAll",false) || !row.at("bounceCount").is_number_integer() ||
@@ -835,6 +851,7 @@ public:
             }
             if (!actions.empty()) {
                 Recipes batch;
+
                 batch.stat=stat;
                 batch.Definitions(definitions_);
                 batch.counterPrefix_="buff/"+instance+"/";
@@ -1241,6 +1258,16 @@ public:
                     --left;
                 }
             }
+            else if (op=="discardSkills") {
+                const auto& ids=row.at("skills");
+                Json removed=Json::array();
+                std::erase_if(w.battle.hand,[&](const auto& card){
+                    if (card.uid!=id || std::find(ids.begin(),ids.end(),card.skillId)==ids.end()) return false;
+                    removed.push_back({{"skill",card.skillId},{"rank",ranks_.at(card.skillId)}});
+                    return true;
+                });
+                if (!removed.empty()) ctx.events.push_back({{"type","handDiscarded"},{"actor",id},{"cards",removed}});
+            }
             else if (op=="editHand") {
                 if (signal!="beforeSelect") throw std::runtime_error("INVALID_HAND_PHASE");
                 int left=row.value("count",1);
@@ -1299,6 +1326,7 @@ public:
                 data["eye"]=after;
                 ctx.events.push_back({{"type","resourceChanged"},{"actor",id},{"resource","eye"},{"before",before},{"after",after}});
             }
+            else if (op=="groupLimit") data["groupLimits"][id]=row.at("count");
             else if (op=="segment") {
                 auto& list=data["segments"][id];
                 if (list.size()>=32) throw std::runtime_error("SEGMENT_LIMIT");
@@ -1349,7 +1377,7 @@ public:
                 if (value>0 && spec.at("poolCap")>0) Shields::Shared(ctx,grant,owner,spec,value);
             }
             else if (op=="bank") data["bankLimit"][id]=row.at("cap");
-            else if (op=="gain") Moxie::Gain(w,owner,row.at("limit").get<int>());
+            else if (op=="gain") Moxie::Award(w,owner,row.at("limit").get<int>(),1,ctx.events,"rule");
             else if (op=="restore") Moxie::Restore(ctx,owner,row.at("limit").get<int>());
             else if (op=="refill") data["charges"][id][key]=row.at("amount");
             else if (op=="copy" || op=="create")
@@ -1427,7 +1455,9 @@ public:
                     continue;
                 }
                 if (op=="temporary") {
-                    auto& mods=data["actionAttributes"][to];
+                    if (row.contains("entityId") && row.at("entityId")!=to) continue;
+                    if (signal=="beforeHit" && to!=action.actor && to!=action.target) continue;
+                    auto& mods=data[signal=="beforeHit"?"hitAttributes":"actionAttributes"][to];
                     if (mods.is_null()) mods=Json::object();
                     for (const auto& [attribute,val]:row.at("modifiers").items()) mods[attribute]=mods.value(attribute,0.0)+val.get<double>();
                 }
@@ -1631,6 +1661,7 @@ private:
                         context[keyName]=action.payload.at(keyName);
                 for (const auto* attackField:{"attackPhase","attackPrimary","phaseIndex","hitIndex","attackTargets","hitCount","segmentId"})
                     if (action.payload.contains(attackField)) context[attackField]=action.payload.at(attackField);
+                if (signal=="afterAction") context["removedCards"]=action.payload.value("removedCards",Json::array());
                 context["replayed"]=action.payload.value("replayed",false);
                 if (signal=="choiceConfirmed") context["choice"]=action.payload.at("choice");
                 if (signal=="activeLoss") context["loss"]=action.payload.at("loss");
@@ -1670,7 +1701,7 @@ private:
                 if (damage) context["damage"]={{"amount",damage->amount},{"lost",damage->hpLoss},{"absorbed",damage->absorbed},
                     {"critical",damage->critical},{"kind",damage->kind},{"category",damage->category}};
                 for (const auto& u:w.battle.entities)
-                    context["units"].push_back({{"id",u.entityId},{"team",u.team},{"position",u.position},{"active",Active(u)},
+                    context["units"].push_back({{"panel",panelSnapshot?panelSnapshot(w,u):Json::object()},{"id",u.entityId},{"team",u.team},{"position",u.position},{"active",Active(u)},
                         {"variants",data.contains("portraySkills") && data.at("portraySkills").contains(u.characterId)?
                             data.at("portraySkills").at(u.characterId).value("variants",Json::object()):Json::object()},
                         {"career",u.career},{"rituals",data.contains("ritualIds")?data.at("ritualIds").value(u.entityId,Json::array()):Json::array()},
@@ -1736,6 +1767,7 @@ private:
                          !allowedSkills_.at(owner.characterId).contains(row.at(ref).get<std::int64_t>())))
                         throw std::runtime_error("UNKNOWN_PACKAGE_SKILL");
                 }
+                for (const auto& row:rows) if (row.at("op")=="discardSkills") { batch.ranks_=ranks_; break; }
                 batch.stat=stat;
                 batch.Definitions(definitions_);
                 batch.Bind(owner.characterId,rows,{});
@@ -1756,6 +1788,13 @@ private:
                 ctx.events.push_back(payment);
             }
             if (invoke) {
+                if (!shared) {
+                    const auto& stored=data["packageState"][key];
+                    const Json oldPanel=stored.contains("hudPanel")?stored.at("hudPanel"):Json(nullptr);
+                    const Json panel=state.contains("hudPanel")?state.at("hudPanel"):Json(nullptr);
+                    if (panel!=oldPanel)
+                        ctx.events.push_back({{"type","entityPanel"},{"actor",owner.entityId},{"panel",panel}});
+                }
                 data["packageState"][key]=std::move(state);
                 ctx.events.push_back({{"type","packageCall"},{"key",key},{"method",method},{"signal",signal}});
             }

@@ -25,6 +25,7 @@ struct Draft
     int tuningPower = -1;
     std::vector<bool> locked;
     Json previewHand = Json::array();
+    std::vector<Json> selectionEvents;
 };
 
 struct World

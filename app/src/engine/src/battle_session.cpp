@@ -493,6 +493,7 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
     {
         auto draft = BuildDraft(world, rules, *operations);
         Require(draft.canSubmit, "AP_REMAINING");
+        events.insert(events.end(),draft.selectionEvents.begin(),draft.selectionEvents.end());
         frame.allies = std::move(draft.actions);
         if (world.mechanics.contains("extraSelection"))
             for (auto& a:frame.allies) a.payload["origin"]="extraSelection";

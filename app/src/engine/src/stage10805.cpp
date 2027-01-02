@@ -440,10 +440,10 @@ class StageRules final : public LocalRulesBase
             });
         }
     }
-    void Gain(World& w,EntityRuntime& u) const
+    void Gain(World& w,EntityRuntime& u,Events& events,const char* reason="merge") const
     {
         const auto policy=Policy(w,u);
-        for (int i=0;i<=policy.bonus;++i) mechanics::Moxie::Gain(w,u,policy.limit);
+        mechanics::Moxie::Award(w,u,policy.limit,1+policy.bonus,events,reason);
     }
 
 public:
@@ -462,6 +462,14 @@ public:
                     throw std::runtime_error("UNKNOWN_STAGE_MODULE_"+key);
             }
         }
+        recipes_.panelSnapshot=[this](const World& world,const EntityRuntime& unit) {
+            const auto effects=Effects(world,unit.entityId);
+            Json base=Json::object();
+            for (const auto& [key,value]:units_.at(unit.characterId).stats.items())
+                if (value.is_number()) base[key]=value;
+            return Json{{"base",base},{"modifiers",effects.values},{"independent",effects.independent},
+                        {"hp",Hp(world,unit)}};
+        };
         recipes_.stat=[this](const World& world,const EntityRuntime& unit,const char* key) {
             const auto& panel=units_.at(unit.characterId).stats;
             const auto mods=Effects(world,unit.entityId);
@@ -1258,7 +1266,9 @@ public:
         std::vector<std::string> owners;
         CombineAdjacentCards(b.hand, Cards(), &owners);
         tuning::Gain(data.at("tuning"),0,0,static_cast<int>(owners.size()));
-        for (const auto& id : owners) Gain(w,Unit(w, id));
+        const auto mergeStart=events.size();
+        for (const auto& id : owners) Gain(w,Unit(w,id),events);
+        Drain(w,events,mergeStart);
         mechanics::RefreshSources(w,events,passive_);
         w.mechanics.erase("openingReplay");
         Modules::Deal(w,[&](const CardState& card) {
@@ -1362,7 +1372,9 @@ public:
         else throw std::runtime_error("UNKNOWN_TUNING_EFFECT");
         std::vector<std::string> owners;
         CombineAdjacentCards(b.hand,Cards(),&owners);
-        for (const auto& owner:owners) Gain(w,Unit(w,owner));
+        const auto mergeStart=events.size();
+        for (const auto& owner:owners) Gain(w,Unit(w,owner),events);
+        Drain(w,events,mergeStart);
         tuning::Gain(t,0,0,static_cast<int>(owners.size()));
         events.push_back({{"type","tuning"},{"skill",id},{"power",t.at("power")}});
     }
@@ -1391,7 +1403,8 @@ public:
         }
         std::vector<std::string> owners;
         auto draft = PlanCards(w, ops, Cards(), &owners);
-        for (const auto& id : owners) Gain(w,Unit(w, id));
+        for (const auto& id : owners) Gain(w,Unit(w,id),draft.selectionEvents);
+        Drain(w,draft.selectionEvents,0);
         draft.canSubmit = draft.remaining == 0 || w.battle.hand.empty();
         std::map<std::string,int> reserved;
         World projection;
@@ -1654,7 +1667,9 @@ public:
             const auto primary=std::find(choices.begin(),choices.end(),a.target)!=choices.end()?a.target:choices[Pick(w,choices.size())];
             targets={primary};
             std::erase(choices,primary);
-            const auto limit=dual?policy.value("count",size_t{2}):size_t{1};
+            auto limit=dual?policy.value("count",size_t{2}):size_t{1};
+            if (dual && !shared && data.contains("groupLimits"))
+                limit=data.at("groupLimits").value(a.actor,limit);
             while (targets.size()<limit && !choices.empty()) {
                 const auto next=choices[Pick(w,choices.size())];
                 targets.push_back(next);
@@ -1668,7 +1683,7 @@ public:
             recipes_.AmmoEffects(shot,"ammoStart",{w,events},actor,a);
             recipes_.Run("ammoStart",{w,events},actor,a);
         }
-        const auto out=team ? *team : Effects(w,a.actor);
+        const auto attackPanel=team ? *team : Effects(w,a.actor);
         const auto skill = static_cast<int>(a.skill);
         const auto castIndex=events.size();
         events.push_back({{"type","cast"},{"actor",a.actor},{"skill",skill}});
@@ -1693,6 +1708,13 @@ public:
                     targets[index]=legal[Pick(w,legal.size())];
             }
             const auto& target=targets[index];
+            const auto& dodgeMarks=data.at("timed");
+            if (!a.ultimate && std::any_of(dodgeMarks.begin(),dodgeMarks.end(),[&](const Json& mark){
+                    return mark.at("target")==target && mechanics::Status::Has(mark,"evade_non_ritual");
+                })) {
+                events.push_back({{"type","evaded"},{"actor",a.actor},{"target",target},{"skill",skill}});
+                continue;
+            }
             if (std::find(contacted.begin(),contacted.end(),target)==contacted.end()) contacted.push_back(target);
             auto& victim = Unit(w, target);
             auto strike=a;
@@ -1703,12 +1725,19 @@ public:
             strike.payload["hitIndex"]=++hitCount;
             if (const auto* card=Cards().Find(static_cast<int>(a.skill))) strike.payload["rank"]=card->skillLevel;
             strike.payload["targetCount"]=finishing?targets.size()-primaryCount:primaryCount;
+            auto out=attackPanel;
             strike.payload["hitFamily"]=mental?2:1;
             data.erase("hitPower");
             data.erase("primaryHit");
             if (!shared) recipes_.Run("beforeHit",{w,events},actor,strike,out.Stat(atk,"attack"));
             const auto& def=units_.at(victim.characterId).stats;
-            const auto in=Effects(w,target);
+            auto in=Effects(w,target);
+            if (data.contains("hitAttributes")) {
+                const auto& values=data.at("hitAttributes");
+                if (values.contains(a.actor)) out.Add(values.at(a.actor));
+                if (values.contains(target)) in.Add(values.at(target));
+                data.erase("hitAttributes");
+            }
             const bool advantage=!shared && Attributes::Advantage(actor.career,victim.career);
             const auto criticalPanel=CriticalStats::Panel(atk,out,TeamCrit(w,actor))
                 .Against(def,in,shared?0:Modules::ActionCrit(data,a));
@@ -1854,8 +1883,28 @@ public:
             events.at(castIndex)["attackPrimary"]=contacted.front();
             events.at(castIndex)["attackTargets"]=contacted;
             events.at(castIndex)["hitCount"]=hitCount;
+            // Snapshot listeners before callbacks can mutate the mark list. One delivery per source and target.
+            std::vector<std::pair<std::string,std::string>> listeners;
+            for (const auto& target:contacted) {
+                std::set<std::string> seen;
+                for (const auto& mark:data.at("timed")) {
+                    const auto source=mark.value("source","");
+                    if (mark.value("target","")==target && !source.empty() && seen.insert(source).second)
+                        listeners.emplace_back(source,target);
+                }
+            }
+            for (const auto& [source,target]:listeners) {
+                auto it=std::find_if(w.battle.entities.begin(),w.battle.entities.end(),
+                    [&](const auto& unit){return unit.entityId==source;});
+                if (it==w.battle.entities.end() || !Active(*it)) continue;
+                auto attack=a;
+                attack.target=target;
+                attack.payload["attackTargets"]=contacted;
+                attack.payload["hitCount"]=hitCount;
+                recipes_.Run("sourceHitComplete",{w,events},*it,attack,recipes_.stat(w,*it,"attack"));
+            }
         }
-        if (!targets.empty() && !shared)
+        if (!contacted.empty() && !shared)
         {
             if (std::any_of(events.begin()+castIndex,events.end(),[](const Json& event){
                 return event.value("type","")=="damage" && event.value("critical",false);
@@ -1878,9 +1927,20 @@ public:
         if (specialCard) a.ultimate=true;
         struct ScopedAction {
             Json& state;
-            ~ScopedAction() { state.erase("segments"); state.erase("hitBasis"); state.erase("actionAttributes"); state.erase("actionTags"); state.erase("additionalScale"); state.erase("hitScale"); }
+            ~ScopedAction() { state.erase("groupLimits"); state.erase("segments"); state.erase("hitBasis"); state.erase("actionAttributes"); state.erase("actionTags"); state.erase("additionalScale"); state.erase("hitScale"); }
         } cleanup{w.mechanics};
         const auto signalStart=events.size();
+        const auto lastInstance=w.mechanics.value("nextBuffInstance",std::int64_t{0});
+        const auto expireOwnerMarks=[&]{
+            auto& timed=w.mechanics.at("timed");
+            for (auto it=timed.begin();it!=timed.end();) {
+                if (it->at("target")==a.actor && it->value("instance",std::int64_t{0})<=lastInstance &&
+                    mechanics::Status::Has(*it,"expire_after_action")) {
+                    events.push_back({{"type","expired"},{"mark",*it}});
+                    it=timed.erase(it);
+                } else ++it;
+            }
+        };
         w.mechanics.erase("healRoll");
         auto& actor = Unit(w, a.actor);
         if (units_.at(actor.characterId).basicOnly)
@@ -1893,6 +1953,7 @@ public:
             auto basic=a;
             if (std::find(legal.begin(),legal.end(),a.target)==legal.end()) basic.target=legal[Pick(w,legal.size())];
             Attack(w,basic,events,1.0);
+            expireOwnerMarks();
             recipes_.Notify({w,events},a.actor,"afterAction",{{"skill",a.skill},{"target",basic.target},{"extra",a.payload.value("extraAction",false)}});
             return true;
         }
@@ -1933,7 +1994,7 @@ public:
             events.push_back({{"type","resourceChanged"},{"actor",a.actor},{"resource","gauge"},{"before",before},{"after",actor.exPoint},{"reason","ritual"},{"skill",a.skill},{"spent",before-actor.exPoint},{"extra",a.payload.value("extraAction",false)}});
         }
         else if (!a.ultimate && !a.payload.value("extraAction",false) &&
-                 !a.payload.value("replayed",false) && (!a.played || !HasEnchant(*a.played,enum_value::kEnchantLorenz))) Gain(w,actor);
+                 !a.payload.value("replayed",false) && (!a.played || !HasEnchant(*a.played,enum_value::kEnchantLorenz))) Gain(w,actor,events,"play");
         mechanics::Buffs::Trigger({w,events},a.actor,"cast");
         // Resolve only this phase's losses. Drain still owns the original cast
         // events and listener responses, so no notification is delivered twice.
@@ -1968,9 +2029,14 @@ public:
         if (support.target!=Support::None) ApplySupport(w,events,a,units_.at(actor.characterId).stats,support,roll);
         Drain(w,events,signalStart,&a);
         const auto afterStart=events.size();
+        expireOwnerMarks();
         recipes_.Notify({w,events},a.actor,"afterAction",{{"extra",a.payload.value("extraAction",false)},{"skill",a.skill},{"target",a.target}});
         auto completed=a;
         completed.payload.erase("placedCircle");
+        completed.payload["removedCards"]=Json::array();
+        for (auto i=signalStart;i<afterStart;++i)
+            if (events[i].value("type","")=="handDiscarded" && events[i].at("actor")==a.actor)
+                for (const auto& card:events[i].at("cards")) completed.payload["removedCards"].push_back(card);
         for (auto i=signalStart;i<afterStart;++i)
             if (events[i].value("type","")=="field" && events[i].contains("field") && events[i].at("field").value("source","")==a.actor)
                 completed.payload["placedCircle"]=events[i].at("field").value("id",0);

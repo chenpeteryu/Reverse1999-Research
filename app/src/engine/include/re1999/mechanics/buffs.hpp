@@ -355,6 +355,7 @@ struct Buffs
                 if (renew && row.value("renewSnapshot",false)) {
                     (*it)["modifiers"]=row.at("modifiers");
                     (*it)["source"]=action.actor;
+                    (*it)["targetMaxHpAtApply"]=target.maxHp;
                 }
                 Layers(ctx,*it,std::min(before,limit)+std::min(amount,std::max(0,limit-before)));
                 if (renew) ctx.events.push_back({{"type","refreshed"},{"mark",*it},{"applier",action.actor},{"appliedSkill",action.skill}});
@@ -381,6 +382,7 @@ struct Buffs
         for (const auto* key:{"receivedHealSteps","removeOnSourceExit","removeOnHolderExit","lethalGuard","layerPolicy","definitionId","params","refreshDuration","iconId","description","snapshotAttack","buffRate","tags","poison","clock","timers","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
             if (row.contains(key)) marks.back()[key]=row.at(key);
         Status::Describe(marks.back());
+        marks.back()["targetMaxHpAtApply"]=target.maxHp;
         marks.back()["sourceSkill"]=action.skill;
         ctx.events.push_back({{"type","status"},{"mark",marks.back()}});
     }

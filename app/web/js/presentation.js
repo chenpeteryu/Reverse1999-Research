@@ -8,6 +8,67 @@
     return () => { if (adapters.get(type) === handler) adapters.delete(type); };
   }
 
+  const operations=new Set();
+  function registerOperation(adapter) {
+    for (const name of ["prepare","mount","schedule","finish"])
+      if (typeof adapter?.[name]!=="function") throw new TypeError("operation "+name);
+    operations.add(adapter);
+    return ()=>operations.delete(adapter);
+  }
+  // Child clips run outside the parent timeline. No simulation commands are exposed.
+  function beginOperation(ctx,event) {
+    if (!ctx.step || !operations.size) return null;
+    for (const adapter of operations) {
+      const controller=new AbortController();
+      const signal=controller.signal;
+      const info={skill:ctx.skill,caster:ctx.caster,track:{...event,startMs:0},signal};
+      let view,root,closed=false,skipping=false,resolve;
+      const done=new Promise(r=>{resolve=r;});
+      const children=[];
+      function abort(skip=false) {
+        if(signal.aborted)return;
+        skipping=skip;
+        try {if(skip && !closed)view?.skip?.();}catch(e){console.warn(e);}
+        controller.abort();
+        try {view?.abort?.();}catch(e){console.warn(e);}
+        root?.remove();
+        resolve();
+      }
+      try {
+        const step=adapter.prepare(structuredClone(ctx.step),info);
+        const items=step?.actEffect?.filter(item=>item.effectType===Number(event.params?.[0]));
+        if (!items?.length || !step.events?.length) continue;
+        root=document.createElement("div");
+        root.style.cssText="position:absolute;inset:0;visibility:visible;pointer-events:none;z-index:25";
+        ctx.layer.append(root);
+        const host={
+          auto:()=>!!adapter.auto?.(info),
+          draw:(...args)=>adapter.draw?.(...args,info),
+          accept(item) {
+            if (closed || signal.aborted || item.index!==children.length+1 ||
+                item.effect!==items[children.length]) return false;
+            let job;
+            try {job=skipping ? true : adapter.schedule(item,info);}
+            catch(e){console.warn(e);return false;}
+            if (!job) return false;
+            children.push(Promise.resolve(job.done??job).catch(e=>console.warn(e)));
+            return true;
+          },
+          finish(result) {
+            if(closed || signal.aborted || children.length!==items.length)return;
+            closed=true;
+            Promise.all(children).then(async()=>{
+              if(!signal.aborted && !skipping)await adapter.finish(result,info);
+            }).catch(e=>console.warn(e)).finally(()=>{root.remove();resolve();});
+          }
+        };
+        view=adapter.mount(root,info.track,step,host);
+        if(!view?.abort || !view?.skip)throw new Error("Invalid operation handle");
+        return {done,abort};
+      } catch(e){abort();console.warn("Operation fallback",e);}
+    }
+    return null;
+  }
   function play(ctx) {
     active?.stop();
     const { skill, caster, target, defenders, stage, hud, backdrop, layer } = ctx;
@@ -21,7 +82,7 @@
     const opponent=key=>Boolean(team && field.get(key)?.team && !sameTeam(key));
     const hasCamera = tracks.some(e => e.type === 30 && window.BattleProjection?.has?.(e));
     const owner = actors.find(a => a.key === caster);
-    let start;
+    let start,operation;
     const pending=[];
     const prepared = new Map();
     for (const event of tracks) {
@@ -245,9 +306,10 @@
     function release(handler) {
       try { handler?.exit?.(); } catch (err) { console.warn(err); }
     }
-    function stop(completed=false) {
+    function stop(completed=false,skip=false) {
       if (stopped) return;
       stopped = true;
+      operation?.abort(skip);
       cancelAnimationFrame(frame);
       for (const handler of running.values()) release(handler);
       for (const a of actors) {
@@ -279,6 +341,16 @@
         }
         while (index < tracks.length && tracks[index].startMs <= ms) {
           const event = tracks[index++];
+          if (event.type===54 && (operation=beginOperation(ctx,event))) {
+            const paused=performance.now();
+            operation.done.then(()=>{
+              if(stopped)return;
+              operation=null;
+              start+=performance.now()-paused;
+              frame=requestAnimationFrame(tick);
+            });
+            return;
+          }
           const handler = enter(event,ms);
           if (ms >= event.startMs+event.durationMs) release(handler);
           else running.set(event,handler);
@@ -303,5 +375,5 @@
     if (pending.length) Promise.all(pending).then(begin); else begin();
     return done;
   }
-  window.BattlePresentation = {play,register,cancel:() => active?.stop(),playing:() => !!active};
+  window.BattlePresentation = {play,register,registerOperation,skip:()=>active?.stop(false,true),cancel:() => active?.stop(),playing:() => !!active};
 })();

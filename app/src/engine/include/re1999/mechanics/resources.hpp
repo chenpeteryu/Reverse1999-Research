@@ -120,6 +120,17 @@ struct Moxie
         return u;
     }
     static bool Blocked(const World& w,const EntityRuntime& unit);
+    static void Award(World& w,EntityRuntime& u,int limit,int amount,Events& events,const char* reason)
+    {
+        auto& receiver=Receiver(w,u);
+        if (Blocked(w,u) || Blocked(w,receiver) || (w.mechanics.contains("alternateGauge") &&
+            w.mechanics.at("alternateGauge").contains(receiver.entityId))) return;
+        const auto before=receiver.exPoint;
+        for (int i=0;i<amount;++i) Gain(w,u,limit);
+        events.push_back({{"type","resourceChanged"},{"actor",receiver.entityId},{"source",u.entityId},
+            {"resource","gauge"},{"reason",reason},{"before",before},{"after",receiver.exPoint},
+            {"delta",receiver.exPoint-before},{"overflow",amount-(receiver.exPoint-before)}});
+    }
     static void Gain(World& w,EntityRuntime& u,int limit)
     {
         if (Blocked(w,u)) return;
