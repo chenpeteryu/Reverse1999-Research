@@ -325,7 +325,8 @@ public:
             if (op=="invoke" && (!packages::ValidKey(row.at("method").get<std::string>()) ||
                 (row.contains("module") && !row.at("module").get<std::string>().starts_with("ext_"))))
                 throw std::runtime_error("INVALID_CALL");
-            if (op=="extraSelection" && ((row.at("on")!="afterAction" && row.at("on")!="choiceConfirmed") || !row.at("ap").is_number_integer() ||
+            if (op=="extraSelection" && row.value("fullTurn",false) && row.at("on")!="choiceConfirmed") throw std::runtime_error("INVALID_FULL_TURN");
+            if (op=="extraSelection" && !row.value("fullTurn",false) && ((row.at("on")!="afterAction" && row.at("on")!="choiceConfirmed") || !row.at("ap").is_number_integer() ||
                 row.at("ap")<1 || row.at("ap")>16)) throw std::runtime_error("INVALID_EXTRA_SELECTION");
             if (row.value("project",false) && (op!="grant" || !row.contains("buff") || !row.contains("skill") ||
                 row.at("on")!="cast" || row.contains("when") || row.contains("perRound") || row.contains("spend") ||
@@ -1304,6 +1305,7 @@ public:
                 ctx.events.push_back({{"type","actionQueued"},{"actor",id},{"skill",skill},{"extra",true}});
             }
             else if (op=="choice") {
+                if (row.value("layout","")=="turnButton" && data.contains("extraSelection")) continue;
                 const auto choiceKey=id+"/"+row.at("key").get<std::string>();
                 Json spec=row;
                 spec["owner"]=id;

@@ -64,6 +64,8 @@ struct Frame
         std::vector<CardState> hand;
         std::int64_t ap;
         Json tuning;
+        Json scoped=Json::object();
+        unsigned inserted=0;
     };
     std::optional<SavedSelection> suspended;
     std::vector<Action> deferredReactions;
@@ -118,6 +120,7 @@ struct Rules
     virtual void InitializeBattle(World&, Events&) const {}
     virtual void Reinforcements(World&, Events&) const;
     virtual void Begin(World&, Events&) const = 0;
+    virtual void ResumeHand(World&,Events&) const {}
     virtual void BeforeAction(World&,const Action&,Events&) const {}
     virtual void Depart(World&,EntityRuntime&,Events&) const {}
     virtual void Killed(World&,const std::string&,const std::string&,std::int64_t,Events&) const {}

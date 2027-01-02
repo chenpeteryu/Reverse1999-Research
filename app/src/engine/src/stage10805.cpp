@@ -402,7 +402,8 @@ class StageRules final : public LocalRulesBase
             auto legal=Targets(w,note);
             if (legal.empty()) break;
             note.target=legal[Pick(w,legal.size())];
-            Attack(w,note,events,roll,&panel,&average);
+            bool ignoredCritical=false;
+            Attack(w,note,events,roll,ignoredCritical,&panel,&average);
         }
     }
 
@@ -881,7 +882,7 @@ public:
                 }
                 Deal(w,events,strike,hit,"genesis","periodic",crit,false,false);
             }
-            if (trigger.empty() && !poison.at("locked").get<bool>()) mechanics::Buffs::Adjust({w,events},instance,-1);
+            if (trigger.empty() && !w.mechanics.value("extraSelection",Json::object()).value("fullTurn",false) && !poison.at("locked").get<bool>()) mechanics::Buffs::Adjust({w,events},instance,-1);
         }
     }
 
@@ -1203,6 +1204,7 @@ public:
             FieldTick(w,events,data.at("circle"));
         }
         mechanics::StartTeam(w,events,passive_);
+        const bool full=data.value("extraSelection",Json::object()).value("fullTurn",false);
         const auto existing=data.value("nextBuffInstance",0LL);
         // Let the last live turn reach the callback before its duration expires.
         for (const auto& u:b.entities) if (Active(u)) recipes_.Notify({w,events},u.entityId,"roundStart");
@@ -1248,7 +1250,7 @@ public:
                 Heal(w,events,mark.at("source").get<std::string>(),patient,
                     static_cast<double>(patient.maxHp)*mark.at("roundHeal").get<double>(),1,false,true);
             }
-            if (mark.value("clock","round")!="round") { keep.push_back(mark); continue; }
+            if (full || mark.value("clock","round")!="round") { keep.push_back(mark); continue; }
             const int left=mark.at("left").get<int>();
             if (mechanics::Buffs::Permanent(mark)) { keep.push_back(mark); continue; }
             mark["left"]=std::max(0,left-1);
@@ -1300,7 +1302,7 @@ public:
             const auto& profile=units_.at(u.characterId);
             return !Active(u) || (profile.Ritual(c.skillId) && (profile.automatic.contains(c.skillId) || !profile.CanDeal(c.skillId,u.exPoint)));
         });
-        const auto cap = static_cast<std::size_t>(b.round == 1 ? front * 2 : HandLimit(front, reserve));
+        const auto cap = static_cast<std::size_t>(b.round == 1 && !full ? front * 2 : HandLimit(front, reserve));
         const auto exempt=[&](const CardState& card) {
             return card.ignoreHandLimit || units_.at(Unit(w,card.uid).characterId).exempt.contains(card.skillId);
         };
@@ -1323,7 +1325,7 @@ public:
             events.push_back({{"type","cardCreated"},{"actor",copy.uid},{"skill",copy.skillId}});
         }
         w.nextHand.clear();
-        if (b.round == 1 && front > 1)
+        if (!full && b.round == 1 && front > 1)
         {
             for (std::size_t i=0; i<pool.size();)
             {
@@ -1334,7 +1336,7 @@ public:
                 i=end;
             }
         }
-        while (used() < cap) b.hand.push_back(pool[Pick(w, pool.size())]);
+        while (!pool.empty() && used() < cap) b.hand.push_back(pool[Pick(w, pool.size())]);
         std::vector<std::string> owners;
         CombineAdjacentCards(b.hand, Cards(), &owners);
         tuning::Gain(data.at("tuning"),0,0,static_cast<int>(owners.size()));
@@ -1424,25 +1426,27 @@ public:
                 const int tail=req.value("tailSkill",0);
                 if (tail && (!profile.actionSkills.contains(tail) || !rates_.contains(tail))) throw std::runtime_error("INVALID_TAIL_SKILL");
                 req["tailUltimate"]=profile.Ritual(tail);
-                if (!req.value("inheritHand",true)) w.battle.hand.clear();
-                for (int skill:req.value("cards",std::vector<int>{})) {
-                    if (!profile.actionSkills.contains(skill) || !Cards().Find(skill) || w.battle.hand.size()>=128)
-                        throw std::runtime_error("INVALID_TURN_CARD");
-                    CardState card;
-                    card.uid=owner.entityId;
-                    card.skillId=skill;
-                    w.battle.hand.push_back(card);
+                if (!req.value("fullTurn",false)) {
+                    if (!req.value("inheritHand",true)) w.battle.hand.clear();
+                    for (int skill:req.value("cards",std::vector<int>{})) {
+                        if (!profile.actionSkills.contains(skill) || !Cards().Find(skill) || w.battle.hand.size()>=128)
+                            throw std::runtime_error("INVALID_TURN_CARD");
+                        CardState card;
+                        card.uid=owner.entityId;
+                        card.skillId=skill;
+                        w.battle.hand.push_back(card);
+                    }
+                    const auto actors=req.value("actors",std::set<std::string>{});
+                    const auto skills=req.value("skills",std::set<int>{});
+                    std::erase_if(w.battle.hand,[&](const auto& card) {
+                        return (!actors.empty() && !actors.contains(card.uid)) ||
+                            (!skills.empty() && !skills.contains(static_cast<int>(card.skillId))) ||
+                            !Active(Unit(w,card.uid));
+                    });
+                    if (w.battle.hand.empty() || std::none_of(w.battle.hand.begin(),w.battle.hand.end(),[&](const auto& card){
+                        return !card.unnamedLocked && !Controlled(w,{card.uid,card.skillId,"",units_.at(Unit(w,card.uid).characterId).Ritual(card.skillId)});
+                    })) throw std::runtime_error("NO_TURN_CARDS");
                 }
-                const auto actors=req.value("actors",std::set<std::string>{});
-                const auto skills=req.value("skills",std::set<int>{});
-                std::erase_if(w.battle.hand,[&](const auto& card) {
-                    return (!actors.empty() && !actors.contains(card.uid)) ||
-                        (!skills.empty() && !skills.contains(static_cast<int>(card.skillId))) ||
-                        !Active(Unit(w,card.uid));
-                });
-                if (w.battle.hand.empty() || std::none_of(w.battle.hand.begin(),w.battle.hand.end(),[&](const auto& card){
-                    return !card.unnamedLocked && !Controlled(w,{card.uid,card.skillId,"",units_.at(Unit(w,card.uid).characterId).Ritual(card.skillId)});
-                })) throw std::runtime_error("NO_TURN_CARDS");
             }
             SyncGauge(w);
             for (const auto& event:events) if (event.value("type","")=="packageError" ||
@@ -1768,7 +1772,7 @@ public:
         recipes_.Run("receivedDamage",{w,events},target,observed,0,0,0,{},"",&result);
     }
 
-    void Attack(World& w, const Action& a, Events& events, double roll, const Json* shared=nullptr, const Attributes* team=nullptr) const
+    void Attack(World& w, const Action& a, Events& events, double roll, bool& anyCritical, const Json* shared=nullptr, const Attributes* team=nullptr) const
     {
         auto& data = w.mechanics;
         auto& actor = Unit(w, a.actor);
@@ -1937,6 +1941,7 @@ public:
                     mainHit.bonus+=mod.at("bonus").get<double>();
                     mainHit.power*=mod.at("powerFactor").get<double>();
                 }
+                anyCritical |= crit;
                 Deal(w,events,strike,mainHit,mental?"mental":"reality","primary",crit,shared!=nullptr,advantage);
             }
             data.erase("primaryHit");
@@ -1972,6 +1977,7 @@ public:
                     auto child=strike;
                     child.payload["segmentId"]=spec.at("segmentId");
                     child.payload["hitFamily"]=part.genesis?0:magic?2:1;
+                    anyCritical |= critical;
                     Deal(w,events,child,part,kind,"segment",critical,false,advantage && !part.genesis);
                 }
             }
@@ -2078,6 +2084,7 @@ public:
                 } else ++it;
             }
         };
+        bool anyCritical=false;
         w.mechanics.erase("healRoll");
         auto& actor = Unit(w, a.actor);
         if (units_.at(actor.characterId).basicOnly)
@@ -2089,10 +2096,10 @@ public:
             }
             auto basic=a;
             if (std::find(legal.begin(),legal.end(),a.target)==legal.end()) basic.target=legal[Pick(w,legal.size())];
-            Attack(w,basic,events,1.0);
+            Attack(w,basic,events,1.0,anyCritical);
             mechanics::Buffs::Trigger({w,events},a.actor,"afterAttack");
             expireOwnerMarks();
-            recipes_.Notify({w,events},a.actor,"afterAction",{{"ultimate",a.ultimate},{"skill",a.skill},{"target",basic.target},{"extra",a.payload.value("extraAction",false)}});
+            recipes_.Notify({w,events},a.actor,"afterAction",{{"anyCritical",anyCritical},{"ultimate",a.ultimate},{"skill",a.skill},{"target",basic.target},{"extra",a.payload.value("extraAction",false)}});
             return true;
         }
         auto& data = w.mechanics;
@@ -2158,7 +2165,7 @@ public:
         const int circle=circles_.contains(skill) ? circles_.at(skill) : 0;
         const bool attack=rates_.at(skill)>0;
         const double roll=std::generate_canonical<double,53>(w.random);
-        if (attack) Attack(w,a,events,roll);
+        if (attack) Attack(w,a,events,roll,anyCritical);
         else if (buffs_.contains(skill) || circle || configured || support.target!=Support::None)
             events.push_back({{"type","cast"},{"actor",a.actor},{"skill",a.skill}});
         else events.push_back({{"type","unverified"},{"actor",a.actor},{"skill",a.skill},{"reason","EFFECT_NOT_IMPLEMENTED"}});
@@ -2169,7 +2176,7 @@ public:
         const auto afterStart=events.size();
         if (attack) mechanics::Buffs::Trigger({w,events},a.actor,"afterAttack");
         expireOwnerMarks();
-        recipes_.Notify({w,events},a.actor,"afterAction",{{"ultimate",a.ultimate},{"extra",a.payload.value("extraAction",false)},{"skill",a.skill},{"target",a.target}});
+        recipes_.Notify({w,events},a.actor,"afterAction",{{"anyCritical",anyCritical},{"ultimate",a.ultimate},{"extra",a.payload.value("extraAction",false)},{"skill",a.skill},{"target",a.target}});
         auto completed=a;
         completed.payload.erase("placedCircle");
         completed.payload["removedCards"]=Json::array();
@@ -2269,6 +2276,27 @@ public:
         mechanics::Buffs::Trigger({w,events},source,"kill");
         recipes_.Run("kill",{w,events},Unit(w,source),{source,skill,target});
         Drain(w,events,start);
+    }
+
+    void ResumeHand(World& w,Events& events) const override
+    {
+        auto& hand=w.battle.hand;
+        std::erase_if(hand,[&](const CardState& card) {
+            const auto& actor=Unit(w,card.uid);
+            const auto& profile=units_.at(actor.characterId);
+            return !Active(actor) || (profile.Ritual(card.skillId) &&
+                (!profile.CanDeal(card.skillId,actor.exPoint) || Policy(w,actor).blockDeal || profile.automatic.contains(card.skillId)));
+        });
+        // No second round-start payout. If the extra turn exhausted the hand, allow ordinary play.
+        if (!hand.empty()) return;
+        for (const auto& u:w.battle.entities) if (u.team=="ally" && Active(u)) {
+            const auto& pool=units_.at(u.characterId).ordinary;
+            CardState c;
+            c.uid=u.entityId;
+            c.skillId=pool.at(Pick(w,pool.size()));
+            hand.push_back(c);
+            events.push_back({{"type","cardCreated"},{"actor",c.uid},{"skill",c.skillId}});
+        }
     }
 
     void End(World& w, Events& events) const override
