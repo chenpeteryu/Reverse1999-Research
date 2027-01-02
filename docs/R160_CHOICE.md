@@ -31,3 +31,17 @@ beforeSelect 返回 {op="upgradeHand",amount=2}。从在场同阵营可升阶普
 - battle_session.cpp 在结束时清空选择，buffs.hpp 实现攻击扣层和固定属性。
 - web/js/app.js 与 web/css/style.css 负责阻塞弹窗、卡面选择和确认。正式程序同步这两份网页文件及 re1999_win.exe。
 - 主线交付通用能力，角色脚本和美术包由对应负责人合并。
+
+## R159-05 · 异常聚焦和指定施加
+
+app/src/engine/include/re1999/mechanics/recipes.hpp 新增 focusAilments，并让 grant 与 addBuff 在原目标过滤基础上额外检查 entityId。正式版同步 re1999_win.exe 和本说明。
+
+- 攻击前用 {on="cast",op="focusAilments",skill=技能编号}。默认移到本次主目标，可用 entityId 覆盖。只处理在场敌人，按战斗实体遍历顺序移动。不会重复计为新施加。
+- 仅移动可驱散的 category="ailment" 实例，保留实例、来源、快照、剩余时间和层数。独立同组按上限接收。非独立同组已有实例时保留原处，避免合并丢失来源。属性削弱和控制留在原位。
+- 中毒按上述实例处理。燃烧和光晕按来源批次迁移，目标免疫、原池受保护时不迁移，超上限部分留原池。以上是当前模拟器约定，原版聚焦细节待核实。
+- roundStart 脚本按存活敌人 hp/maxHp 选出最高者，再发 {op="addBuff",target="enemies",entityId=chosen.id,buffId=状态编号} 或同样限定 grant。无合法敌人请返回空操作，避免 Lua nil 省略字段导致全体施加。
+- 隔离测试命中指定敌人且属性削弱未转移，中毒保留攻击快照和剩余时间。目标已有28层燃烧，来源6层只移入2层，余4层留原处。
+
+## R160-01 · 首领识别
+
+recipes.hpp 将主线 bosses 数据按实体公开为 ctx.units[i].boss 布尔值。未标记时为 false。请角色脚本在 roundStart 先检查在场敌人的实际标注状态，仍有标注时跳过。否则遍历 active 且敌对的单位，优先给 boss 为 true 的目标用 entityId 指定施加。若同时多位首领，可按位置选择。无首领时沿用原脚本 rankByBuffs 对不存在标注的候选同分随机取一，不同时传 entityId。退场者不参与下一轮检查，勿用脚本缓存替代可驱散状态。主线只提供标记，选取与重选由角色实现。

@@ -27,6 +27,57 @@ public:
     // The host supplies effective panel stats. Resolve against the actual world, including script trial copies.
     std::function<double(const World&,const EntityRuntime&,const char*)> stat;
     std::function<Json(const World&,const EntityRuntime&)> panelSnapshot;
+    // Relocate existing instances without granting them again or counting fresh applications.
+    static void Focus(Context ctx,const EntityRuntime& dest) {
+        auto& w=ctx.world;
+        auto& d=w.mechanics;
+        const auto& to=dest.entityId;
+        for (const auto& peer:w.battle.entities) {
+            const auto& from=peer.entityId;
+            if (!Active(peer) || peer.team!=dest.team || from==to) continue;
+            if (d.contains("timed")) {
+                auto& timed=d.at("timed");
+                for (auto& mark:timed) {
+                    if (mark.at("target")!=from || mark.value("category","")!="ailment" ||
+                        !mark.value("dispellable",true)) continue;
+                    const auto group=mark.value("buffGroup",mark.at("id").get<int>());
+                    const auto seen=std::count_if(timed.begin(),timed.end(),[&](const Json& other) {
+                        return other.at("target")==to && other.value("buffGroup",other.at("id").get<int>())==group;
+                    });
+                    const int cap=mark.value("cap",0);
+                    if (seen && (mark.value("stacking","replace")!="independent" || (cap>0 && seen>=cap))) continue;
+                    mark["target"]=to;
+                    ctx.events.push_back({{"type","buffFocused"},{"from",from},{"target",to},{"mark",mark}});
+                }
+            }
+            for (const std::string kind:{"burn","halo"}) {
+                if (!d.contains(kind) || !d.at(kind).contains(from) ||
+                    LayeredDot::Rules(w,from,kind).protectedLayers || LayeredDot::Rules(w,to,kind).immune) continue;
+                auto& pool=d.at(kind);
+                auto& stock=pool.at(from);
+                if (stock.is_null() || stock.value("layers",0)<=0) continue;
+                auto batches=stock.contains("sources")?stock.at("sources"):Json::array({stock});
+                Json remain=Json::array();
+                int moved=0;
+                for (auto batch:batches) {
+                    Action source{batch.at("source").get<std::string>(),batch.value("skill",0)};
+                    const int count=batch.at("layers").get<int>();
+                    const int added=LayeredDot::Apply(w,source,dest,batch.at("attack").get<double>(),count,kind=="halo",true);
+                    moved+=added;
+                    if (added<count) { batch["layers"]=count-added; remain.push_back(batch); }
+                }
+                if (!moved) continue;
+                if (remain.empty()) pool.erase(from);
+                else {
+                    const int left=stock.at("layers").get<int>()-moved;
+                    stock=remain.front();
+                    stock["layers"]=left;
+                    stock["sources"]=remain;
+                }
+                ctx.events.push_back({{"type","buffFocused"},{"from",from},{"target",to},{"resource",kind},{"layers",moved}});
+            }
+        }
+    }
     static bool ValidBasis(const std::string& key)
     {
         static const std::set<std::string> keys={"attack","defense","mdefense","targetAttack","targetDefense","targetMdefense",
@@ -194,7 +245,7 @@ public:
         static const std::set<std::string> signals={"allyDebuffApplied","receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","positionChanged","positionsSampled","beforeReceiveHit","sourceHitComplete","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","activeLoss","beforeSelect","choiceConfirmed","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction","afterPayment"};
         static const std::set<std::string> ops={"samplePositions","skipHit","discardSkills","groupLimit","enablePoisonCrit","buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
-            "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","primaryHit","fieldPolicy","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","upgradeHand","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
+            "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","primaryHit","fieldPolicy","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","focusAilments","upgradeHand","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
         for (const auto& row:rows)
         {
             if (row.contains("passive") && !passives.contains(row.at("passive").get<int>())) continue;
@@ -1287,6 +1338,12 @@ public:
                 });
                 if (!removed.empty()) ctx.events.push_back({{"type","handDiscarded"},{"actor",id},{"cards",removed}});
             }
+            else if (op=="focusAilments") {
+                const auto dest=row.value("entityId",action.target);
+                for (const auto& unit:w.battle.entities)
+                    if (unit.entityId==dest && unit.team!=owner.team && Active(unit))
+                        Focus(ctx,unit);
+            }
             else if (op=="upgradeHand") {
                 if (signal!="beforeSelect" || !upgradeHand) throw std::runtime_error("INVALID_HAND_PHASE");
                 upgradeHand(w,owner,ctx.events,row);
@@ -1448,6 +1505,7 @@ public:
             }
             else for (auto& target:w.battle.entities)
             {
+                if ((op=="grant" || op=="addBuff") && row.contains("entityId") && row.at("entityId")!=target.entityId) continue;
                 if (row.contains("rankByBuffs") && !chosen.contains(target.entityId)) continue;
                 const auto side=row.value("target","self");
                 if (op=="heal" && (side=="lowestHp" || side=="lowestHpRatio")) {
@@ -1747,6 +1805,7 @@ private:
                     {"critical",damage->critical},{"kind",damage->kind},{"category",damage->category}};
                 for (const auto& u:w.battle.entities)
                     context["units"].push_back({{"panel",panelSnapshot?panelSnapshot(w,u):Json::object()},{"id",u.entityId},{"team",u.team},{"position",u.position},{"active",Active(u)},
+                        {"boss",data.contains("bosses") && data.at("bosses").value(u.entityId,false)},
                         {"variants",data.contains("portraySkills") && data.at("portraySkills").contains(u.characterId)?
                             data.at("portraySkills").at(u.characterId).value("variants",Json::object()):Json::object()},
                         {"career",u.career},{"rituals",data.contains("ritualIds")?data.at("ritualIds").value(u.entityId,Json::array()):Json::array()},
