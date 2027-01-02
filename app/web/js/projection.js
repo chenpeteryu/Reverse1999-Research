@@ -84,17 +84,42 @@
   function initRoutes(character,data) {
     const route=data.routing || {};
     routes.set(character,route);
-    for(const [name,s] of Object.entries(route.timelines||{})) s.timeline=name;
+    for(const [name,s] of Object.entries(route.timelines||{})) {
+      s.timeline=name;
+      if(!s.presentationEvents && Array.isArray(s.events)){
+        s.presentationEvents=s.events;
+        // Raw auxiliary tracks have no exported effectAssets. Only explicit prefab mappings are safe.
+        if(!s.effectAssets){
+          const ids=new Set();
+          s.effectAssets=[];
+          for(const e of s.events){
+            if(e.type!==7 || e.params[9] || !e.params[0])continue;
+            const assetId=data.eventAssets?.[e.params[0]];
+            if(typeof assetId!=="string" || !assetId || ids.has(assetId))continue;
+            ids.add(assetId);
+            s.effectAssets.push({assetId,anchor:"center",trigger:"cast"});
+          }
+        }
+      }
+    }
     for(const s of character.skills||[]) {
       const choice=route.choices?.[s.id];
       if(choice?.length && !s.variants?.length) s.variants=choice;
     }
     return [...(character.skills||[]),...Object.values(route.timelines||{})];
   }
+  function visualState(character,name) {
+    const states=routes.get(character)?.visualStates;
+    return states && Object.hasOwn(states,name) ? states[name] : null;
+  }
   function resolve(character,id,variant,timeline) {
     if(!character)return null;
     const r=routes.get(character),base=character.skills?.find(x=>x.id===Number(id));
-    if(timeline) return Object.hasOwn(r?.timelines||{},timeline)?r.timelines[timeline]:null;
+    if(timeline) {
+      if(!Object.hasOwn(r?.timelines||{},timeline))return null;
+      const row=r.timelines[timeline];
+      return row.id==null && id!=null ? {...row,id} : row;
+    }
     const allowed=r?.choices?.[id]||base?.variants;
     if(allowed?.length) {
       if(!allowed.map(Number).includes(Number(variant)))return null;
@@ -508,6 +533,6 @@
       exit(){if(views.get(stage)?.units===units)views.delete(stage);touched.forEach(clear);}
     };
   }
-  window.BattleProjection={globalPoint,resolve,feedback,buffTargets,buffFx:e=>assetsByEvent.get(e),beginMaterial,bindMaterial,eventId:e=>eventIds.get(e),registerMaterial,applyMaterials,video:e=>videos.get(e),scene:e=>scenes.has(e),extra:e=>extras.get(e),attachment,calibration:fx=>calibration.get(fx),load,project,validate,has:event=>tracks.has(event),worldHeight:id=>worldHeights.get(id)};
+  window.BattleProjection={visualState,globalPoint,resolve,feedback,buffTargets,buffFx:e=>assetsByEvent.get(e),beginMaterial,bindMaterial,eventId:e=>eventIds.get(e),registerMaterial,applyMaterials,video:e=>videos.get(e),scene:e=>scenes.has(e),extra:e=>extras.get(e),attachment,calibration:fx=>calibration.get(fx),load,project,validate,has:event=>tracks.has(event),worldHeight:id=>worldHeights.get(id)};
   window.BattlePresentation.register(30,begin);
 })();

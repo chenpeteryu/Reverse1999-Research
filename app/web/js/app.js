@@ -526,6 +526,48 @@
       }
     }
 
+    // Reuse the original actor object. Camera, HUD and placement caches point at it.
+    async setVisual(key,name) {
+      const actor=this.actors.find(a=>a.key===key);
+      if(!actor)return false;
+      const ticket=actor.visualTicket=Symbol(), generation=this.loadToken;
+      if(!name){
+        delete actor.visualTicket;
+        if(actor.normalRig)Object.assign(actor,actor.normalRig);
+        delete actor.normalRig;
+        delete actor.visualName;
+        return true;
+      }
+      const spec=window.BattleProjection.visualState(characterById(actor.characterId),name);
+      if(!spec?.assetId || actor.hitRetired)return false;
+      if(actor.visualName===name)return true;
+      try {
+        const cached=await this.loadSpine(spec.assetId);
+        if(actor.visualTicket!==ticket || generation!==this.loadToken ||
+           !this.actors.includes(actor) || actor.hitRetired)return false;
+        const idle=spec.idle || "idle";
+        if(!cached.available.includes(idle))return false;
+        const skeleton=new window.spine.Skeleton(cached.data);
+        skeleton.setToSetupPose();
+        if(actor.flipX)skeleton.scaleX=-1;
+        const data=new window.spine.AnimationStateData(cached.data);
+        data.defaultMix=.16;
+        const state=new window.spine.AnimationState(data);
+        state.setAnimation(0,idle,true);
+        state.apply(skeleton);
+        skeleton.updateWorldTransform(window.spine.Physics.update);
+        const rig={assetId:spec.assetId,data:cached.data,bounds:cached.bounds,
+          skeleton,state,available:cached.available,idle,currentAnimation:idle};
+        if(!actor.normalRig)actor.normalRig=Object.fromEntries(Object.keys(rig).map(k=>[k,actor[k]]));
+        Object.assign(actor,rig,{visualName:name});
+        return true;
+      } catch(error){
+        console.warn("Visual state unavailable",name,error);
+        return false;
+      }
+    }
+
+
     async setActors(specs, field=specs) {
       // Field membership is independent of asynchronous rig loading, facing
       // and camera projection. Placeholder units have a placement but no rig.
@@ -572,12 +614,20 @@
         };
       }));
       if (token === this.loadToken) {
+        const previous=this.actors;
         this.actors = prepared.filter(Boolean);
+        for(const old of previous){
+          if(token!==this.loadToken)break;
+          const match=this.actors.find(a=>a.key===old.key && a.characterId===old.characterId);
+          if(!match)releaseVisual(old.key);
+          else if(old.visualName)await this.setVisual(old.key,old.visualName);
+        }
       }
       return this.actors;
     }
 
     clear() {
+      releaseVisual();
       this.field=new Map();
       ++this.loadToken;
       this.actors = [];
@@ -2583,7 +2633,39 @@
     return outcome;
   }
 
-  function playTrack(skill, caster, target, defenders, effects=[], impact=null, step=null) {
+  // Actor-owned effects can survive a completed track, never a cancelled battle.
+  let visualRound=0;
+  function releaseVisual(key,token,round) {
+    dom.battleEffectLayer?.querySelectorAll("[data-visual-owner]").forEach(el=>{
+      const d=el.dataset;
+      if(key!=null && d.visualOwner!==String(key))return;
+      if(token!=null && d.visualToken!==token)return;
+      if(round!=null && !(Number(d.visualUntil)<=round))return;
+      el.remove();
+    });
+  }
+  function syncRound(n) {
+    if(!Number.isFinite(n))return;
+    visualRound=n;
+    releaseVisual(null,null,n);
+  }
+  function resetVisuals(key) {
+    releaseVisual(key);
+    for(const a of spineStage?.actors||[])
+      if((key==null || a.key===key) && a.visualTicket)spineStage.setVisual(a.key,null);
+  }
+  window.BattleVisuals=Object.freeze({
+    setState:(key,name)=>{
+      if(key==null)return Promise.resolve(false);
+      if(!name)releaseVisual(key);
+      return spineStage?.setVisual(key,name)??Promise.resolve(false);
+    },
+    clear:resetVisuals, round:syncRound,
+    release:(key,token)=>{if(token)releaseVisual(key,token);}
+  });
+
+
+  function playTrack(skill, caster, target, defenders, effects=[], impact=null,step=null,castId) {
     // Runtime exports can merge multiple source events sharing a flipbook.
     const rows=skillEffectAssets(skill), events=skill.presentationEvents || [];
     const id=e=>window.BattleProjection.eventId(e);
@@ -2594,7 +2676,14 @@
       if(fx) playSkillEffect({effectAssets:[fx]},caster,fx.trigger,key,epoch,targets,event);
     };
     return window.BattlePresentation.play({
-      skill, caster, target, defenders, impact, step, stage:spineStage, hud:state.hudEntries,
+      skill, caster, target, defenders, impact, step, castId, stage:spineStage,
+      abortVisuals:()=>resetVisuals(),
+      globalEffect:(e,epoch)=>{
+        const p=e.params;
+        if(p[9]){releaseVisual(null,p[9]);return;}
+        const fx=castRows.find(x=>x.assetId===id(e));
+        if(fx)single(fx,e,target,epoch,defenders);
+      }, hud:state.hudEntries,
       skin:Number(characterById(spineStage.actors.find(a=>a.key===caster)?.characterId)?.identity?.skinId)||Math.floor(Number(skill.id)/100), backdrop:dom.backdropImage, layer:dom.battleEffectLayer,
       buff:e=>{
         const character=characterById(spineStage.actors.find(a=>a.key===caster)?.characterId);
@@ -2612,6 +2701,7 @@
         const zero=epoch-(events.find(e=>e.type===9)?.startMs||0);
         for(const fx of castRows) if(!mapped.has(fx.assetId)) single(fx,null,target,epoch,defenders);
         for(const e of events) if([1,5,6,7].includes(e.type)&&id(e)) {
+          if(e.type===7 && (e.params[8]||e.params[9]||e.params[11]))continue;
           const fx=castRows.find(x=>x.assetId===id(e));
           single(fx,e,target,zero+e.startMs,defenders);
         }
@@ -2625,7 +2715,7 @@
     });
   }
 
-  async function playSequence(character,skill,caster,target,defenders,effects=[],followUps=[],canPlay=()=>true,impact=null,step=null) {
+  async function playSequence(character,skill,caster,target,defenders,effects=[],followUps=[],canPlay=()=>true,impact=null,step=null,castId) {
     const api=window.BattleProjection;
     const queue=[{skill,target,defenders,effects,impact,step}];
     for(const s of api.feedback(character,effects))queue.push({skill:s,target,defenders});
@@ -2636,7 +2726,13 @@
       queue.push({skill:next,target:key,defenders:new Set(row.targets?.length?row.targets:[key]),effects:row.actEffect});
     }
     for(const row of queue){
-      if(!canPlay()||!await playTrack(row.skill,caster,row.target,row.defenders,row.effects,row.impact,row.step))return false;
+      if(!canPlay())return false;
+      if(Object.hasOwn(row.skill,"visualState")){
+        const ok=await spineStage.setVisual(caster,row.skill.visualState);
+        if(!canPlay())return false;
+        if(!ok)console.warn("Visual state fallback",row.skill.visualState);
+      }
+      if(!await playTrack(row.skill,caster,row.target,row.defenders,row.effects,row.impact,row.step,castId))return false;
     }
     return true;
   }
@@ -2868,9 +2964,11 @@
     const local = state.local;
     const list = Array.isArray(events) ? events : [];
     if (!list.length) {
+      syncRound(newState?.battle?.round);
       await localDelay(local.skipPresentation ? 0 : 110);
       return;
     }
+    syncRound(previousState?.battle?.round);
     const ledger=timelineLedger(previousState,newState,list);
     const playedActions = new Set();
     let currentCast = null, artPlayback=null;
@@ -2881,6 +2979,12 @@
       if (local.skipPresentation || local.generation !== state.local.generation) break;
       const type = String(event?.type || "");
       recordLocalEvent(event);
+      if(type==="visualState"){
+        if(event.actor==null)continue;
+        if(event.state==null)resetVisuals(event.actor);
+        else await spineStage?.setVisual(event.actor,event.state);
+        continue;
+      }
       if (type==="unitExit" || type==="positionMove")
         state.hudEntries.find(h=>h.entityId===event.actor)?.element.querySelector(".entity-readout")?.remove();
       if (type==="entityPanel") {
@@ -2958,15 +3062,18 @@
                 performance.now()<deadline) await localDelay(16);
         }
         controller.abort();
+        resetVisuals(event.actor);
         continue;
       }
       if (type === "replacement") {
+        if(event.out!=null)resetVisuals(event.out);
         localLog(`替补换人：${event.out || "?"} 退场 → ${event.in || "?"} 原位入场（position ${event.position ?? "?"}）。`);
         showLocalFloat(event.out || event.in, `${event.out || "?"} → ${event.in || "?"}`, "replacement");
         await localDelay(local.skipPresentation ? 0 : 300);
         continue;
       }
       if (type === "finished") {
+        resetVisuals();
         localLog(`战斗结束事件：reason=${event.reason || "?"}（不做胜败推断）。`);
         await localDelay(local.skipPresentation ? 0 : 140);
         continue;
@@ -3015,7 +3122,7 @@
           }
           const completed=await playSequence(character,skill,event.actor,target,defenders,effects,event.followUps,
             ()=>!local.skipPresentation && local.generation===state.local.generation,ledger.bind(skill,damageRows,event),
-            {events:actionEvents,actEffect:event.actEffect||[]});
+            {events:actionEvents,actEffect:event.actEffect||[]},event.castId);
           if(!completed)break;
         } else {
           playSkillEffect(skill,event.actor,"cast",target,performance.now(),defenders);
@@ -3077,6 +3184,7 @@
       localLog(`事件 ${type || "unknown"}${event.actor ? ` · ${event.actor}` : ""}${event.target ? ` → ${event.target}` : ""}`);
       if(eventIndex>=waveThrough)await localDelay(local.skipPresentation ? 0 : 80);
     }
+    if(local.generation===state.local.generation)syncRound(newState?.battle?.round);
     if (!local.skipPresentation) await localDelay(90);
   }
 
@@ -3800,7 +3908,8 @@
 
   function leaveLocalMode(options = {}) {
     document.getElementById("battle-choice")?.remove();
-    window.BattlePresentation?.cancel();
+    window.BattlePresentation?.cancel("battleExit");
+    resetVisuals();visualRound=0;
     window.ASFD?.cancelAll();
     window.ASFD?.setEnergy(0, { inspire: false });
     dom.battleEffectLayer?.querySelectorAll(".skill-frame").forEach(el=>el.remove());
@@ -3854,7 +3963,8 @@
     if (!local.presenting) return;
     local.skipPresentation = true;
     dom.battleEffectLayer?.querySelectorAll("[data-impact]").forEach(el=>el.remove());
-    window.BattlePresentation?.skip();
+    window.BattlePresentation?.cancel("skip");
+    resetVisuals();
     window.ASFD?.cancelAll();
     dom.battleEffectLayer?.querySelectorAll(".skill-frame").forEach(el=>el.remove());
     dom.battleEffectLayer?.querySelectorAll(".skill-frame").forEach(el=>el.remove());
@@ -4557,6 +4667,12 @@
       for (const layer of asset.layers || [{frames:[asset.path]}]) {
         const img = document.createElement("canvas");
         img.className = "btl-effect skill-frame";
+        const held=event?.type===7 && (p[8] || p[11]);
+        if(held){
+          img.dataset.visualOwner=actorKey;
+          if(p[8])img.dataset.visualToken=p[8];
+          if(p[11] && Number.isFinite(Number(p[11])))img.dataset.visualUntil=String(visualRound+Number(p[11]));
+        }
         img.dataset.asset = fx.assetId;
         img.dataset.anchor = fx.anchor;
         img.dataset.trigger = trigger;
@@ -4694,7 +4810,7 @@
             img.style.left=(innerWidth/2+(0.5-x)*size)+"px";
             img.style.top=(innerHeight/2+(0.5-y)*size)+"px";
           }
-          if (age>=ttl) { img.remove(); return; }
+          if (!held && age>=ttl) { img.remove(); return; }
           if (age>=0) {
             const frame = Math.floor(age*fps/1000);
             const idx = (fx.loop ?? asset.loop) ? frame%layer.frames.length : Math.min(frame,layer.frames.length-1);

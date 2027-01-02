@@ -1,7 +1,7 @@
 // Timeline time is relative to the skill, clip delays to the first action.
 (() => {
   const adapters = new Map();
-  let active = null;
+  let active = null, serial=0;
   function register(type, handler) {
     if (!Number.isInteger(type) || typeof handler !== "function") throw new TypeError("track handler");
     adapters.set(type, handler);
@@ -73,7 +73,7 @@
     active?.stop();
     const { skill, caster, target, defenders, stage, hud, backdrop, layer } = ctx;
     const tracks = skill.presentationEvents.slice().sort((a,b) => a.startMs-b.startMs);
-    const end = Math.max(...tracks.map(e => e.startMs+e.durationMs));
+    const end = Math.max(skill.timeline && Number.isFinite(skill.durationMs)?skill.durationMs:0,...tracks.map(e => e.startMs+e.durationMs));
     const actionStart = tracks.find(e => e.type === 9)?.startMs ?? 0;
     const actors = stage.actors.slice();
     const field=stage.field;
@@ -83,6 +83,15 @@
     const hasCamera = tracks.some(e => e.type === 30 && window.BattleProjection?.has?.(e));
     const owner = actors.find(a => a.key === caster);
     let start,operation;
+    const instanceId=++serial;
+    function notify(phase,event,elapsed,reason) {
+      const detail={phase,instanceId,castId:ctx.castId??instanceId,actor:caster,
+        skill:skill.id,timeline:skill.timeline,targets:[...defenders],elapsedMs:elapsed,
+        durationMs:end,reason};
+      if(event)Object.assign(detail,{type:event.type,track:event.track??tracks.indexOf(event),
+        startMs:event.startMs,params:[...(event.params||[])]});
+      window.dispatchEvent(new CustomEvent("battle:visual-clock",{detail}));
+    }
     const pending=[];
     const prepared = new Map();
     for (const event of tracks) {
@@ -217,6 +226,12 @@
       if (el) style(el, "transform", el.style.transform);
     function enter(event,elapsed) {
       const {type,params:p,startMs} = event;
+      notify("node",event,elapsed);
+      if(stopped)return;
+      if(type===7 && (p[8] || p[9] || p[11])){
+        ctx.globalEffect?.(event,start+startMs);
+        return;
+      }
       if(type===42 && event.params?.[11])ctx.impact?.(event,elapsed);
       if(type===3){ctx.impact?.(event,elapsed);return;}
       if(type===57) {
@@ -307,10 +322,10 @@
     function release(handler) {
       try { handler?.exit?.(); } catch (err) { console.warn(err); }
     }
-    function stop(completed=false,skip=false) {
+    function stop(completed=false,reason="cancel") {
       if (stopped) return;
       stopped = true;
-      operation?.abort(skip);
+      operation?.abort(reason==="skip");
       cancelAnimationFrame(frame);
       for (const handler of running.values()) release(handler);
       for (const a of actors) {
@@ -321,12 +336,16 @@
       }
       ctx.positionHud?.();
       for (const undo of restore.reverse()) undo();
-      layer?.querySelectorAll(".skill-frame").forEach(el => el.remove());
+      layer?.querySelectorAll(".skill-frame").forEach(el => {
+        if(!el.dataset.visualOwner || !completed)el.remove();
+      });
+      if(!completed)ctx.abortVisuals?.();
       if (owner?.idle && stage.actors.includes(owner)) {
         owner.state.setAnimation(0,owner.idle,true);
         owner.currentAnimation = owner.idle;
       }
       active = null;
+      notify("end",null,start==null?0:performance.now()-start,completed?"complete":reason);
       resolve(completed);
     }
     function tick(now) {
@@ -353,6 +372,7 @@
             return;
           }
           const handler = enter(event,ms);
+          if(stopped){release(handler);return;}
           if (ms >= event.startMs+event.durationMs) release(handler);
           else running.set(event,handler);
         }
@@ -370,11 +390,11 @@
     function begin() {
       if (stopped) return;
       start=performance.now();
-      try { ctx.cast(start+actionStart); tick(start); }
+      try { notify("start",null,0); if(!stopped){ctx.cast(start+actionStart);tick(start);} }
       catch (error) { stop(); console.error(error); }
     }
     if (pending.length) Promise.all(pending).then(begin); else begin();
     return done;
   }
-  window.BattlePresentation = {play,register,registerOperation,skip:()=>active?.stop(false,true),cancel:() => active?.stop(),playing:() => !!active};
+  window.BattlePresentation = {play,register,registerOperation,skip:()=>active?.stop(false,"skip"),cancel:reason => active?.stop(false,reason),playing:() => !!active};
 })();
