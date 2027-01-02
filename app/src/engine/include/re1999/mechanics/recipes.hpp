@@ -185,9 +185,9 @@ public:
 
     void Bind(const std::string& key,const Json& rows,const Passives& passives)
     {
-        static const std::set<std::string> signals={"receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
+        static const std::set<std::string> signals={"allyDebuffApplied","receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","activeLoss","beforeSelect","choiceConfirmed","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction","afterPayment"};
-        static const std::set<std::string> ops={"buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
+        static const std::set<std::string> ops={"enablePoisonCrit","buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
             "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","primaryHit","fieldPolicy","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
         for (const auto& row:rows)
         {
@@ -354,7 +354,8 @@ public:
             if (op=="resource" && row.value("target","")=="otherAllies" &&
                 ((row.at("resource")!="gauge" && row.at("resource")!="power") || row.at("amount")<1 || row.at("amount")>1000))
                 throw std::runtime_error("INVALID_ALLY_GAUGE");
-            if (row.contains("chancePermille") && (op!="react" || !row.at("chancePermille").is_number_integer() ||
+            if (op=="enablePoisonCrit" && row.at("on")!="entry") throw std::runtime_error("INVALID_POISON_PROVIDER");
+            if (row.contains("chancePermille") && ((op!="react" && op!="poison") || !row.at("chancePermille").is_number_integer() ||
                 row.at("chancePermille")<0 || row.at("chancePermille")>1000)) throw std::runtime_error("INVALID_REACT_CHANCE");
             if (row.contains("targetGroup") && (op!="react" || !row.at("targetGroup").is_number_integer() ||
                 row.at("targetGroup")<1 || row.at("targetGroup")>2147483647)) throw std::runtime_error("INVALID_TARGET_GROUP");
@@ -970,7 +971,7 @@ public:
                 if (!data.contains("charges") || !data.at("charges").contains(id) ||
                     data.at("charges").at(id).value(row.at("spend").get<std::string>(),0)<=0) continue;
             }
-            if (op=="react" && row.contains("chancePermille")) {
+            if ((op=="react" || op=="poison") && row.contains("chancePermille")) {
                 const int odds=row.at("chancePermille").get<int>();
                 if (!odds || (odds<1000 && std::uniform_int_distribution<int>(0,999)(w.random)>=odds)) continue;
             }
@@ -1308,6 +1309,7 @@ public:
                 if (part!="additional") data["hitBasis"][id]["primary"]=row;
                 if (part!="primary") data["hitBasis"][id]["additional"]=row;
             }
+            else if (op=="enablePoisonCrit") data["poisonCritProviders"][id]=true;
             else if (op=="primaryHit") {
                 auto& mod=data["primaryHit"];
                 if (mod.is_null()) mod=Json::object();
@@ -1632,6 +1634,7 @@ private:
                 context["replayed"]=action.payload.value("replayed",false);
                 if (signal=="choiceConfirmed") context["choice"]=action.payload.at("choice");
                 if (signal=="activeLoss") context["loss"]=action.payload.at("loss");
+                if (signal=="allyDebuffApplied") context["application"]=action.payload.at("application");
                 if (signal=="receivedHeal") context["healing"]=action.payload.at("healing");
                 context["gaugeType"]=action.payload.value("gaugeType","");
                 context["reason"]=action.payload.value("reason","");

@@ -13,9 +13,17 @@ struct BuffTable
     {
         for (const auto* flag:{"removeOnSourceExit","removeOnHolderExit"})
             if (row.contains(flag) && !row.at(flag).is_boolean()) return false;
+        if (row.contains("receivedHealSteps")) {
+            const auto& spec=row.at("receivedHealSteps");
+            if (!spec.is_object() || !spec.contains("every") || !spec.at("every").is_number() ||
+                !(spec.at("every")>0 && spec.at("every")<=1) || !spec.contains("bonus") ||
+                !spec.at("bonus").is_number() || (spec.contains("limit") &&
+                (!spec.at("limit").is_number_integer() || spec.at("limit")<1 || spec.at("limit")>1000000))) return false;
+        }
         if (row.contains("lethalGuard")) {
             const auto& guard=row.at("lethalGuard");
-            if (!guard.is_object() || !guard.contains("restore") || !guard.at("restore").is_number() ||
+            if (!guard.is_object() || (guard.contains("restoreBasis") && guard.at("restoreBasis")!="targetMaxHp" &&
+                guard.at("restoreBasis")!="sourceMaxHp") || !guard.contains("restore") || !guard.at("restore").is_number() ||
                 !(guard.at("restore")>0 && guard.at("restore")<=1) ||
                 (guard.contains("cleanse") && !guard.at("cleanse").is_boolean()) ||
                 row.value("stacking","replace")!="replace" || row.value("independent",false)) return false;
@@ -29,7 +37,7 @@ struct BuffTable
         if (row.contains("tags")) Status::Validate(row);
         if (row.contains("definitionId") || row.contains("poison")) return false; // Internal instance data only.
         if (!row.is_object() || !row.contains("modifiers") || !row.at("modifiers").is_object() ||
-            (row.at("modifiers").empty() && !row.contains("lethalGuard") && !row.contains("layerPolicy") && !row.contains("tags") && !row.contains("immuneCategories") && !row.contains("roundHeal") && !row.contains("onHitGenesis") && !row.contains("featureTypes") && !row.contains("featureIds") &&
+            (row.at("modifiers").empty() && !row.contains("receivedHealSteps") && !row.contains("lethalGuard") && !row.contains("layerPolicy") && !row.contains("tags") && !row.contains("immuneCategories") && !row.contains("roundHeal") && !row.contains("onHitGenesis") && !row.contains("featureTypes") && !row.contains("featureIds") &&
              !row.contains("typeId") && !row.contains("rebound"))) return false;
         if (row.contains("clock") && row.at("clock")!="round" && row.at("clock")!="manual" && row.at("clock")!="event") return false;
         if (row.value("clock","round")=="event" && !row.contains("timers")) return false;
@@ -349,7 +357,7 @@ struct Buffs
                     (*it)["source"]=action.actor;
                 }
                 Layers(ctx,*it,std::min(before,limit)+std::min(amount,std::max(0,limit-before)));
-                if (renew) ctx.events.push_back({{"type","refreshed"},{"mark",*it}});
+                if (renew) ctx.events.push_back({{"type","refreshed"},{"mark",*it},{"applier",action.actor},{"appliedSkill",action.skill}});
                 if (before>=limit) ctx.events.push_back({{"type","buffCapped"},{"target",target.entityId},{"group",group},{"refreshed",renew}});
                 return;
             }
@@ -370,7 +378,7 @@ struct Buffs
             {"category",category},{"dispellable",row.value("dispellable",true)},
             {"featureIds",row.value("featureIds",Json::array())},{"featureTypes",row.value("featureTypes",Json::array())},{"typeId",row.value("typeId",Json())},{"rebound",row.value("rebound",0.0)},
             {"negative",negative},{"modifiers",row.at("modifiers")}});
-        for (const auto* key:{"removeOnSourceExit","removeOnHolderExit","lethalGuard","layerPolicy","definitionId","params","refreshDuration","iconId","description","snapshotAttack","buffRate","tags","poison","clock","timers","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
+        for (const auto* key:{"receivedHealSteps","removeOnSourceExit","removeOnHolderExit","lethalGuard","layerPolicy","definitionId","params","refreshDuration","iconId","description","snapshotAttack","buffRate","tags","poison","clock","timers","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
             if (row.contains(key)) marks.back()[key]=row.at(key);
         Status::Describe(marks.back());
         marks.back()["sourceSkill"]=action.skill;

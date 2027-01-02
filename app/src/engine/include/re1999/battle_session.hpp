@@ -59,6 +59,7 @@ struct Frame
     bool pendingFollowUps = false;
     bool opening = false;
     bool closing = false;
+    Json cardStartHp=Json::object();
 };
 
 using Events = std::vector<Json>;
@@ -115,6 +116,7 @@ struct Rules
     virtual void Tune(World&,const Json&,Events&) const { throw std::runtime_error("NO_TUNING"); }
     virtual Draft Plan(World&, const Json& operations) const = 0;
     virtual bool Controlled(const World&, const Action&) const = 0;
+    virtual std::optional<bool> ShowTotal(const Action&) const { return false; }
     virtual bool RequiresTarget(const Action&) const { return false; }
     virtual bool RandomTarget(const Action&) const { return false; }
     virtual std::vector<std::string> Targets(const World&, const Action&) const = 0;

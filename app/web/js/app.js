@@ -2434,6 +2434,14 @@
         localLog(`${event.actor} 灵光 ${event.before} → ${event.after}/${event.max}${event.overflow ? "，溢出 "+event.overflow : ""}${event.inspiration ? "，启示 +"+event.inspiration : ""}`);
         continue;
       }
+      if (type === "cardTotal") {
+        const totals=event.targets?.length ? event.targets : [{recipient:event.target,amount:event.amount}];
+        for(const {recipient,amount} of totals) {
+          showLocalFloat(recipient,String(Math.floor(amount)),"card-total");
+        }
+        await localDelay(local.skipPresentation ? 0 : 260);
+        continue;
+      }
       if (type === "unitExit") {
         const pending=[];
         const controller=new AbortController();

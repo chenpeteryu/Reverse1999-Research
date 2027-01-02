@@ -528,6 +528,13 @@ void BindVariants(CharacterDef& character,const Json& definition)
     for (auto& card:character.skills)
     {
         const auto key=std::to_string(card.id);
+        if (definition.contains("showTotal")) {
+            const auto& flags=definition.at("showTotal");
+            if (!flags.is_object()) throw std::runtime_error("INVALID_SHOW_TOTAL_MAP");
+            if (flags.contains(key)) card.raw["showTotal"]=flags.at(key);
+        }
+        if (card.raw.contains("showTotal") && !card.raw.at("showTotal").is_boolean())
+            throw std::runtime_error("INVALID_SHOW_TOTAL_"+key);
         if (definition.contains("targeting") && !definition.at("targeting").is_object())
             throw std::runtime_error("INVALID_TARGETING");
         if (definition.contains("targeting") && definition.at("targeting").contains(key)) {
@@ -589,6 +596,7 @@ void AttachRules(const std::filesystem::path& file,Json& definition,Diagnostics&
             definition["program"]=battle::local::packages::LoadProgram(file.parent_path(),*config);
         if (config->contains("gauge")) definition["gauge"]=config->at("gauge");
         if (config->contains("targeting")) definition["targeting"]=config->at("targeting");
+        if (config->contains("showTotal")) definition["showTotal"]=config->at("showTotal");
         if (config->contains("variants")) definition["variants"]=config->at("variants");
     }
 }
@@ -727,6 +735,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                         {"effect",{{"effectTag",GetInt64Or(effect,"effectTag")},{"damageRate",hit ? GetInt64Or(effect,"damageRate") : 0},
                             {"targetLimit",GetInt64Or(effect,"targetLimit")},{"logicTarget",target},
                             {"damageType",mental ? "mental" : "reality"}}}};
+                    if (src.contains("showTotal")) skill.raw["showTotal"]=src.at("showTotal");
                     if (src.contains("presentationEvents")) skill.raw["presentationEvents"]=src.at("presentationEvents");
                     if (src.contains("effectAssets")) skill.raw["effectAssets"]=src.at("effectAssets");
                     if (!calls.empty())

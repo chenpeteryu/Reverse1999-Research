@@ -229,7 +229,17 @@ void Heal(World& w, Events& events, const std::string& source, EntityRuntime& ta
             w.mechanics.at(key).at(target.entityId).value("layers",0)>0;
     };
     const auto out=Effects(w,source), in=Effects(w,target.entityId);
-    const double received=1+in.Get("healingReceived")+in.Get("healingReceivedPerMissing")*(1-before/static_cast<double>(target.maxHp))-.5*Modifier(w,target.entityId,traits::One("ritualWound"))-(burning("burn")?.15:0)-(burning("halo")?.25:0);
+    double stepped=0;
+    if (target.maxHp>0 && w.mechanics.contains("timed")) {
+        const double cap=static_cast<double>(target.maxHp);
+        for (const auto& m:w.mechanics.at("timed")) {
+            if (m.at("target")!=target.entityId || !m.contains("receivedHealSteps")) continue;
+            const auto& spec=m.at("receivedHealSteps");
+            const double steps=std::floor(std::max(0.,cap-before)/(cap*spec.at("every").get<double>()));
+            stepped+=std::min(steps,spec.value("limit",1e6))*spec.at("bonus").get<double>()*m.value("layers",1);
+        }
+    }
+    const double received=1+stepped+in.Get("healingReceived")+in.Get("healingReceivedPerMissing")*(1-before/static_cast<double>(target.maxHp))-.5*Modifier(w,target.entityId,traits::One("ritualWound"))-(burning("burn")?.15:0)-(burning("halo")?.25:0);
     const double healing=std::max(0.0,1+out.Get("healing"));
     const double finalHeal=std::max(0.0,1+out.Get("finalHealing"));
     const double amount=base*std::max(0.0,factor)*std::max(0.0,received)*healing*finalHeal;
@@ -329,6 +339,12 @@ class StageRules final : public LocalRulesBase
     std::map<std::int64_t,Json> targeting_;
     std::vector<std::string> requiredModules_;
     std::map<int, double> rates_;
+    std::map<std::int64_t,bool> showTotal_;
+    std::optional<bool> ShowTotal(const Action& a) const override
+    {
+        if (showTotal_.contains(a.skill)) return showTotal_.at(a.skill);
+        return std::nullopt;
+    }
     std::map<std::string,int> levels_;
     int Level(const std::string& id) const
     {
@@ -628,6 +644,7 @@ public:
                 const auto& effect = skill.raw.at("effect");
                 if (!effect.contains("damageRate") || !effect.at("damageRate").is_number()) continue;
                 const int id=static_cast<int>(skill.id);
+                if (skill.raw.contains("showTotal")) showTotal_[skill.id]=skill.raw.at("showTotal").get<bool>();
                 const double base=effect.at("damageRate").get<double>();
                 rates_[id]=(base>0 ? rates.value(std::to_string(id),base) : base)/1000;
                 mental_[id]=effect.value("damageType",Json())=="mental";
@@ -789,11 +806,25 @@ public:
                 })) continue;
             }
             if (Active(Unit(w,to))) {
-                const auto hit=Periodic(w,source,to,poison.at("attack").get<double>(),poison.at("rate").get<double>()*factor);
+                auto hit=Periodic(w,source,to,poison.at("attack").get<double>(),poison.at("rate").get<double>()*factor);
                 Action strike{source,mark.at("sourceSkill").get<std::int64_t>(),to};
                 strike.payload["dot"]={{"resource","poison"},{"instance",instance},{"automatic",trigger.empty()},
                     {"trigger",trigger},{"triggerSkill",skill}};
-                Deal(w,events,strike,hit,"genesis","periodic",false,false,false);
+                bool crit=false;
+                if (w.mechanics.contains("poisonCritProviders")) {
+                    const auto& providers=w.mechanics.at("poisonCritProviders");
+                    const auto& caster=Unit(w,source);
+                    for (const auto& provider:w.battle.entities) {
+                        if (!Active(provider) || provider.team!=caster.team || !providers.contains(provider.entityId)) continue;
+                        const auto out=Effects(w,source);
+                        const auto panel=CriticalStats::Panel(units_.at(caster.characterId).stats,out,TeamCrit(w,caster))
+                            .Against(units_.at(Unit(w,to).characterId).stats,Effects(w,to),0);
+                        crit=std::generate_canonical<double,53>(w.random)<std::clamp(panel.chance,0.,1.);
+                        if (crit) hit.critical=std::max(0.,panel.Factor(out.Get("overflowToCritDamage")));
+                        break;
+                    }
+                }
+                Deal(w,events,strike,hit,"genesis","periodic",crit,false,false);
             }
             if (trigger.empty() && !poison.at("locked").get<bool>()) mechanics::Buffs::Adjust({w,events},instance,-1);
         }
@@ -840,7 +871,7 @@ public:
         target.dead=hp<=loss;
     }
 
-    void Drain(World& w,Events& events,std::size_t start) const
+    void Drain(World& w,Events& events,std::size_t start,const Action* current=nullptr) const
     {
         auto& d=w.mechanics;
         mechanics::Buffs::SyncHealth(w);
@@ -880,6 +911,30 @@ public:
                     }
                     if (mark.value("shield",false) && (kind=="dispelled" || kind=="expired" || kind=="consumed"))
                         mechanics::Shields::Absorb(w,u,0);
+                    if (current && (kind=="status" || kind=="refreshed") && mark.value("negative",false)) {
+                        const auto category=mark.value("category","");
+                        const auto from=ev.value("applier",mark.value("source",""));
+                        if ((category=="weakening" || category=="ailment" || category=="control") &&
+                            !from.empty() && Unit(w,from).team==Unit(w,current->actor).team) {
+                            Json info={{"source",from},{"target",u.entityId},{"category",category},{"actionActor",current->actor},
+                                {"actionSkill",current->skill},{"sourceSkill",ev.value("appliedSkill",mark.value("sourceSkill",0))},
+                                {"derived",ev.value("derived",false)},{"buffId",mark.at("id")},{"refresh",kind=="refreshed"}};
+                            events.push_back({{"type","debuffApplied"},{"application",info}});
+                            if (!info.at("derived").get<bool>()) {
+                                auto notice=*current;
+                                notice.actor=from;
+                                notice.target=u.entityId;
+                                notice.payload["application"]=info;
+                                const auto first=events.size();
+                                for (auto& peer:w.battle.entities)
+                                    if (Active(peer) && peer.team==Unit(w,from).team)
+                                        recipes_.Run("allyDebuffApplied",{w,events},peer,notice,recipes_.stat(w,peer,"attack"));
+                                for (auto n=first;n<events.size();++n)
+                                    if (events[n].value("type","")=="status" || events[n].value("type","")=="refreshed")
+                                        events[n]["derived"]=true;
+                            }
+                        }
+                    }
                     if (kind=="status") recipes_.Run("buffAdded",{w,events},u,trigger);
                     if (kind=="refreshed") recipes_.Run("buffRefreshed",{w,events},u,trigger);
                     if (kind=="dispelled") recipes_.Run("buffDispelled",{w,events},u,trigger);
@@ -1498,15 +1553,19 @@ public:
                 } else ++it;
             }
         }
-        const double restored=static_cast<double>(target.maxHp)*guard.at("lethalGuard").at("restore").get<double>();
+        const auto& spec=guard.at("lethalGuard");
+        const auto& basis=spec.value("restoreBasis","targetMaxHp")=="sourceMaxHp" ?
+            Unit(w,guard.at("source").get<std::string>()) : target;
+        const double gross=static_cast<double>(basis.maxHp)*spec.at("restore").get<double>();
+        const double restored=std::min(gross,static_cast<double>(target.maxHp));
         data["hp"][id]=restored;
         target.currentHp=static_cast<std::int64_t>(std::floor(restored));
         target.dead=false;
         events.push_back({{"type","lethalPrevented"},{"actor",id},{"source",strike.actor},{"skill",strike.skill},
                           {"instance",guard.at("instance")},{"restored",restored}});
-        Amount{Amount::Kind::Healing,id,id,"direct",target.currentHp,0,0}.Emit(events);
-        events.back().update(Json{{"skill",guard.value("sourceSkill",0)},{"rawAmount",restored},{"rawEffective",restored},
-            {"rawExcess",0.0},{"critical",false},{"calculation",{{"base",restored},{"amount",restored}}}});
+        Amount{Amount::Kind::Healing,id,id,"direct",static_cast<std::int64_t>(gross),0,static_cast<std::int64_t>(gross)-target.currentHp}.Emit(events);
+        events.back().update(Json{{"skill",guard.value("sourceSkill",0)},{"rawAmount",gross},{"rawEffective",restored},
+            {"rawExcess",gross-restored},{"critical",false},{"calculation",{{"base",gross},{"amount",gross}}}});
     }
 
     void Deal(World& w,Events& events,const Action& strike,const Hit& hit,const std::string& category,
@@ -1907,7 +1966,7 @@ public:
         if (!attack && buffs_.contains(skill)) mechanics::Buffs::Cast({w,events},a,actor,buffs_.at(skill));
         if (circle && mechanics::Enabled(data,"field")) mechanics::Field::Place({w,events},a,actor,circle);
         if (support.target!=Support::None) ApplySupport(w,events,a,units_.at(actor.characterId).stats,support,roll);
-        Drain(w,events,signalStart);
+        Drain(w,events,signalStart,&a);
         const auto afterStart=events.size();
         recipes_.Notify({w,events},a.actor,"afterAction",{{"extra",a.payload.value("extraAction",false)},{"skill",a.skill},{"target",a.target}});
         auto completed=a;
@@ -1932,7 +1991,7 @@ public:
         data.erase("hitScale");
         data.erase("healRoll");
         Modules::Finish({w,events},actor,a,passive_.at(actor.characterId),Level(actor.characterId));
-        Drain(w,events,afterStart);
+        Drain(w,events,afterStart,&a);
         SyncGauge(w);
         mechanics::RefreshSources(w,events,passive_);
         std::erase_if(w.battle.hand, [&](const auto& card) { return Unit(w, card.uid).dead; });
@@ -1951,7 +2010,7 @@ public:
         for (auto& peer:w.battle.entities)
             if (Active(peer) && peer.team==actor.team && peer.entityId!=actor.entityId)
                 recipes_.Run("allyBeforeAction",{w,events},peer,action,recipes_.stat(w,peer,"attack"));
-        Drain(w,events,start);
+        Drain(w,events,start,&action);
         SyncGauge(w);
     }
 

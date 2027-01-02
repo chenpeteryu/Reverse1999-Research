@@ -234,6 +234,35 @@ void PublishActionArea(Frame& frame)
     }
 }
 
+double CardHp(const World& w,const EntityRuntime& u)
+{
+    const auto it=w.mechanics.find("hp");
+    return it==w.mechanics.end()?static_cast<double>(u.currentHp):it->value(u.entityId,static_cast<double>(u.currentHp));
+}
+
+void FinishCardTotal(Frame& frame,const Action& action,Events& events)
+{
+    auto& world=frame.world;
+    if (frame.cardStartHp.empty()) return;
+    const auto& hits=world.mechanics.at("actionDamage");
+    Json targets=Json::array();
+    double sum=0;
+    for (const auto& u:world.battle.entities) {
+        if (!frame.cardStartHp.contains(u.entityId)) continue;
+        const bool hit=std::any_of(hits.begin(),hits.end(),[&](const Json& e){
+            return e.at("recipient")==u.entityId;
+        });
+        const auto before=frame.cardStartHp.at(u.entityId).get<double>();
+        const auto after=CardHp(world,u);
+        if (!hit && before<=after) continue;
+        const double loss=std::max(0.,before-after);
+        sum+=loss;
+        targets.push_back({{"recipient",u.entityId},{"amount",loss},{"before",before},{"after",after}});
+    }
+    events.push_back({{"type","cardTotal"},{"actor",action.actor},{"skill",action.skill},
+                      {"target",action.target},{"amount",sum},{"targets",targets}});
+}
+
 void Execute(Frame& frame, const Rules& rules, Events& events)
 {
     auto& world = frame.world;
@@ -318,6 +347,12 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
                 if (!frame.segment)
                 {
                     area["actions"][frame.cursor]["target"]=action.target;
+                    frame.cardStartHp=Json::object();
+                    if (rules.ShowTotal(action).value_or(true)) {
+                        const auto& source=mechanics::Unit(world,action.actor);
+                        for (const auto& u:world.battle.entities)
+                            if (Active(u) && u.team!=source.team) frame.cardStartHp[u.entityId]=CardHp(world,u);
+                    }
                     rules.BeforeAction(world,action,events);
                 }
                 const bool done = rules.Resolve(world, action, frame.segment, events);
@@ -330,6 +365,18 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
                 }
             }
         }
+        const auto flag=rules.ShowTotal(action);
+        if (!frame.cardStartHp.empty() && (resolved || frame.segment>0)) {
+            const auto& hits=world.mechanics.at("actionDamage");
+            const bool attacked=std::any_of(hits.begin(),hits.end(),[&](const Json& hit){
+                return frame.cardStartHp.contains(hit.at("recipient").get<std::string>()) && !hit.value("periodic",false);
+            });
+            const bool cancelled=std::any_of(events.begin(),events.end(),[&](const Json& ev){
+                return ev.value("type","")=="cancelled" && ev.value("actor","")==action.actor;
+            });
+            if (flag.value_or(attacked) && (attacked || !cancelled)) FinishCardTotal(frame,action,events);
+        }
+        frame.cardStartHp=Json::object();
         ReportKills(world,rules,events);
         ++frame.cursor;
         frame.segment = 0;

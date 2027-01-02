@@ -926,3 +926,26 @@ button { font: inherit; color: inherit; }
 #team-dialog small,#team-status {display:block;font-size:12px;color:#bbcece}
 #team-dialog button:disabled {opacity:.4;cursor:default}
 #team-dialog button:hover:enabled,#team-library:hover,#team-form button {background:#e8cc90;color:#162022}
+
+/* Per-target card result, below the individual hit numbers. */
+.local-float.card-total {
+  z-index:15; pointer-events:none; white-space:nowrap;
+  background:none; border:0; padding:0; margin-top:6.6vh;
+  font:italic 600 clamp(28px,3.2vw,64px)/1 Georgia,"Times New Roman",serif;
+  letter-spacing:-.04em; color:#ffe3dc;
+  -webkit-text-stroke:.025em #9b4543;
+  text-shadow:0 2px 3px #391916,0 0 .24em #853329;
+  animation:cardTotalUp 1.08s ease-out forwards;
+}
+.local-float.card-total::before {
+  content:"TOTAL"; position:absolute; bottom:96%; left:0;
+  padding:.09em .65em .06em .25em; letter-spacing:.035em;
+  font:500 .32em/1 Georgia,serif; color:#fff1c8; -webkit-text-stroke:0;
+  background:linear-gradient(100deg,#a56c3eeb 58%,#99614200);
+}
+@keyframes cardTotalUp {
+  0% {opacity:0;transform:translate(-50%,-20%) scale(.82)}
+  14% {opacity:1;transform:translate(-50%,-52%) scale(1.08)}
+  30%,68% {opacity:1;transform:translate(-50%,-58%)}
+  100% {opacity:0;transform:translate(-50%,-108%)}
+}
