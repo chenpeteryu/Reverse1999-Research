@@ -74,19 +74,33 @@ double CriticalStats::Factor(double overflowRate) const
     return std::max(0.0,multiplier+std::max(0.0,chance-1)*overflowRate);
 }
 
+static double EffectiveDefense(const Hit& hit)
+{
+    return hit.genesis ? 0.0 : hit.defense*(1-hit.defenseDown)*(1-hit.penetration);
+}
+
+static double AttackTerm(const Hit& hit)
+{
+    return hit.genesis ? hit.attack : std::max(hit.attack-EffectiveDefense(hit),hit.attack*.1);
+}
+
 Json Hit::Trace() const
 {
-    return {{"attack",attack},{"defense",genesis?0.0:defense*(1-defenseDown)*(1-penetration)},
+    Json trace={{"attack",attack},{"defense",EffectiveDefense(*this)},
         {"defenseDown",genesis?0.0:defenseDown},{"penetration",genesis?0.0:penetration},
         {"rate",rate},{"bonus",std::max(0.0,1+(genesis?genesisBonus:bonus))},{"power",genesis&&!useGenesisPower?1:std::max(0.0,1+power)},
         {"restraint",genesis?1:restraint},{"critical",critical},{"periodic",periodicFactor},
         {"final",finalFactor},{"amount",Calculate()}};
+    if (!genesis) {
+        trace["attackTerm"]=AttackTerm(*this);
+        if (attack-EffectiveDefense(*this)<AttackTerm(*this)) trace["attackFloor"]=attack*.1;
+    }
+    return trace;
 }
 
 double Hit::Calculate() const
 {
-    const double base = genesis ? attack :
-        attack - defense * (1 - defenseDown) * (1 - penetration);
+    const double base=AttackTerm(*this);
     const auto positive=[](double v){return std::max(0.0,v);};
     const double factors=genesis ? positive(1+genesisBonus)*(useGenesisPower?positive(1+power):1.0) :
         positive(1+bonus)*positive(1+power)*positive(restraint);

@@ -1126,7 +1126,23 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
             h.attack = 100.5; h.defense = 100; h.penetration = .25; h.defenseDown = .5;
             Check(h.Calculate() == 63, "stage: fractional defense");
             h.defense = 999;
-            Check(h.Calculate() == 0, "stage: no minimum");
+            Check(std::abs(h.Calculate()-10.05)<1e-10,"stage: fractional attack floor");
+            {
+                Hit x;
+                x.attack=100; x.defense=470;
+                Check(x.Calculate()==10 && x.Trace().at("attackFloor")==10 && x.Trace().at("attackTerm")==10,"stage: high defense");
+                x.attack=1000; x.rate=2;
+                for (int def:{800,900,950,1200}) {
+                    x.defense=def;
+                    Check(x.Calculate()==(def==800?400:200) && x.Trace().contains("attackFloor")== (def>900),"stage: floor boundary");
+                }
+                x.bonus=-1;
+                Check(x.Calculate()==0,"stage: floor precedes damage reduction");
+                x.bonus=0; x.defense=800; x.penetration=.2; x.defenseDown=.2;
+                Check(x.Calculate()==976 && x.Trace().at("attackTerm")==488,"stage: defense and penetration");
+                x.genesis=true;
+                Check(x.Calculate()==2000 && !x.Trace().contains("attackTerm"),"stage: genesis bypass");
+            }
             h.genesis = true; h.bonus = .5; h.genesisBonus = .25;
             Check(h.Calculate() == 125.625, "stage: genesis ignores ordinary bonus");
             Check(HandLimit(1,false)==4 && HandLimit(3,true)==7 && HandLimit(4,false)==8, "stage: hand cap");

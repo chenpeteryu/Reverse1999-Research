@@ -3,7 +3,7 @@ window.BattleExtensions.register("calculations", ({state,dom,send,localLog,refre
   function showCalculations() {
     const dialog = document.getElementById("calculation-detail");
     const list = dialog.querySelector(".calc-list");
-    const names = {attack:"攻击", defense:"有效防御", base:"基础量", rate:"倍率", bonus:"创伤区",
+    const names = {attack:"攻击", defense:"有效防御", attackTerm:"攻防项", attackFloor:"触发攻击下限（10%）", base:"基础量", rate:"倍率", bonus:"创伤区",
       defenseDown:"降防比例", penetration:"穿透比例", power:"威力", restraint:"克制", critical:"暴击", periodic:"持续", final:"最终",
       healing:"治疗", shield:"护盾", received:"接收", amount:"结果"};
     const history = records;
@@ -19,7 +19,7 @@ window.BattleExtensions.register("calculations", ({state,dom,send,localLog,refre
       row.append(title);
       for (const [key, value] of Object.entries(event.calculation)) {
         const item = document.createElement("span");
-        const scale = !["base","attack","defense","defenseDown","penetration","amount"].includes(key);
+        const scale = !["base","attack","attackTerm","attackFloor","defense","defenseDown","penetration","amount"].includes(key);
         item.textContent = (names[key] || key) + (scale ? " ×" : " ") + Number(value.toFixed(4));
         item.title = String(value);
         row.append(item);
