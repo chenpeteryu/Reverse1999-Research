@@ -32,5 +32,15 @@ namespace re1999::battle::local::mechanics
 struct Power : Module
 {
     static constexpr const char* Id="eureka";
+    static void Limit(Context ctx,EntityRuntime& owner,int bonus) {
+        auto& d=ctx.world.mechanics;
+        if (!Enabled(d,Id) || !owner.powerInfos.contains(1)) return;
+        auto& power=owner.powerInfos.at(1);
+        auto& base=d["baseEurekaLimit"][owner.entityId];
+        if (base.is_null()) base=power.max;
+        power.max=base.get<std::int64_t>()+bonus;
+        power.num=std::min(power.num,power.max);
+        ctx.events.push_back({{"type","powerLimitChanged"},{"actor",owner.entityId},{"max",power.max},{"power",power.num}});
+    }
 };
 }

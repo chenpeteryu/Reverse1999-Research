@@ -22,6 +22,7 @@ struct Strike
     double missingFraction;
     bool mental, shared;
 };
+using CardTag=std::function<int(const CardState&)>;
 using UltimateTest=std::function<bool(const CardState&)>;
 using TeamCast=std::function<void(Action,int,int)>;
 
@@ -80,7 +81,7 @@ struct Module
     static constexpr const char* Id="";
     static double ActionCrit(const Action&) { return 0; }
     static void AfterDamage(Context,const DamageResult&) {}
-    static void Deal(World&,const UltimateTest&) {}
+    static void Deal(World&,const UltimateTest&,const CardTag&) {}
     static void AfterAllies(Context,const TeamCast&) {}
     static double Crit(const Json&,const EntityRuntime&) { return 0; }
     static void Modify(const Strike&,Hit&) {}
@@ -110,9 +111,9 @@ struct Pipeline
     {
         return ((name==Rules::Id) || ...);
     }
-    static void Deal(World& w,const UltimateTest& ultimate)
+    static void Deal(World& w,const UltimateTest& ultimate,const CardTag& tag={})
     {
-        ((Enabled(w.mechanics,Rules::Id) ? Rules::Deal(w,ultimate) : void()), ...);
+        ((Enabled(w.mechanics,Rules::Id) ? Rules::Deal(w,ultimate,tag) : void()), ...);
     }
     static void AfterAllies(Context ctx,const TeamCast& cast)
     {

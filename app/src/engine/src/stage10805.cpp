@@ -417,6 +417,9 @@ class StageRules final : public LocalRulesBase
         average.independent/=members;
         events.push_back({{"type","improvised"},{"actor",action.actor},{"skill",action.skill},{"points",points},{"hits",count},{"members",members},{"averagePanel",panel},{"averageModifiers",average.values}});
         ActionCriticals criticals{std::generate_canonical<double,53>(w.random)};
+        const auto options=action.payload.value("sharedOptions",Json::object());
+        const double chanceStep=options.value("critStep",0.),damageStep=options.value("critDamageStep",0.);
+        int landed=0;
         for (int i=0;i<count;++i)
         {
             auto note=action;
@@ -424,7 +427,17 @@ class StageRules final : public LocalRulesBase
             if (legal.empty()) break;
             note.target=legal[Pick(w,legal.size())];
             bool ignoredCritical=false;
-            Attack(w,note,events,criticals,ignoredCritical,&panel,&average);
+            auto current=average;
+            if (landed && (chanceStep || damageStep)) {
+                current.Add({{"crit",chanceStep*landed},{"critDamage",damageStep*landed}});
+                criticals=ActionCriticals{std::generate_canonical<double,53>(w.random)};
+            }
+            const auto first=events.size();
+            Attack(w,note,events,criticals,ignoredCritical,&panel,&current);
+            if (std::any_of(events.begin()+first,events.end(),[&](const Json& ev){
+                return ev.value("type","")=="damage" && ev.value("kind","")=="primary" &&
+                    ev.value("source","")==note.actor && ev.value("skill",0LL)==note.skill;
+            })) ++landed;
         }
     }
 
@@ -1423,6 +1436,9 @@ public:
         w.mechanics.erase("openingReplay");
         Modules::Deal(w,[&](const CardState& card) {
             return units_.at(Unit(w,card.uid).characterId).Ritual(card.skillId);
+        },[&](const CardState& card) {
+            const auto* info=Cards().Find(static_cast<int>(card.skillId));
+            return info?info->effectTag:0;
         });
         const auto before=events.size();
         for (auto& u:b.entities) if (Active(u) && u.team=="ally")
@@ -2008,7 +2024,9 @@ public:
                 if (values.contains(target)) in.Add(values.at(target));
                 data.erase("hitAttributes");
             }
-            const bool advantage=!shared && (data.value("forceAdvantage","")==a.actor || Attributes::Advantage(actor.career,victim.career));
+            const auto career=shared?a.payload.value("sharedOptions",Json::object()).value("career",0LL):actor.career;
+            const bool advantage=(!shared && data.value("forceAdvantage","")==a.actor) ||
+                (career>0 && Attributes::Advantage(career,victim.career));
             const auto criticalPanel=CriticalStats::Panel(atk,out,TeamCrit(w,actor))
                 .Against(def,in,shared?0:Modules::ActionCrit(data,a));
             const bool crit=(shared || !units_.at(actor.characterId).basicOnly) && criticals.Decide(w,target,criticalPanel.chance);

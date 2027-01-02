@@ -5,7 +5,7 @@
 #include "armament.hpp"
 #include "poison.hpp"
 #include "glow.hpp"
-#include "eureka.hpp"
+#include "inspiration.hpp"
 #include "re1999/package_logic.hpp"
 
 namespace re1999::battle::local::mechanics
@@ -245,7 +245,7 @@ public:
     {
         static const std::set<std::string> signals={"areaCommitted","shareIncoming","layersDecayed","allyDebuffApplied","receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","positionChanged","positionsSampled","beforeReceiveHit","sourceHitComplete","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","activeLoss","beforeSelect","choiceConfirmed","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction","afterPayment"};
-        static const std::set<std::string> ops={"appendAction","shareDamage","samplePositions","skipHit","discardSkills","groupLimit","enablePoisonCrit","buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
+        static const std::set<std::string> ops={"noteWeight","improvise","eurekaLimit","appendAction","shareDamage","samplePositions","skipHit","discardSkills","groupLimit","enablePoisonCrit","buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
             "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","primaryHit","fieldPolicy","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","forceAdvantage","focusAilments","upgradeHand","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
         for (const auto& row:rows)
         {
@@ -283,6 +283,9 @@ public:
                 throw std::runtime_error("INVALID_LAYER_COUNT");
             if (op=="damage" && row.contains("factor") && (!row.at("factor").is_number() || row.at("factor")<0))
                 throw std::runtime_error("INVALID_DAMAGE_FACTOR");
+            if (op=="noteWeight" || op=="improvise") Inspiration::Validate(row);
+            if (op=="eurekaLimit" && (!row.at("bonus").is_number_integer() || row.at("bonus")<0 || row.at("bonus")>10000))
+                throw std::runtime_error("INVALID_EUREKA_LIMIT");
             if (op=="pool") {
                 if (row.contains("exclude")) (void)row.at("exclude").get<std::set<int>>();
                 const auto& pool=row.at("candidates");
@@ -1482,6 +1485,8 @@ public:
                 if (slots.size()>row.at("count").get<size_t>()) slots.resize(row.at("count").get<size_t>());
                 ctx.events.push_back({{"type","positionsSampled"},{"actor",id},{"positions",slots}});
             }
+            else if (op=="noteWeight" || op=="improvise") Inspiration::Apply(ctx,owner,row);
+            else if (op=="eurekaLimit") Power::Limit(ctx,owner,row.at("bonus").get<int>());
             else if (op=="appendAction") {
                 ctx.events.push_back({{"type","committedTail"},{"actor",id},{"skill",row.at("cast")},
                     {"extra",true},{"priorityMark",row.value("priorityMark",0)}});
@@ -1835,6 +1840,8 @@ private:
                         context[keyName]=action.payload.at(keyName);
                 for (const auto* attackField:{"attackPhase","attackPrimary","phaseIndex","hitIndex","attackTargets","hitCount","segmentId"})
                     if (action.payload.contains(attackField)) context[attackField]=action.payload.at(attackField);
+                for (const auto* keyName:{"pool","used","roundPool","dealPool","extraNotes","improvBonus"})
+                    context[keyName]=data.value(keyName,0.);
                 if (action.payload.contains("sharedFrom")) context["sharedFrom"]=action.payload.at("sharedFrom");
                 if (signal=="shareIncoming") context["incoming"]=action.payload.at("incoming");
                 if (signal=="beforeReceiveHit" || signal=="beforeHit" || signal=="shareIncoming" || damage)
@@ -1895,7 +1902,7 @@ private:
                         {"damageFamily",data.value("damageFamilies",Json::object()).value(u.entityId,0)},
                         {"burn",data.contains("burn") && data.at("burn").contains(u.entityId)?data.at("burn").at(u.entityId).value("layers",0):0},
                         {"halo",data.contains("halo") && data.at("halo").contains(u.entityId)?data.at("halo").at(u.entityId).value("layers",0):0},
-                        {"hp",u.currentHp},{"maxHp",u.maxHp},{"shield",u.shieldValue},{"gauge",u.exPoint},{"power",Eureka(u)}});
+                        {"hp",u.currentHp},{"maxHp",u.maxHp},{"shield",u.shieldValue},{"gauge",u.exPoint},{"power",Eureka(u)},{"eurekaLimit",u.powerInfos.contains(1)?u.powerInfos.at(1).max:0}});
                 for (const auto& card:w.battle.hand)
                     context["hand"].push_back({{"actor",card.uid},{"skill",card.skillId},{"energy",card.energy},{"extraInfos",card.extraInfos},{"ignoreHandLimit",card.ignoreHandLimit}});
                 for (const auto* field:{"circle","contracts","charges","timed","actionArea","objects","extraSelection","moxieLimits","layerLimits"})
