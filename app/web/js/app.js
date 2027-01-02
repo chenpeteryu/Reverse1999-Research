@@ -1262,6 +1262,9 @@
     return ({ active_1: "神秘术 I", active_2: "神秘术 II", unique: "至终仪式" })[group] || "技能";
   }
 
+  let primaryTracks=null;
+  const tracksReady=fetch(ASSET_BASE+"presentation/primary-tracks.json").then(r=>r.ok?r.json():null)
+    .then(t=>{if(t?.skills && t?.timelines)primaryTracks=t;}).catch(()=>{});
   const cardBase = ASSET_BASE+"card-ui/";
   let cardArt = {};
   const cardReady = fetch(cardBase+"index.json").then(r=>r.json()).then(data=>{
@@ -2659,6 +2662,37 @@
     return same;
   }
 
+  // Only confirmed ordinary type-3 tracks may supply missing hit markers.
+  function withPrimaryTrack(skill,cast,rows,tracks) {
+    if (!skill || !tracks || cast.timeline && cast.timeline!==skill.timeline) return skill;
+    const name=skill.timeline, id=String(skill.id??cast.skill);
+    if (!Object.hasOwn(tracks.skills,id) || !Object.hasOwn(tracks.timelines,name)) return skill;
+    const hits=rows.filter(e=>e.type==="damage" && e.kind==="primary" && !e.periodic &&
+      e.source===cast.actor && [cast.skill,cast.variant,skill.id].some(k=>k!=null && String(k)===String(e.skill)));
+    if (!hits.length || hits.some(e=>e.attackPhase!=="primary" || !["mental","reality"].includes(e.category)) ||
+        new Set(hits.map(e=>e.recipient)).size!==hits.length) return skill;
+    const track=tracks.timelines[name], original=skill.presentationEvents||[];
+    const markers=original.filter(e=>e.type===3 && Number(e.params?.[3])>0).sort((a,b)=>a.startMs-b.startMs);
+    if (markers.length && (markers.length!==track.length || markers.some((m,i)=>
+        m.startMs!==track[i].ms || Number(m.params[3])!==Number(track[i].ratio) ||
+        String(m.params[5])!==track[i].last || m.params.slice(6,10).some(p=>p && p!=="0")))) return skill;
+    const events=markers.length ? original : original.concat(track.map(t=>({
+      type:3,startMs:t.ms,durationMs:0,params:["hit","","",t.ratio,"",t.last]
+    })));
+    return {...skill,presentationEvents:events,primaryTrack:track,onlyHitTrack:!original.length};
+  }
+
+  function splitPrimary(total,track) {
+    let left=total;
+    return track.map(({ratio},i)=>{
+      if(i===track.length-1)return left;
+      const [whole,frac=""]=String(ratio).split(".");
+      const n=Number(BigInt(total)*BigInt(whole+frac)/(10n**BigInt(frac.length)));
+      left-=n;
+      return n;
+    });
+  }
+
   // Presentation-only ledger. No writes to authoritative battle state or damage recipes.
   function timelineLedger(before, after, events) {
     const vitals=new Map(), displayed=new Set(), retiring=new Set();
@@ -2758,6 +2792,20 @@
         // Consume an explicit sequence only when the source rows have an unambiguous mapping.
         const direct=lines.length===selected.length && lines.length>1;
         if(!direct && (lines.length!==1 || Math.abs(selected.reduce((n,e)=>n+weight(e),0)-1)>0.0001))continue;
+        if (!direct && selected.length>1) {
+          const e=lines[0];
+          if (e.attackPhase==="bounce" || e.category==="genesis" || e.category==="stableGenesis")continue;
+          if (skill.primaryTrack && e.kind==="primary" && e.attackPhase==="primary" &&
+              selected.length===skill.primaryTrack.length && Number.isSafeInteger(e.gross) && e.gross>=0) {
+            const amounts=splitPrimary(e.gross,skill.primaryTrack);
+            selected.forEach((node,i)=>{
+              if(!plan.has(node))plan.set(node,[]);
+              plan.get(node).push({key,e,num:amounts[i],share:e.gross?amounts[i]/e.gross:weight(node),
+                final:i===selected.length-1,split:true});
+            });
+            continue;
+          }
+        }
         let ratio=0,shown=0;
         selected.forEach((node,i)=>{
           const e=lines[direct?i:0], final=direct||i===selected.length-1;
@@ -2799,8 +2847,8 @@
           const action=(e.critical&&node.params[1])||node.params[0]||"hit";
           if(v.dead)retire(actor,key);
           else if(e.type!=="hpLoss" && actor && num!==0 && !spineStage.playOneShot(key,action))spineStage.playOneShot(key,"hit");
-          if(num || !e.gross)showLocalFloat(key,(e.critical?"✦ ":"")+(e.advantage?"↑ ":"")+"-"+num,damageStyle(e),true);
-          window.dispatchEvent(new CustomEvent("timeline-impact",{detail:{type:e.type,skill:skill.id??cast.skill,key,ms:node.startMs,elapsed,num,hp,shield,dead:v.dead,final}}));
+          if(part.split || num || !e.gross)showLocalFloat(key,(e.critical?"✦ ":"")+(e.advantage?"↑ ":"")+"-"+num,damageStyle(e),true);
+          window.dispatchEvent(new CustomEvent("timeline-impact",{detail:{type:e.type,kind:e.kind,category:e.category,critical:e.critical,skill:skill.id??cast.skill,key,ms:node.startMs,elapsed,num,hp,shield,dead:v.dead,final}}));
         }
       };
     }
@@ -2932,7 +2980,7 @@
         }
         const actor = localEntityForEvent(previousState,newState,event.actor);
         const character=characterById(actor?.characterId);
-        const skill=window.BattleProjection.resolve(character,event.skill,event.variant??action?.variant,event.timeline);
+        let skill=window.BattleProjection.resolve(character,event.skill,event.variant??action?.variant,event.timeline);
         const effects=Array.isArray(event.actEffect)?event.actEffect.slice():[];
         if(type!=="cast" && !skill)continue;
         currentCast = {actor:event.actor, skill,
@@ -2955,7 +3003,12 @@
         const requested = event.target || action?.target;
         const target = defenders.size && !defenders.has(requested) ? defenders.values().next().value : requested;
         if (target && !defenders.size) defenders.add(target);
+        skill=withPrimaryTrack(skill,event,damageRows,primaryTracks);
         if (skill?.presentationEvents?.length && spineStage && window.BattlePresentation) {
+          if (skill.onlyHitTrack) {
+            const animation=window.LocalAssets?.resolveSkill?.(event.skill,actor?.characterId)?.presentationAnimation;
+            if(animation)spineStage.playOneShot(event.actor,animation);
+          }
           const completed=await playSequence(character,skill,event.actor,target,defenders,effects,event.followUps,
             ()=>!local.skipPresentation && local.generation===state.local.generation,ledger.bind(skill,damageRows,event),
             {events:actionEvents,actEffect:event.actEffect||[]});
@@ -5010,7 +5063,7 @@
   }
 
   async function onCatalog(message) {
-    await cardReady;
+    await Promise.all([cardReady,tracksReady]);
     state.catalog = message;
     panels.mount(message,{state,dom,localEntityLabel,send,localLog,refreshLocalChrome,reportState,selectedStage,esc,openModal});
     await Promise.all((message.characters || []).filter(c=>c.cameraFile).map(character=>

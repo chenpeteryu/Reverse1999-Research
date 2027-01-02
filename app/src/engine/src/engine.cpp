@@ -684,6 +684,7 @@ void LoadAddons(const std::filesystem::path& dir, const InterfaceFiles::Paths& p
                     skill.id=GetInt64Or(src,"id");
                     skill.rank=GetInt64Or(src,"rank");
                     skill.name=GetStringOr(src,"name");
+                    skill.timeline=GetStringOr(src,"timeline");
                     skill.description=GetStringOr(src,"description");
                     skill.presentationAnimation=GetStringOr(src,"presentationAnimation");
                     skill.skillEffect=GetInt64Or(src,"skillEffect");
