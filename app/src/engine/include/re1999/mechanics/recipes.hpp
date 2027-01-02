@@ -190,9 +190,9 @@ public:
 
     void Bind(const std::string& key,const Json& rows,const Passives& passives)
     {
-        static const std::set<std::string> signals={"allyDebuffApplied","receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","sourceHitComplete","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
+        static const std::set<std::string> signals={"allyDebuffApplied","receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","beforeReceiveHit","sourceHitComplete","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","activeLoss","beforeSelect","choiceConfirmed","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction","afterPayment"};
-        static const std::set<std::string> ops={"discardSkills","groupLimit","enablePoisonCrit","buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
+        static const std::set<std::string> ops={"skipHit","discardSkills","groupLimit","enablePoisonCrit","buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
             "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","primaryHit","fieldPolicy","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
         for (const auto& row:rows)
         {
@@ -336,6 +336,8 @@ public:
                 for (const auto& skill:ids) if (!skill.is_number_integer() || skill<=0)
                     throw std::runtime_error("INVALID_DISCARD_ID");
             }
+            if (op=="skipHit" && row.at("on")!="beforeReceiveHit")
+                throw std::runtime_error("INVALID_SKIP_HIT_PHASE");
             if (op=="groupLimit" && (row.at("on")!="cast" || !row.at("count").is_number_integer() ||
                 row.at("count")<1 || row.at("count")>64)) throw std::runtime_error("INVALID_GROUP_LIMIT");
             if (op=="segment") {
@@ -1326,6 +1328,10 @@ public:
                 data["eye"]=after;
                 ctx.events.push_back({{"type","resourceChanged"},{"actor",id},{"resource","eye"},{"before",before},{"after",after}});
             }
+            else if (op=="skipHit") {
+                if (id==action.target) ctx.events.push_back({{"type","hitSkipped"},{"actor",action.actor},
+                    {"target",id},{"skill",action.skill}});
+            }
             else if (op=="groupLimit") data["groupLimits"][id]=row.at("count");
             else if (op=="segment") {
                 auto& list=data["segments"][id];
@@ -1661,6 +1667,8 @@ private:
                         context[keyName]=action.payload.at(keyName);
                 for (const auto* attackField:{"attackPhase","attackPrimary","phaseIndex","hitIndex","attackTargets","hitCount","segmentId"})
                     if (action.payload.contains(attackField)) context[attackField]=action.payload.at(attackField);
+                if (signal=="beforeReceiveHit" || signal=="beforeHit" || damage)
+                    context["sourceType"]=action.payload.value("sourceType",damage?damage->kind:std::string("skill"));
                 if (signal=="afterAction") context["removedCards"]=action.payload.value("removedCards",Json::array());
                 context["replayed"]=action.payload.value("replayed",false);
                 if (signal=="choiceConfirmed") context["choice"]=action.payload.at("choice");

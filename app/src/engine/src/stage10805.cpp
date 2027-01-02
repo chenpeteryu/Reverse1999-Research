@@ -1708,25 +1708,26 @@ public:
                     targets[index]=legal[Pick(w,legal.size())];
             }
             const auto& target=targets[index];
-            const auto& dodgeMarks=data.at("timed");
-            if (!a.ultimate && std::any_of(dodgeMarks.begin(),dodgeMarks.end(),[&](const Json& mark){
-                    return mark.at("target")==target && mechanics::Status::Has(mark,"evade_non_ritual");
-                })) {
-                events.push_back({{"type","evaded"},{"actor",a.actor},{"target",target},{"skill",skill}});
-                continue;
-            }
-            if (std::find(contacted.begin(),contacted.end(),target)==contacted.end()) contacted.push_back(target);
             auto& victim = Unit(w, target);
             auto strike=a;
             strike.target=target;
             strike.payload["attackPrimary"]=targets.front();
             strike.payload["attackPhase"]=finishing?"finishAll":bounce?"bounce":"primary";
             strike.payload["phaseIndex"]=finishing?index-primaryCount+1:index+1;
-            strike.payload["hitIndex"]=++hitCount;
+            strike.payload["hitIndex"]=hitCount+1;
             if (const auto* card=Cards().Find(static_cast<int>(a.skill))) strike.payload["rank"]=card->skillLevel;
             strike.payload["targetCount"]=finishing?targets.size()-primaryCount:primaryCount;
             auto out=attackPanel;
             strike.payload["hitFamily"]=mental?2:1;
+            strike.payload["sourceType"]=shared?"shared":a.ultimate?"ritual":
+                units_.at(actor.characterId).basicOnly?"basic":"skill";
+            const auto responseStart=events.size();
+            recipes_.Run("beforeReceiveHit",{w,events},victim,strike,recipes_.stat(w,victim,"attack"));
+            if (std::any_of(events.begin()+responseStart,events.end(),[](const Json& e){
+                    return e.value("type","")=="hitSkipped";
+                })) continue;
+            ++hitCount;
+            if (std::find(contacted.begin(),contacted.end(),target)==contacted.end()) contacted.push_back(target);
             data.erase("hitPower");
             data.erase("primaryHit");
             if (!shared) recipes_.Run("beforeHit",{w,events},actor,strike,out.Stat(atk,"attack"));

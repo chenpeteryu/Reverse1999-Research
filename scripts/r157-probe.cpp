@@ -89,23 +89,34 @@ int main() try {
    check(st.at("discarded")==6 && w.battle.hand.size()==2,"discard rank and owner");
  }
  {
-   def.erase("program");def["battleRules"]=Json::array();
+   def["battleRules"]=Json::parse(R"([{"on":"beforeReceiveHit","op":"invoke","method":"check"}])");
+   def["program"]={{"signals",Json::array()},{"code",R"(
+     state.last=ctx.sourceType
+     if ctx.sourceType=="basic" then return {state=state,ops={{op="skipHit"}}} end
+     return {state=state}
+   )"}};
    auto plan=BuildWorldFromContent(catalog,"stage.test4",{"character.37"});
    auto rules=CreateStage10805(plan,catalog);auto& w=plan.world;Events log;
    rules->Initialize(w,log);rules->Begin(w,log);
    for(auto& u:w.battle.entities) if(u.entityId=="ally-1" || u.entityId=="enemy-1")
      mechanics::Buffs::Apply({w,log},{u.entityId,1,u.entityId},u,
        {{"id",994},{"group",994},{"turns",2},{"negative",false},{"modifiers",Json::object()},
-        {"tags",Json::array({"evade_non_ritual","expire_after_action"})}});
+        {"tags",u.team=="enemy"?Json::array({"evade_non_ritual"}):Json::array({"expire_after_action"})}});
    log.clear();
-   Action action{"ally-1",30660111,"enemy-1"};
+   auto action=rules->EnemyChoices(w,{}).front();
+   action.target="ally-1";
+   auto count=[&](const char* kind){
+     return std::count_if(log.begin(),log.end(),[&](const auto& e){return e.at("type")==kind;});
+   };
    rules->Resolve(w,action,0,log);
-   int missed=0,expired=0;
-   for(auto& ev:log){
-     if(ev.at("type")=="evaded")++missed;
-     if(ev.at("type")=="expired" && ev.at("mark").at("target")=="ally-1")++expired;
-     if(ev.at("type")=="damage")throw std::runtime_error("dodge damage");
-   }
-   check(missed==1 && expired==1,"dodge and expiry");
+   check(count("hitSkipped")==1 && count("damage")==0,"recipient opted out");
+   log.clear();
+   action.ultimate=true;
+   rules->Resolve(w,action,0,log);
+   check(count("damage")>0 && w.mechanics.at("packageState").at("entity/ally-1").at("last")=="ritual","ritual source");
+   log.clear();
+   rules->Resolve(w,{"ally-1",30660111,"enemy-1"},0,log);
+   check(count("damage")>0 && !count("hitSkipped"),"legacy tag has no built-in effect");
+   check(count("expired")==1,"holder expiry");
  }
 } catch(const std::exception& ex){std::cerr<<ex.what();return 1;}

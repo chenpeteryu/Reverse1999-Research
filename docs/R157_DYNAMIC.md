@@ -79,7 +79,7 @@ temporary 可附 entityId 精确限定受益人，与 target 取交集。先扫�
 
 ### R156-06
 
-通用状态 tags 使用 ["evade_non_ritual","expire_after_action"]。前者使非仪式被选中后跳过该次命中及命中附效，产生 evaded。后者在持有者完成行动时解除其行动前已存在的实例，新授予的实例保留。持续回合由角色按塑造填写。
+R158 已取代本条。请读 R158_SOURCE.md。角色脚本在 beforeReceiveHit 读取来源并自行判断，旧闪避标签不再生效。expire_after_action 仅负责计时。
 
 ### R156-07
 
