@@ -372,6 +372,17 @@ class StageRules final : public LocalRulesBase
         });
     }
 
+    // One decision per target and action, including repeated bounces and finishers.
+    struct ActionCriticals {
+        double firstRoll;
+        std::map<std::string,bool> decisions{};
+        bool Decide(World& world,const std::string& target,double chance) {
+            if (const auto it=decisions.find(target);it!=decisions.end()) return it->second;
+            const double roll=decisions.empty()?firstRoll:std::generate_canonical<double,53>(world.random);
+            return decisions.emplace(target,roll<std::clamp(chance,0.,1.)).first->second;
+        }
+    };
+
     void TeamAttack(World& w,Events& events,const Action& action,int points,int count) const
     {
         double members=0;
@@ -395,7 +406,7 @@ class StageRules final : public LocalRulesBase
         for (auto& v:average.values) v=v.get<double>()/members;
         average.independent/=members;
         events.push_back({{"type","improvised"},{"actor",action.actor},{"skill",action.skill},{"points",points},{"hits",count},{"members",members},{"averagePanel",panel},{"averageModifiers",average.values}});
-        const double roll=std::generate_canonical<double,53>(w.random);
+        ActionCriticals criticals{std::generate_canonical<double,53>(w.random)};
         for (int i=0;i<count;++i)
         {
             auto note=action;
@@ -403,7 +414,7 @@ class StageRules final : public LocalRulesBase
             if (legal.empty()) break;
             note.target=legal[Pick(w,legal.size())];
             bool ignoredCritical=false;
-            Attack(w,note,events,roll,ignoredCritical,&panel,&average);
+            Attack(w,note,events,criticals,ignoredCritical,&panel,&average);
         }
     }
 
@@ -1774,7 +1785,7 @@ public:
         recipes_.Run("receivedDamage",{w,events},target,observed,0,0,0,{},"",&result);
     }
 
-    void Attack(World& w, const Action& a, Events& events, double roll, bool& anyCritical, const Json* shared=nullptr, const Attributes* team=nullptr) const
+    void Attack(World& w, const Action& a, Events& events, ActionCriticals& criticals, bool& anyCritical, const Json* shared=nullptr, const Attributes* team=nullptr) const
     {
         auto& data = w.mechanics;
         auto& actor = Unit(w, a.actor);
@@ -1884,7 +1895,8 @@ public:
             const bool advantage=!shared && (data.value("forceAdvantage","")==a.actor || Attributes::Advantage(actor.career,victim.career));
             const auto criticalPanel=CriticalStats::Panel(atk,out,TeamCrit(w,actor))
                 .Against(def,in,shared?0:Modules::ActionCrit(data,a));
-            const bool crit=(shared || !units_.at(actor.characterId).basicOnly) && roll<std::clamp(criticalPanel.chance,0.0,1.0);
+            const bool crit=(shared || !units_.at(actor.characterId).basicOnly) && criticals.Decide(w,target,criticalPanel.chance);
+            events.at(castIndex)["criticalByTarget"][target]=crit;
             const double critFactor=crit?criticalPanel.Factor(out.Get("overflowToCritDamage")):1;
             if (index==0) events.at(castIndex)["critical"]=crit;
             const bool sturdy = data.contains("sturdy") && data.at("sturdy").value(victim.entityId,0)>0;
@@ -2098,7 +2110,8 @@ public:
             }
             auto basic=a;
             if (std::find(legal.begin(),legal.end(),a.target)==legal.end()) basic.target=legal[Pick(w,legal.size())];
-            Attack(w,basic,events,1.0,anyCritical);
+            ActionCriticals criticals{1.0};
+            Attack(w,basic,events,criticals,anyCritical);
             mechanics::Buffs::Trigger({w,events},a.actor,"afterAttack");
             expireOwnerMarks();
             recipes_.Notify({w,events},a.actor,"afterAction",{{"anyCritical",anyCritical},{"ultimate",a.ultimate},{"skill",a.skill},{"target",basic.target},{"extra",a.payload.value("extraAction",false)}});
@@ -2167,7 +2180,8 @@ public:
         const int circle=circles_.contains(skill) ? circles_.at(skill) : 0;
         const bool attack=rates_.at(skill)>0;
         const double roll=std::generate_canonical<double,53>(w.random);
-        if (attack) Attack(w,a,events,roll,anyCritical);
+        ActionCriticals criticals{roll};
+        if (attack) Attack(w,a,events,criticals,anyCritical);
         else if (buffs_.contains(skill) || circle || configured || support.target!=Support::None)
             events.push_back({{"type","cast"},{"actor",a.actor},{"skill",a.skill}});
         else events.push_back({{"type","unverified"},{"actor",a.actor},{"skill",a.skill},{"reason","EFFECT_NOT_IMPLEMENTED"}});
