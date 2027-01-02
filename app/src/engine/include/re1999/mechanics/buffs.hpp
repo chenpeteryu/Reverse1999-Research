@@ -11,6 +11,15 @@ struct BuffTable
 
     static bool Valid(const Json& row)
     {
+        for (const auto* flag:{"removeOnSourceExit","removeOnHolderExit"})
+            if (row.contains(flag) && !row.at(flag).is_boolean()) return false;
+        if (row.contains("lethalGuard")) {
+            const auto& guard=row.at("lethalGuard");
+            if (!guard.is_object() || !guard.contains("restore") || !guard.at("restore").is_number() ||
+                !(guard.at("restore")>0 && guard.at("restore")<=1) ||
+                (guard.contains("cleanse") && !guard.at("cleanse").is_boolean()) ||
+                row.value("stacking","replace")!="replace" || row.value("independent",false)) return false;
+        }
         if (row.contains("layerPolicy")) {
             const auto& policy=row.at("layerPolicy");
             if (!policy.is_object() || (policy.value("resource","")!="burn" && policy.value("resource","")!="halo")) return false;
@@ -20,7 +29,7 @@ struct BuffTable
         if (row.contains("tags")) Status::Validate(row);
         if (row.contains("definitionId") || row.contains("poison")) return false; // Internal instance data only.
         if (!row.is_object() || !row.contains("modifiers") || !row.at("modifiers").is_object() ||
-            (row.at("modifiers").empty() && !row.contains("layerPolicy") && !row.contains("tags") && !row.contains("immuneCategories") && !row.contains("roundHeal") && !row.contains("onHitGenesis") && !row.contains("featureTypes") && !row.contains("featureIds") &&
+            (row.at("modifiers").empty() && !row.contains("lethalGuard") && !row.contains("layerPolicy") && !row.contains("tags") && !row.contains("immuneCategories") && !row.contains("roundHeal") && !row.contains("onHitGenesis") && !row.contains("featureTypes") && !row.contains("featureIds") &&
              !row.contains("typeId") && !row.contains("rebound"))) return false;
         if (row.contains("clock") && row.at("clock")!="round" && row.at("clock")!="manual" && row.at("clock")!="event") return false;
         if (row.value("clock","round")=="event" && !row.contains("timers")) return false;
@@ -192,6 +201,20 @@ struct Buffs
         return false;
     }
 
+    static void OnExit(Context ctx,const std::string& id)
+    {
+        auto& data=ctx.world.mechanics;
+        if (!data.contains("timed")) return;
+        auto& marks=data.at("timed");
+        for (auto it=marks.begin();it!=marks.end();) {
+            if ((it->value("removeOnSourceExit",false) && it->at("source")==id) ||
+                (it->value("removeOnHolderExit",false) && it->at("target")==id)) {
+                ctx.events.push_back({{"type","expired"},{"reason","exit"},{"actor",id},{"mark",*it}});
+                it=marks.erase(it);
+            } else ++it;
+        }
+    }
+
     static int Dispel(Context ctx,const std::string& target,const std::set<std::string>& categories,
                       const std::string& source,int limit=0)
     {
@@ -347,7 +370,7 @@ struct Buffs
             {"category",category},{"dispellable",row.value("dispellable",true)},
             {"featureIds",row.value("featureIds",Json::array())},{"featureTypes",row.value("featureTypes",Json::array())},{"typeId",row.value("typeId",Json())},{"rebound",row.value("rebound",0.0)},
             {"negative",negative},{"modifiers",row.at("modifiers")}});
-        for (const auto* key:{"layerPolicy","definitionId","params","refreshDuration","iconId","description","snapshotAttack","buffRate","tags","poison","clock","timers","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
+        for (const auto* key:{"removeOnSourceExit","removeOnHolderExit","lethalGuard","layerPolicy","definitionId","params","refreshDuration","iconId","description","snapshotAttack","buffRate","tags","poison","clock","timers","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
             if (row.contains(key)) marks.back()[key]=row.at(key);
         Status::Describe(marks.back());
         marks.back()["sourceSkill"]=action.skill;

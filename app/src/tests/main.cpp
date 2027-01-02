@@ -1356,6 +1356,7 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                       {"on":"cast","skill":9910003,"op":"lock","scope":"team"},
                       {"on":"afterAction","op":"hpLoss","flat":40},
                       {"on":"afterAction","op":"heal","formula":{"missing":0.5}},
+                      {"on":"exit","op":"resource","amount":1,"cap":2,"resource":"departed"},
                       {"on":"death","op":"resource","amount":1,"cap":2,"resource":"fallen"}
                     ])");
                     catalog.characters.at(model.id).definition["gauge"]={{"initial",7},{"label","test"},
@@ -1384,7 +1385,18 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     Check(scene.mechanics.at("objects").size()==2 && scene.reactions.size()==1 &&
                         scene.mechanics.at("charges").at("ally-1").at("energy")==4,"tool tick and summon expiry");
                     Check(scene.mechanics.at("charges").at("ally-1").at("expired")==1,"status expiry dispatched once");
+                    auto leave=scene;
+                    auto& live=leave.battle.entities.front();
+                    live.inList=false;
+                    ext->Depart(leave,live,events);
+                    const auto& counters=leave.mechanics.at("charges").at("ally-1");
+                    Check(counters.at("departed")==1 && !counters.contains("fallen") &&
+                          events.back().at("reason")=="leave","living departure skips death");
+                    who.dead=true;
+                    who.inList=false;
                     ext->Depart(scene,who,events);
+                    Check(scene.mechanics.at("charges").at("ally-1").at("departed")==1 &&
+                          events.back().at("reason")=="death","death dispatches exit");
                     Check(scene.mechanics.at("charges").at("ally-1").at("fallen")==1,"departure trigger");
                     catalog.characters.erase(model.id);
                 }

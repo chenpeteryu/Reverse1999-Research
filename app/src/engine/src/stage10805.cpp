@@ -1477,6 +1477,38 @@ public:
         Drain(w,events,start);
     }
 
+    static void InterceptLethal(World& w,Events& events,EntityRuntime& target,const Action& strike)
+    {
+        auto& data=w.mechanics;
+        if (!data.contains("timed")) return;
+        auto& marks=data.at("timed");
+        const auto found=std::find_if(marks.begin(),marks.end(),[&](const Json& m){
+            return m.contains("lethalGuard") && m.at("target")==target.entityId;
+        });
+        if (found==marks.end()) return;
+        const Json guard=*found;
+        marks.erase(found);
+        const auto& id=target.entityId;
+        events.push_back({{"type","consumed"},{"reason","lethalGuard"},{"mark",guard}});
+        if (guard.at("lethalGuard").value("cleanse",false)) {
+            for (auto it=marks.begin();it!=marks.end();) {
+                if (it->at("target")==id && it->value("negative",false) && it->value("dispellable",true)) {
+                    events.push_back({{"type","dispelled"},{"source",id},{"target",id},{"mark",*it}});
+                    it=marks.erase(it);
+                } else ++it;
+            }
+        }
+        const double restored=static_cast<double>(target.maxHp)*guard.at("lethalGuard").at("restore").get<double>();
+        data["hp"][id]=restored;
+        target.currentHp=static_cast<std::int64_t>(std::floor(restored));
+        target.dead=false;
+        events.push_back({{"type","lethalPrevented"},{"actor",id},{"source",strike.actor},{"skill",strike.skill},
+                          {"instance",guard.at("instance")},{"restored",restored}});
+        Amount{Amount::Kind::Healing,id,id,"direct",target.currentHp,0,0}.Emit(events);
+        events.back().update(Json{{"skill",guard.value("sourceSkill",0)},{"rawAmount",restored},{"rawEffective",restored},
+            {"rawExcess",0.0},{"critical",false},{"calculation",{{"base",restored},{"amount",restored}}}});
+    }
+
     void Deal(World& w,Events& events,const Action& strike,const Hit& hit,const std::string& category,
               const std::string& kind,bool critical,bool shared,bool advantage) const
     {
@@ -1506,6 +1538,8 @@ public:
         if (strike.payload.contains("dot")) events.back()["dot"]=strike.payload.at("dot");
         for (const auto* key:{"segmentId","attackPrimary","attackPhase","phaseIndex","hitIndex"})
             if (strike.payload.contains(key)) events.back()[key]=strike.payload.at(key);
+        if (target.dead && hp>0 && (kind=="primary" || kind=="segment" || kind=="extra") && !strike.actor.empty() &&
+            Unit(w,strike.actor).team!=target.team) InterceptLethal(w,events,target,strike);
         if (kind=="independent") {
             events.back()["calculation"]["baseDamage"]=hit.attack;
             if (lost>0) mechanics::Buffs::Trigger({w,events},target.entityId,"damaged");
@@ -1929,12 +1963,16 @@ public:
             for (auto it=links.begin();it!=links.end();)
                 if (it.key()==lost.entityId || it.value()==lost.entityId) it=links.erase(it);else ++it;
         }
-        const Action death{lost.entityId,0,lost.entityId};
-        recipes_.Notify({w,events},lost.entityId,"death");
-        recipes_.Run("death",{w,events},lost,death);
-        for (auto& other:w.battle.entities)
-            if (Active(other)) recipes_.Run(other.team==lost.team?"allyDeath":"enemyDeath",{w,events},other,death);
-        recipes_.Run("exit",{w,events},lost,death);
+        const Action departure{lost.entityId,0,lost.entityId};
+        if (lost.dead) {
+            recipes_.Notify({w,events},lost.entityId,"death");
+            recipes_.Run("death",{w,events},lost,departure);
+            for (auto& other:w.battle.entities)
+                if (Active(other)) recipes_.Run(other.team==lost.team?"allyDeath":"enemyDeath",{w,events},other,departure);
+        }
+        auto exiting=departure;
+        exiting.payload["origin"]=lost.dead?"death":"leave";
+        recipes_.Run("exit",{w,events},lost,exiting);
         if (w.mechanics.contains("objects")) {
             auto& objects=w.mechanics.at("objects");
             for (auto it=objects.begin();it!=objects.end();) {
@@ -1944,6 +1982,11 @@ public:
             }
         }
         Drain(w,events,start);
+        const auto cleanup=events.size();
+        mechanics::Buffs::OnExit({w,events},lost.entityId);
+        Drain(w,events,cleanup);
+        events.push_back({{"type","unitExit"},{"actor",lost.entityId},{"characterId",lost.characterId},
+            {"team",lost.team},{"position",lost.position},{"reason",lost.dead?"death":"leave"}});
     }
 
     void Killed(World& w,const std::string& source,const std::string& target,std::int64_t skill,Events& events) const override

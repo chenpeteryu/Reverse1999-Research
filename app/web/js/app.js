@@ -2434,6 +2434,23 @@
         localLog(`${event.actor} 灵光 ${event.before} → ${event.after}/${event.max}${event.overflow ? "，溢出 "+event.overflow : ""}${event.inspiration ? "，启示 +"+event.inspiration : ""}`);
         continue;
       }
+      if (type === "unitExit") {
+        const pending=[];
+        const controller=new AbortController();
+        const detail={event:{...event}, actor:spineStage?.actors.find(a=>a.key===event.actor),
+          layer:dom.battleEffectLayer, signal:controller.signal,
+          waitUntil(task){pending.push(Promise.resolve(task));}};
+        window.dispatchEvent(new CustomEvent("battle:unit-exit",{detail}));
+        if(pending.length){
+          let done=false;
+          Promise.allSettled(pending).then(()=>{done=true;});
+          const deadline=performance.now()+3000;
+          while(!done && !local.skipPresentation && local.generation===state.local.generation &&
+                performance.now()<deadline) await localDelay(16);
+        }
+        controller.abort();
+        continue;
+      }
       if (type === "replacement") {
         localLog(`替补换人：${event.out || "?"} 退场 → ${event.in || "?"} 原位入场（position ${event.position ?? "?"}）。`);
         showLocalFloat(event.out || event.in, `${event.out || "?"} → ${event.in || "?"}`, "replacement");
