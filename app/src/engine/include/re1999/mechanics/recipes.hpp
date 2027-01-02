@@ -446,7 +446,7 @@ public:
                 ((row.at("resource")!="gauge" && row.at("resource")!="power") || row.at("amount")<1 || row.at("amount")>1000))
                 throw std::runtime_error("INVALID_ALLY_GAUGE");
             if (op=="enablePoisonCrit" && row.at("on")!="entry") throw std::runtime_error("INVALID_POISON_PROVIDER");
-            if (row.contains("chancePermille") && ((op!="react" && op!="poison") || !row.at("chancePermille").is_number_integer() ||
+            if (row.contains("chancePermille") && ((op!="react" && op!="poison" && op!="resource") || !row.at("chancePermille").is_number_integer() ||
                 row.at("chancePermille")<0 || row.at("chancePermille")>1000)) throw std::runtime_error("INVALID_REACT_CHANCE");
             if (row.contains("targetGroup") && (op!="react" || !row.at("targetGroup").is_number_integer() ||
                 row.at("targetGroup")<1 || row.at("targetGroup")>2147483647)) throw std::runtime_error("INVALID_TARGET_GROUP");
@@ -1090,7 +1090,7 @@ public:
                 if (!data.contains("charges") || !data.at("charges").contains(id) ||
                     data.at("charges").at(id).value(row.at("spend").get<std::string>(),0)<=0) continue;
             }
-            if ((op=="react" || op=="poison") && row.contains("chancePermille")) {
+            if ((op=="react" || op=="poison" || op=="resource") && row.contains("chancePermille")) {
                 const int odds=row.at("chancePermille").get<int>();
                 if (!odds || (odds<1000 && std::uniform_int_distribution<int>(0,999)(w.random)>=odds)) continue;
             }
