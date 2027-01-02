@@ -265,7 +265,16 @@ void AddSturdy(World& w, const std::string& id, int amount)
     counts[id]=counts.value(id,0)+amount;
 }
 
-void ApplySupport(World& w, Events& events, const Action& a, const Json& stats, const Support& s, double roll)
+// One eligible healing decision per healer and recipient for the whole action.
+bool HealingCritical(World& w,Json& decisions,const std::string& source,const std::string& target,double chance)
+{
+    auto& result=decisions[source][target];
+    if (result.is_null())
+        result=std::generate_canonical<double,53>(w.random)<std::clamp(chance,0.,1.);
+    return result.get<bool>();
+}
+
+void ApplySupport(World& w, Events& events, const Action& a, const Json& stats, const Support& s, Json& decisions)
 {
     const auto& actor=Unit(w,a.actor);
     const double maxHp=static_cast<double>(actor.maxHp);
@@ -280,8 +289,6 @@ void ApplySupport(World& w, Events& events, const Action& a, const Json& stats, 
     };
     const auto criticalPanel=CriticalStats::Panel(stats,out,TeamCrit(w,actor));
     const double chance=criticalPanel.chance+s.critBonus+out.Get("healCrit");
-    const bool critical=!s.noCrit && !s.missing && roll<std::clamp(chance,0.0,1.0);
-    const double multiplier=critical ? criticalPanel.multiplier : 1;
     auto* weakest=lowest();
     for (auto& u:w.battle.entities)
     {
@@ -294,6 +301,8 @@ void ApplySupport(World& w, Events& events, const Action& a, const Json& stats, 
         {
             const double missing=static_cast<double>(u.maxHp)-Hp(w,u);
             const double bonus=missing>static_cast<double>(u.maxHp)*.5 ? s.lowHpExtra : 0;
+            const bool critical=!s.noCrit && !s.missing && HealingCritical(w,decisions,a.actor,u.entityId,chance);
+            const double multiplier=critical ? criticalPanel.multiplier : 1;
             Heal(w,events,a.actor,u,attack*(s.attack+bonus)+maxHp*s.maxHp+missing*s.missing
                 +out.Stat(stats,"defense")*s.defense+out.Stat(stats,"mdefense")*s.mdefense,
                 multiplier,critical);
@@ -303,7 +312,8 @@ void ApplySupport(World& w, Events& events, const Action& a, const Json& stats, 
     if (s.secondHeal>0)
         if (auto* u=lowest())
         {
-            Heal(w,events,a.actor,*u,maxHp*s.secondHeal,multiplier,critical);
+            const bool critical=!s.noCrit && HealingCritical(w,decisions,a.actor,u->entityId,chance);
+            Heal(w,events,a.actor,*u,maxHp*s.secondHeal,critical?criticalPanel.multiplier:1,critical);
             if (s.secondSturdy) AddSturdy(w,u->entityId,1);
         }
 }
@@ -940,8 +950,9 @@ public:
         target.dead=hp<=loss;
     }
 
-    void Drain(World& w,Events& events,std::size_t start,const Action* current=nullptr) const
+    void Drain(World& w,Events& events,std::size_t start,const Action* current=nullptr,Json* actionHeals=nullptr) const
     {
+        Json standalone;
         auto& d=w.mechanics;
         mechanics::Buffs::SyncHealth(w);
         std::size_t steps=0;
@@ -1145,9 +1156,9 @@ public:
             const double amount=std::max(0.0,row.value("flat",0.0)+input*row.value("rate",1.0));
             if (op=="heal" || op=="lifesteal") {
                 const bool canCrit=op=="heal" && !mechanics::Recipes::UsesMissing(row) && row.value("critical",true);
-                if (canCrit && !d.contains("healRoll")) d["healRoll"]=std::generate_canonical<double,53>(w.random);
                 const auto criticalPanel=CriticalStats::Panel(stats,out,TeamCrit(w,owner));
-                const bool crit=canCrit && d.at("healRoll").get<double>()<criticalPanel.chance+out.Get("healCrit");
+                const bool crit=canCrit && HealingCritical(w,actionHeals?*actionHeals:standalone[item.at("skill").dump()],
+                    from,to,criticalPanel.chance+out.Get("healCrit"));
                 const auto healStart=events.size();
                 Heal(w,events,from,target,amount,crit?criticalPanel.multiplier:1,crit);
                 if (events.size()>healStart && events.back().value("type","")=="healing") events.back()["skill"]=row.value("sourceSkill",item.at("skill").get<int>());
@@ -2099,7 +2110,11 @@ public:
             }
         };
         bool anyCritical=false;
-        w.mechanics.erase("healRoll");
+        Json actionHeals;
+        if (w.mechanics.contains("pendingHealCriticals")) {
+            actionHeals=std::move(w.mechanics["pendingHealCriticals"]);
+            w.mechanics.erase("pendingHealCriticals");
+        }
         auto& actor = Unit(w, a.actor);
         if (units_.at(actor.characterId).basicOnly)
         {
@@ -2179,16 +2194,17 @@ public:
             out.Get("shield"),[&](const auto& id){return Effects(w,id).Get("shieldReceived");});
         const int circle=circles_.contains(skill) ? circles_.at(skill) : 0;
         const bool attack=rates_.at(skill)>0;
-        const double roll=std::generate_canonical<double,53>(w.random);
-        ActionCriticals criticals{roll};
-        if (attack) Attack(w,a,events,criticals,anyCritical);
+        if (attack) {
+            ActionCriticals criticals{std::generate_canonical<double,53>(w.random)};
+            Attack(w,a,events,criticals,anyCritical);
+        }
         else if (buffs_.contains(skill) || circle || configured || support.target!=Support::None)
             events.push_back({{"type","cast"},{"actor",a.actor},{"skill",a.skill}});
         else events.push_back({{"type","unverified"},{"actor",a.actor},{"skill",a.skill},{"reason","EFFECT_NOT_IMPLEMENTED"}});
         if (!attack && buffs_.contains(skill)) mechanics::Buffs::Cast({w,events},a,actor,buffs_.at(skill));
         if (circle && mechanics::Enabled(data,"field")) mechanics::Field::Place({w,events},a,actor,circle);
-        if (support.target!=Support::None) ApplySupport(w,events,a,units_.at(actor.characterId).stats,support,roll);
-        Drain(w,events,signalStart,&a);
+        if (support.target!=Support::None) ApplySupport(w,events,a,units_.at(actor.characterId).stats,support,actionHeals);
+        Drain(w,events,signalStart,&a,&actionHeals);
         const auto afterStart=events.size();
         if (attack) mechanics::Buffs::Trigger({w,events},a.actor,"afterAttack");
         expireOwnerMarks();
@@ -2217,9 +2233,8 @@ public:
             {"extra",a.payload.value("extraAction",false)},{"ultimate",a.ultimate},{"played",a.played.has_value()},
             {"original",a.played?a.played->skillId:0},{"enchants",a.played?a.played->enchants:std::vector<int>{}}});
         data.erase("hitScale");
-        data.erase("healRoll");
         Modules::Finish({w,events},actor,a,passive_.at(actor.characterId),Level(actor.characterId));
-        Drain(w,events,afterStart,&a);
+        Drain(w,events,afterStart,&a,&actionHeals);
         SyncGauge(w);
         mechanics::RefreshSources(w,events,passive_);
         std::erase_if(w.battle.hand, [&](const auto& card) { return Unit(w, card.uid).dead; });
@@ -2238,7 +2253,9 @@ public:
         for (auto& peer:w.battle.entities)
             if (Active(peer) && peer.team==actor.team && peer.entityId!=actor.entityId)
                 recipes_.Run("allyBeforeAction",{w,events},peer,action,recipes_.stat(w,peer,"attack"));
-        Drain(w,events,start,&action);
+        Json pending;
+        Drain(w,events,start,&action,&pending);
+        if (!pending.is_null()) w.mechanics["pendingHealCriticals"]=std::move(pending);
         SyncGauge(w);
     }
 
