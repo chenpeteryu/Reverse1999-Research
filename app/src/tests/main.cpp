@@ -1334,7 +1334,7 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     state.battle.hand.clear();
                     owner.exPoint=7;
                     poolRules->Begin(state,events);
-                    Check(state.battle.hand.size()==2 && state.battle.hand.back().skillId==9910004,
+                    Check(state.battle.hand.size()>=2 && state.battle.hand[1].skillId==9910004,
                           "two affordable rituals");
                     auto draft=state;
                     draft.battle.actPoint=2;
@@ -1375,7 +1375,8 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                     scene.battle.actPoint=2;
                     auto preview=scene;
                     const auto chosen=ext->Plan(preview,re1999::Json::array({play}));
-                    Check(chosen.canSubmit && chosen.locked.size()==1 && chosen.locked.front() &&
+                    Check(chosen.canSubmit && chosen.locked.size()==scene.battle.hand.size()-1 && !chosen.locked.empty() &&
+                        std::all_of(chosen.locked.begin(),chosen.locked.end(),[](bool value){return value;}) &&
                         !scene.mechanics.contains("cardLocks"),"preview locks remaining hand without mutating session");
                     ext->Resolve(scene,{"ally-1",9910003,"enemy-1",true},0,events);
                     Check(ext->Controlled(scene,{"ally-1",9910001}) && who.currentHp==who.maxHp-20 && who.exPoint==5,
@@ -1664,7 +1665,7 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                         const auto& b = frame.world.battle;
                         if (i==1)
                         {
-                            Check(frame.enemies.size()==3 && b.hand.size()>=1 && b.hand.size()<=2, "stage: opening");
+                            Check(frame.enemies.size()==3 && b.hand.size()==4 && (seed==11 ? b.hand.front().skillId==30660131 : (b.hand[0].skillId==b.hand[2].skillId && b.hand[0].skillId!=b.hand[1].skillId)), "stage: opening");
                             Check(sim.Advance(*rules,"r90",frame.revision,re1999::Json::array()).error=="AP_REMAINING", "stage: no pass");
                         }
                         if (b.hand.empty()) break;

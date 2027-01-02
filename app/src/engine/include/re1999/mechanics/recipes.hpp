@@ -243,9 +243,9 @@ public:
 
     void Bind(const std::string& key,const Json& rows,const Passives& passives)
     {
-        static const std::set<std::string> signals={"areaCommitted","shareIncoming","layersDecayed","allyDebuffApplied","receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","positionChanged","positionsSampled","beforeReceiveHit","sourceHitComplete","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
+        static const std::set<std::string> signals={"enemyAction","enemyPhaseEnd","sharedPanel","sharedHit","areaCommitted","shareIncoming","layersDecayed","allyDebuffApplied","receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","positionChanged","positionsSampled","beforeReceiveHit","sourceHitComplete","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","activeLoss","beforeSelect","choiceConfirmed","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction","afterPayment"};
-        static const std::set<std::string> ops={"noteWeight","improvise","eurekaLimit","appendAction","shareDamage","samplePositions","skipHit","discardSkills","groupLimit","enablePoisonCrit","buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
+        static const std::set<std::string> ops={"delegateRitual","sharedStrike","sharedStats","noteWeight","improvise","eurekaLimit","appendAction","shareDamage","samplePositions","skipHit","discardSkills","groupLimit","enablePoisonCrit","buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
             "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","primaryHit","fieldPolicy","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","forceAdvantage","focusAilments","upgradeHand","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
         for (const auto& row:rows)
         {
@@ -284,6 +284,10 @@ public:
             if (op=="damage" && row.contains("factor") && (!row.at("factor").is_number() || row.at("factor")<0))
                 throw std::runtime_error("INVALID_DAMAGE_FACTOR");
             if (op=="noteWeight" || op=="improvise") Inspiration::Validate(row);
+            if (op=="delegateRitual" && (row.at("on")!="afterAction" || row.value("caster","").empty())) throw std::runtime_error("INVALID_DELEGATE");
+            if (op=="sharedStrike" && (row.at("on")!="sharedHit" || row.value("victim","").empty() ||
+                !row.at("rate").is_number() || row.at("rate")<=0 || row.at("rate")>1000)) throw std::runtime_error("INVALID_SHARED_STRIKE");
+            if (op=="sharedStats" && (row.at("on")!="sharedPanel" || !row.at("modifiers").is_object())) throw std::runtime_error("INVALID_SHARED_STATS");
             if (op=="eurekaLimit" && (!row.at("bonus").is_number_integer() || row.at("bonus")<0 || row.at("bonus")>10000))
                 throw std::runtime_error("INVALID_EUREKA_LIMIT");
             if (op=="pool") {
@@ -1119,7 +1123,10 @@ public:
             }
             if (!spent && row.value("requireSpend",false)) continue;
             ran=true;
-            const Action grant{id,row.value("sourceSkill",row.value("passive",action.skill))};
+            Action grant{id,row.value("sourceSkill",row.value("passive",action.skill))};
+            if (action.actor==id && action.payload.contains("areaDuration") && !row.contains("passive") &&
+                (signal=="cast" || signal=="hit" || signal=="beforeHit" || signal=="afterHit" || signal=="afterAction" || signal=="beforeAction"))
+                grant.payload["areaDuration"]=action.payload.at("areaDuration");
             std::set<std::string> chosen;
             if (row.contains("rankByBuffs")) {
                 const auto& filter=row.at("rankByBuffs");
@@ -1282,6 +1289,22 @@ public:
                 }
                 ctx.events.push_back({{"type","objectAdded"},{"actor",id},{"resource",key},{"kind",op}});
             }
+            else if (op=="sharedStats") {
+                data["sharedStats"].push_back(row.at("modifiers"));
+            }
+            else if (op=="sharedStrike") {
+                data["sharedStrikes"].push_back({{"target",row.at("victim")},{"rate",row.at("rate")}});
+            }
+            else if (op=="delegateRitual") {
+                for (const auto& caster:w.battle.entities) {
+                    if (!Active(caster) || caster.team!=owner.team || row.at("caster")!=caster.entityId) continue;
+                    const auto& spec=data.at("ritualInfo").at(caster.entityId);
+                    if (!spec.at("canDelegate").get<bool>()) continue;
+                    const int skill=spec.at("skill").get<int>();
+                    w.reactions.push_back({caster.entityId,skill,"",true,{{"delegatedRitual",true},{"origin","delegatedRitual"},{"autoTarget",true}}});
+                    ctx.events.push_back({{"type","actionQueued"},{"actor",caster.entityId},{"skill",skill},{"extra",false}});
+                }
+            }
             else if (op=="directUse" || op=="react") {
                 const bool finish=row.value("contractFinish",false);
                 if (finish && (signal!="allyAction" || action.payload.value("contractSource","")!=id ||
@@ -1424,7 +1447,8 @@ public:
                 for (auto& card:w.battle.hand) if (left>0 && card.uid==id && card.skillId==row.at("fromSkill")) {
                     --left;
                     card.skillId=row.value("card",card.skillId);
-                    card.ignoreHandLimit=row.value("ignoreHandLimit",card.ignoreHandLimit);
+                    card.stockRoot=row.value("consumeStock",false)?static_cast<int>(card.skillId):0;
+                card.ignoreHandLimit=row.value("ignoreHandLimit",card.ignoreHandLimit);
                     card.unnamedLocked=row.value("locked",card.unnamedLocked);
                     if (row.value("freeAP",false)) card.extraInfos.push_back(enum_value::kExtraNotUseActPoint);
                 }
@@ -1570,6 +1594,7 @@ public:
                     if (!row.value("keepExtras",true)) card.extraInfos.clear();
                 }
                 else { card.uid=id; card.skillId=row.at("card").get<int>(); }
+                card.stockRoot=row.value("consumeStock",false)?static_cast<int>(card.skillId):0;
                 card.ignoreHandLimit=row.value("ignoreHandLimit",card.ignoreHandLimit);
                 card.unnamedLocked=row.value("locked",card.unnamedLocked);
                 if (row.value("freeAP",false)) card.extraInfos.push_back(enum_value::kExtraNotUseActPoint);
@@ -1881,6 +1906,10 @@ private:
                 }
                 context["glow"]=data.value("glow",0.0);
                 context["bloodEarned"]=data.value("bloodEarned",0);
+                for (const auto* field:{"handPosition","sharedHit","replayed","delegatedRitual"})
+                    if (action.payload.contains(field)) context[field]=action.payload.at(field);
+                if (data.contains("targetShapes") && data.at("targetShapes").contains(std::to_string(action.skill)))
+                    context["targetShape"]=data.at("targetShapes").at(std::to_string(action.skill));
                 if (action.played) {
                     context["original"]=action.played->skillId;
                     context["enchants"]=action.played->enchants;
@@ -1896,7 +1925,7 @@ private:
                         {"psychubeBase",data.value("psychubeBase",Json::object()).value(u.entityId,Json::object())},
                         {"psychubeBonus",data.contains("psychubeBonus") && data.at("psychubeBonus").contains(u.entityId)
                             ? data.at("psychubeBonus").at(u.entityId) : Json::object()},
-                        {"career",u.career},{"rituals",data.contains("ritualIds")?data.at("ritualIds").value(u.entityId,Json::array()):Json::array()},
+                        {"ritualInfo",data.contains("ritualInfo")?data.at("ritualInfo").value(u.entityId,Json::object()):Json::object()},{"career",u.career},{"rituals",data.contains("ritualIds")?data.at("ritualIds").value(u.entityId,Json::array()):Json::array()},
                         {"crit",stat?stat(w,u,"crit"):0},{"critDamage",stat?stat(w,u,"critDamage"):1},
                         {"attack",stat?stat(w,u,"attack"):0},{"defense",stat?stat(w,u,"defense"):0},{"mdefense",stat?stat(w,u,"mdefense"):0},
                         {"damageFamily",data.value("damageFamilies",Json::object()).value(u.entityId,0)},
@@ -1905,7 +1934,7 @@ private:
                         {"hp",u.currentHp},{"maxHp",u.maxHp},{"shield",u.shieldValue},{"gauge",u.exPoint},{"power",Eureka(u)},{"eurekaLimit",u.powerInfos.contains(1)?u.powerInfos.at(1).max:0}});
                 for (const auto& card:w.battle.hand)
                     context["hand"].push_back({{"actor",card.uid},{"skill",card.skillId},{"energy",card.energy},{"extraInfos",card.extraInfos},{"ignoreHandLimit",card.ignoreHandLimit}});
-                for (const auto* field:{"circle","contracts","charges","timed","actionArea","objects","extraSelection","moxieLimits","layerLimits"})
+                for (const auto* field:{"deck","circle","contracts","charges","timed","actionArea","objects","extraSelection","moxieLimits","layerLimits"})
                     if (data.contains(field)) context[field]=data.at(field);
                 if (data.contains("payments") && data.at("payments").contains(key)) context["lastPayment"]=data.at("payments").at(key);
                 if (equipment) {

@@ -98,6 +98,7 @@ struct CardState
     bool unnamedLocked = false;  // cardData Unnamed jsonValue.lock (server cardInfo.cardDataes)
     bool tempCard = false;       // FightCardInfoData.tempCard (CHANGETOTEMPCARD / combine resets false)
     bool ignoreHandLimit = false;
+    int stockRoot=0, fromLeft=0, handCount=0; // local provenance and selection snapshot
 };
 
 // Entity-state switches that the cost rules consult (original reads buff

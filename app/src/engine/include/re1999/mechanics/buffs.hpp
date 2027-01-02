@@ -28,6 +28,13 @@ struct BuffTable
                 (guard.contains("cleanse") && !guard.at("cleanse").is_boolean()) ||
                 row.value("stacking","replace")!="replace" || row.value("independent",false)) return false;
         }
+        if (row.contains("handArea")) {
+            const auto& area=row.at("handArea");
+            if (!area.is_object() || area.value("width",0)<1 || area.value("width",0)>128 ||
+                area.value("rightRank",0)<0 || area.value("rightRank",0)>2 ||
+                area.value("leftTurns",0)<0 || area.value("leftTurns",0)>100 ||
+                !area.value("categories",Json::array()).is_array()) return false;
+        }
         if (row.contains("rankShift") && (!row.at("rankShift").is_number_integer() ||
             row.at("rankShift") < -2 || row.at("rankShift") > 2)) return false;
         if (row.contains("layerPolicy")) {
@@ -41,7 +48,7 @@ struct BuffTable
         if (row.contains("tags")) Status::Validate(row);
         if (row.contains("definitionId") || row.contains("poison")) return false; // Internal instance data only.
         if (!row.is_object() || !row.contains("modifiers") || !row.at("modifiers").is_object() ||
-            (row.at("modifiers").empty() && !row.contains("receivedHealSteps") && !row.contains("lethalGuard") && !row.contains("rankShift") && !row.contains("layerPolicy") && !row.contains("tags") && !row.contains("immuneGroups") && !row.contains("immuneCategories") && !row.contains("roundHeal") && !row.contains("onHitGenesis") && !row.contains("featureTypes") && !row.contains("featureIds") &&
+            (row.at("modifiers").empty() && !row.contains("receivedHealSteps") && !row.contains("lethalGuard") && !row.contains("handArea") && !row.contains("rankShift") && !row.contains("layerPolicy") && !row.contains("tags") && !row.contains("immuneGroups") && !row.contains("immuneCategories") && !row.contains("roundHeal") && !row.contains("onHitGenesis") && !row.contains("featureTypes") && !row.contains("featureIds") &&
              !row.contains("typeId") && !row.contains("rebound"))) return false;
         if (row.contains("clock") && row.at("clock")!="round" && row.at("clock")!="manual" && row.at("clock")!="event" && row.at("clock")!="poison") return false;
         if (row.value("clock","round")=="poison" && (!Status::Has(row,"poison") || row.contains("timers"))) return false;
@@ -360,7 +367,9 @@ struct Buffs
             return;
         }
         const int group=row.at("group").get<int>();
-        const int turns=row.at("turns").get<int>();
+        int turns=row.at("turns").get<int>();
+        if (turns>0 && action.payload.contains("areaDuration"))
+            turns+=action.payload.at("areaDuration").value(category,0);
         const int cap=row.value("cap",0);
         const auto mode=row.value("stacking",row.value("independent",false)?"independent":"replace");
         int count=0;
@@ -406,7 +415,7 @@ struct Buffs
             {"category",category},{"dispellable",row.value("dispellable",true)},
             {"featureIds",row.value("featureIds",Json::array())},{"featureTypes",row.value("featureTypes",Json::array())},{"typeId",row.value("typeId",Json())},{"rebound",row.value("rebound",0.0)},
             {"negative",negative},{"modifiers",row.at("modifiers")}});
-        for (const auto* key:{"receivedHealSteps","removeOnSourceExit","removeOnHolderExit","lethalGuard","layerPolicy","rankShift","definitionId","params","refreshDuration","iconId","description","snapshotAttack","buffRate","tags","poison","clock","timers","immuneGroups","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
+        for (const auto* key:{"receivedHealSteps","removeOnSourceExit","removeOnHolderExit","lethalGuard","layerPolicy","handArea","rankShift","definitionId","params","refreshDuration","iconId","description","snapshotAttack","buffRate","tags","poison","clock","timers","immuneGroups","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
             if (row.contains(key)) marks.back()[key]=row.at(key);
         Status::Describe(marks.back());
         marks.back()["targetMaxHpAtApply"]=target.maxHp;

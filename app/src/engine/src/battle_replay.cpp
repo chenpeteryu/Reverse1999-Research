@@ -9687,6 +9687,8 @@ CardOperValidation ValidateCardOpers(const BattleRuntime& state, const CardRuleT
             op.selected=selected;
         }
         op.played=hand[cardIndex];
+        op.played->fromLeft=static_cast<int>(cardIndex+1);
+        op.played->handCount=static_cast<int>(hand.size());
         op.inspiration=playedCard.energy;
         validation.playCost += op.costActPoint;
         validation.effectiveCost += op.costActPoint;

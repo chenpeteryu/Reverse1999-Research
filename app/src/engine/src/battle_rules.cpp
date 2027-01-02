@@ -247,6 +247,7 @@ void CombineCards(CardState& target, const CardState& consumed, const CardRuleTa
         throw std::invalid_argument("CombineCards: card has no next level");
     }
     // cardInfo1.skillId = getSkillNextLvId(...); tempCard=false; energy += energy.
+    if (!target.stockRoot) target.stockRoot=consumed.stockRoot;
     target.skillId = info->nextSkillId;
     target.energy += consumed.energy;
     target.tempCard = false;

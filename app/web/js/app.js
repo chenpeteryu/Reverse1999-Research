@@ -2195,6 +2195,10 @@
     if (dom.skipPresentation) dom.skipPresentation.hidden = !local.presenting;
     syncAsfdEnergy(local.state);
     if(!local.presenting)window.ASFD?.syncQueue?.(local.state,spineStage,state.assets,dom.battleEffectLayer).catch(console.warn);
+    const deckDialog=document.getElementById("spell-deck");
+    const deckButton=document.getElementById("btn-deck");
+    deckButton.disabled=!state.local.active || !state.local.state?.mechanics?.deck;
+    if (deckDialog.open) { if (deckButton.disabled) deckDialog.close(); else renderDeck(); }
     if (dom.battleStats) {
       dom.battleStats.disabled = !local.active || !local.matchId;
       dom.battleStats.classList.toggle("stats-on", Boolean(local.statsOpen));
@@ -2447,6 +2451,33 @@
   function restoreReplayResultNote() {
     if (dom.resultNote && defaultResultNoteText) dom.resultNote.textContent = defaultResultNoteText;
     if (dom.resultKicker && defaultResultKickerText) dom.resultKicker.textContent = defaultResultKickerText;
+  }
+
+  function renderDeck() {
+    const dialog=document.getElementById("spell-deck");
+    const deck=state.local.state?.mechanics?.deck || {};
+    const rows=Object.entries(deck).flatMap(([uid,skills])=>Object.entries(skills).map(([id,count])=>{
+      const {character,skill}=findSkillAnywhere(id)||{};
+      return {uid,count,skillId:Number(id),name:skill?.name || id,owner:character?.name || uid,
+        description:skill?.description || "",group:skill?.group,rank:1,glyph:(skill?.name || "?")[0]};
+    }));
+    const total=rows.reduce((sum,row)=>sum+row.count,0);
+    dialog.querySelector("output").textContent="剩余 "+total+" 张";
+    const grid=dialog.querySelector(".deck-grid");
+    grid.innerHTML=rows.map((row,i)=>`<button type="button" data-index="${i}" aria-pressed="false">
+      <span class="hand-card">${cardVisualHtml(row)}<b>×${row.count}</b></span>
+      <span>${esc(row.name)}</span></button>`).join("");
+    const select=button=>{
+      const item=rows[button.dataset.index];
+      for (const node of grid.children) node.setAttribute("aria-pressed",String(node===button));
+      dialog.dataset.selected=item.uid+"/"+item.skillId;
+      dialog.querySelector("section").innerHTML=`<strong>${esc(item.owner)} · ${esc(item.name)}</strong>
+        <p>${esc(item.description)}</p>`;
+    };
+    grid.onclick=e=>{const button=e.target.closest("button"); if(button) select(button);};
+    const selected=rows.findIndex(row=>row.uid+"/"+row.skillId===dialog.dataset.selected);
+    if (rows.length) select(grid.children[Math.max(0,selected)]);
+    else dialog.querySelector("section").textContent="暂无普通咒语";
   }
 
   function renderLocalBattleStatus() {
@@ -5432,6 +5463,10 @@
     dom.formationBack.addEventListener("click", () => { void enterStageScreen(); });
     dom.startBattle.addEventListener("click", () => { void startLocalBattle(); });
     dom.battleStats?.addEventListener("click", toggleLocalStatsWindow);
+    document.getElementById("btn-deck").addEventListener("click",()=>{
+      renderDeck();
+      document.getElementById("spell-deck").showModal();
+    });
     document.getElementById("btn-calculations").addEventListener("click", showCalculations);
     document.getElementById("btn-result-calculations").addEventListener("click", showCalculations);
     dom.resultStats?.addEventListener("click", toggleLocalStatsWindow);

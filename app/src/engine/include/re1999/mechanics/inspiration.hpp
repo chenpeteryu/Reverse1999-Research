@@ -19,8 +19,8 @@ struct Inspiration : Module
                 throw std::runtime_error("INVALID_NOTE_TAG");
             return;
         }
-        integer("points",100000); integer("hits",58); integer("career",7);
-        for (const auto* key:{"bonus","critStep","critDamageStep"})
+        integer("each",8); integer("points",100000); integer("hits",58); integer("career",7);
+        for (const auto* key:{"bonus","critStep","critDamageStep","overflowToCritDamage"})
             if (row.contains(key) && (!row.at(key).is_number() || row.at(key)<0 || row.at(key)>100))
                 throw std::runtime_error("INVALID_NOTE_MODIFIER");
     }
@@ -32,6 +32,11 @@ struct Inspiration : Module
                 d["noteWeights"][owner.entityId][tag.dump()]=row.at("bonus");
             return;
         }
+        if (row.value("each",0)>0 && row.at("on")=="beforeSelect") {
+            for (auto& c:ctx.world.battle.hand)
+                if (c.stockRoot && !c.tempCard)
+                    c.energy=std::min<int>(d.value("noteLimit",5),c.energy+row.at("each").get<int>());
+        }
         const int points=row.value("points",0);
         if (points) {
             d["lastPlayer"]=owner.entityId;
@@ -42,7 +47,7 @@ struct Inspiration : Module
         auto& options=d["noteOptions"];
         if (options.is_null()) options=Json::object();
         if (row.contains("career")) options["career"]=row.at("career");
-        for (const auto* key:{"critStep","critDamageStep"}) options[key]=options.value(key,0.)+row.value(key,0.);
+        for (const auto* key:{"critStep","critDamageStep","overflowToCritDamage"}) options[key]=options.value(key,0.)+row.value(key,0.);
         ctx.events.push_back({{"type","improvisationChanged"},{"actor",owner.entityId},{"used",d.at("used")},
             {"extraNotes",d.at("extraNotes")},{"bonus",d.at("improvBonus")}});
     }

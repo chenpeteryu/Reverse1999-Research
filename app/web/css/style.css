@@ -974,3 +974,17 @@ button { font: inherit; color: inherit; }
 .hand-card .hc-frame.rankless .hc-art { top:0; height:92%; }
 .hc-frame.rankless:not(:has(.hc-shell)) .hc-art { outline:1px solid #ae996b; background:#15191a; }
 .hc-rankless-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+
+#spell-deck {width:min(860px,90vw);max-height:90vh;margin:auto;padding:22px 30px;color:var(--cream);background:linear-gradient(145deg,#19292bfa,#0c1519fa);border:1px solid #93805b}
+#spell-deck::backdrop {background:#030810ba;backdrop-filter:blur(6px)}
+#spell-deck form {display:flex;align-items:center;gap:18px;border-bottom:1px solid #dbb47755;padding-bottom:12px}
+#spell-deck form strong {font:24px serif;letter-spacing:.14em}
+#spell-deck output {margin-right:auto;color:#c3b89c}
+.deck-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(106px,1fr));gap:16px 8px;margin:18px 0;max-height:54vh;overflow:auto;padding:6px}
+.deck-grid button {background:none;border:0;color:inherit;cursor:pointer;font:14px serif}
+.deck-grid .hand-card {width:min(100%,102px);height:auto;aspect-ratio:160/250;margin:0 auto 9px}
+.deck-grid button:is(:hover,[aria-pressed=true]) .hand-card {outline:2px solid #e9ac66;outline-offset:2px}
+.deck-grid b {position:absolute;left:0;top:13%;background:#120f0bd9;padding:2px 8px;font:20px Georgia;color:#fff;z-index:6}
+#spell-deck section {border-top:1px solid #dbb47755;padding-top:14px;line-height:1.6}
+#spell-deck section strong {color:#f0c084}
+#spell-deck p {margin:6px 0}

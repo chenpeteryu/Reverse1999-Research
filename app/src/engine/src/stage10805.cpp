@@ -374,6 +374,17 @@ class StageRules final : public LocalRulesBase
         return selectedBuffs_.contains(skill) || SupportFor(skill).target==Support::Selected;
     }
 
+    void AfterEnemies(World& w,Events& events) const override {
+        const auto first=events.size();
+        for (auto& u:w.battle.entities) if (Active(u) && u.team=="ally")
+            recipes_.Run("enemyPhaseEnd",{w,events},u,{u.entityId,0},recipes_.stat(w,u,"attack"));
+        Drain(w,events,first);
+    }
+    void ObserveOpponent(World& w,Events& events,const EntityRuntime& actor,const Action& a) const {
+        for (auto& peer:w.battle.entities) if (Active(peer) && peer.team!=actor.team)
+            recipes_.Run("enemyAction",{w,events},peer,a,recipes_.stat(w,peer,"attack"));
+    }
+
     void AfterAllies(World& w, Events& events) const override
     {
         mechanics::RefreshSources(w,events,passive_);
@@ -395,6 +406,11 @@ class StageRules final : public LocalRulesBase
 
     void TeamAttack(World& w,Events& events,const Action& action,int points,int count) const
     {
+        const auto serial=w.mechanics.value("sharedSerial",0LL)+1;
+        w.mechanics["sharedSerial"]=serial;
+        w.mechanics.erase("sharedStats");
+        for (auto& u:w.battle.entities) if (Active(u) && u.team=="ally")
+            recipes_.Run("sharedPanel",{w,events},u,action);
         double members=0;
         Json panel=Json::object();
         Attributes average;
@@ -415,10 +431,15 @@ class StageRules final : public LocalRulesBase
         for (auto& v:panel) v=v.get<double>()/members;
         for (auto& v:average.values) v=v.get<double>()/members;
         average.independent/=members;
+        if (w.mechanics.contains("sharedStats")) {
+            for (const auto& mods:w.mechanics.at("sharedStats")) average.Add(mods);
+            w.mechanics.erase("sharedStats");
+        }
         events.push_back({{"type","improvised"},{"actor",action.actor},{"skill",action.skill},{"points",points},{"hits",count},{"members",members},{"averagePanel",panel},{"averageModifiers",average.values}});
         ActionCriticals criticals{std::generate_canonical<double,53>(w.random)};
         const auto options=action.payload.value("sharedOptions",Json::object());
         const double chanceStep=options.value("critStep",0.),damageStep=options.value("critDamageStep",0.);
+        average.Add({{"overflowToCritDamage",options.value("overflowToCritDamage",0.)}});
         int landed=0;
         for (int i=0;i<count;++i)
         {
@@ -434,10 +455,44 @@ class StageRules final : public LocalRulesBase
             }
             const auto first=events.size();
             Attack(w,note,events,criticals,ignoredCritical,&panel,&current);
-            if (std::any_of(events.begin()+first,events.end(),[&](const Json& ev){
+            auto impact=std::find_if(events.begin()+first,events.end(),[&](const Json& ev){
                 return ev.value("type","")=="damage" && ev.value("kind","")=="primary" &&
                     ev.value("source","")==note.actor && ev.value("skill",0LL)==note.skill;
-            })) ++landed;
+            });
+            if (impact==events.end()) continue;
+            ++landed;
+            note.payload["sharedHit"]={{"instance",serial},{"index",landed},{"total",count},{"last",i+1==count},
+                {"critical",impact->value("critical",false)},{"target",note.target},{"skill",note.skill}};
+            const auto start=events.size();
+            for (auto& u:w.battle.entities) if (Active(u) && u.team=="ally")
+                recipes_.Run("sharedHit",{w,events},u,note,panel.at("attack").get<double>());
+            if (w.mechanics.contains("sharedStrikes")) {
+                auto requests=std::move(w.mechanics.at("sharedStrikes"));
+                w.mechanics.erase("sharedStrikes");
+                for (const auto& req:requests) for (const auto& target:w.battle.entities) {
+                    if (!Active(target) || target.team!="enemy" || req.at("target")!=target.entityId) continue;
+                    auto child=note;
+                    child.target=target.entityId;
+                    child.payload["sourceType"]="shared";
+                    const auto& def=units_.at(target.characterId).stats;
+                    const auto in=Effects(w,child.target);
+                    const auto crit=CriticalStats::Panel(panel,current,TeamCrit(w,Unit(w,note.actor))).Against(def,in,0);
+                    const bool critical=criticals.Decide(w,child.target,crit.chance);
+                    Hit hit;
+                    hit.attack=panel.at("attack").get<double>();
+                    hit.rate=req.at("rate").get<double>();
+                    hit.defense=in.Stat(def,"mdefense");
+                    hit.defenseDown=std::min(1.,in.Get("mentalDown"));
+                    hit.penetration=std::min(1.,current.Get("penetration"));
+                    hit.power=current.Power(false,true);
+                    hit.bonus=(panel.value("addDmg",0.)-def.value("dropDmg",0.))/1000+current.Get("damage")+
+                        current.Get("mental")+in.Get("taken")-in.Get("reduction")+w.mechanics.value("improvBonus",0.);
+                    hit.finalFactor=current.independent*in.independent*std::max(0.,1+current.Get("finalDamage")-in.Get("finalReduction"));
+                    hit.critical=critical?crit.Factor(current.Get("overflowToCritDamage")):1.;
+                    Deal(w,events,child,hit,"mental","segment",critical,true,false);
+                }
+            }
+            Drain(w,events,start);
         }
     }
 
@@ -753,7 +808,16 @@ public:
         for (const auto& u:b.entities)
         {
             const auto& stats=units_.at(u.characterId).stats;
-            data["ritualIds"][u.entityId]=units_.at(u.characterId).rituals;
+            const auto& profile=units_.at(u.characterId);
+            data["ritualIds"][u.entityId]=profile.rituals;
+            const int only=profile.rituals.size()==1?profile.rituals.front():0;
+            data["ritualInfo"][u.entityId]={{"skill",only},{"cost",only?profile.Cost(only):0},
+                {"gaugeType",profile.alternateGauge?"alternate":"moxie"},
+                {"canDelegate",only>0 && !profile.alternateGauge && !profile.automatic.contains(only) && !profile.manual.contains(only)}};
+            for (int key:profile.rituals) {
+                if (targeting_.contains(key)) data["targetShapes"][std::to_string(key)]=targeting_.at(key).value("mode","");
+                else if (dual_.contains(key)||all_.contains(key)) data["targetShapes"][std::to_string(key)]="group";
+            }
             data["damageFamilies"][u.entityId]=units_.at(u.characterId).damageFamily;
             if (units_.at(u.characterId).boss) data["bosses"][u.entityId]=true;
             if (units_.at(u.characterId).alternateGauge) data["alternateGauge"][u.entityId]=true;
@@ -770,6 +834,7 @@ public:
 
     void Reinforcements(World& w, Events& events) const override
     {
+        SyncDeck(w);
         auto& entered=w.mechanics["entryRulesApplied"];
         for (auto* arriving:mechanics::EntryOrder(w))
         {
@@ -1270,7 +1335,35 @@ public:
         }
     }
 
-    void Begin(World& w, Events& events) const override
+    // Inventory is a weight table. Only a successfully played natural card spends stock.
+    void SyncDeck(World& w) const {
+        auto& deck=w.mechanics["deck"];
+        if (!deck.is_object()) deck=Json::object();
+        std::set<std::string> active;
+        for (const auto& u:w.battle.entities) if (Active(u) && u.team=="ally") {
+            active.insert(u.entityId);
+            if (!deck.contains(u.entityId))
+                for (int root:units_.at(u.characterId).ordinary) deck[u.entityId][std::to_string(root)]=8;
+        }
+        for (auto it=deck.begin();it!=deck.end();)
+            if (!active.contains(it.key())) it=deck.erase(it); else ++it;
+        for (const auto& owner:deck) for (const auto& n:owner) if (n>0) return;
+        for (auto& owner:deck) for (auto& n:owner) n=8;
+    }
+
+    static const CardState* Draw(World& w,const std::vector<CardState>& pool) {
+        const auto& deck=w.mechanics.at("deck");
+        auto weight=[&](const CardState& c) {return deck.at(c.uid).value(std::to_string(c.stockRoot),0);};
+        int total=0;
+        for (const auto& c:pool) total+=weight(c);
+        if (!total) return nullptr;
+        int index=static_cast<int>(Pick(w,total));
+        for (const auto& c:pool) if ((index-=weight(c))<0) return &c;
+        return nullptr;
+    }
+
+    void Begin(World& w, Events& events) const override { StartRound(w,events,{}); }
+    void StartRound(World& w,Events& events,const std::function<bool()>& settle) const override
     {
         Initialize(w,events); // Direct rule simulations can also start here.
         const auto signalStart=events.size();
@@ -1357,6 +1450,8 @@ public:
         Drain(w,events,roundStart);
         SyncGauge(w);
         for (auto& u:b.entities) mechanics::Shields::Absorb(w,u,0);
+        if (settle && !settle()) return;
+        SyncDeck(w);
         b.actPoint = 0;
         int front = 0;
         bool reserve = false;
@@ -1375,7 +1470,7 @@ public:
             const auto& profile=units_.at(u.characterId);
             for (int skill : profile.ordinary)
             {
-                card.skillId = skill;
+                card.skillId = card.stockRoot = skill;
                 pool.push_back(card);
             }
             for (int id:profile.rituals)
@@ -1389,9 +1484,9 @@ public:
         std::erase_if(b.hand, [&](const auto& c) {
             auto& u = Unit(w, c.uid);
             const auto& profile=units_.at(u.characterId);
-            return !Active(u) || (profile.Ritual(c.skillId) && (profile.automatic.contains(c.skillId) || !profile.CanDeal(c.skillId,u.exPoint)));
+            return !Active(u) || (profile.Ritual(c.skillId) && (Policy(w,u).blockDeal || profile.automatic.contains(c.skillId) || !profile.CanDeal(c.skillId,u.exPoint)));
         });
-        const auto cap = static_cast<std::size_t>(b.round == 1 && !full ? front * 2 : HandLimit(front, reserve));
+        const auto cap = static_cast<std::size_t>(HandLimit(front, reserve));
         const auto exempt=[&](const CardState& card) {
             return card.ignoreHandLimit || units_.at(Unit(w,card.uid).characterId).exempt.contains(card.skillId);
         };
@@ -1414,24 +1509,27 @@ public:
             events.push_back({{"type","cardCreated"},{"actor",copy.uid},{"skill",copy.skillId}});
         }
         w.nextHand.clear();
-        if (!full && b.round == 1 && front > 1)
-        {
-            for (std::size_t i=0; i<pool.size();)
-            {
-                auto count=std::count_if(b.hand.begin(), b.hand.end(), [&](const auto& c){return c.uid==pool[i].uid && !exempt(c);});
-                std::size_t end=i+1;
-                while (end<pool.size() && pool[end].uid==pool[i].uid) ++end;
-                for (; count<2 && used()<cap; ++count) b.hand.push_back(pool[i+Pick(w,end-i)]);
-                i=end;
-            }
+        const bool opening=!full && b.round==1 && !data.value("openingDealt",false);
+        if (opening) {
+            data["openingDealt"]=true;
+            std::shuffle(pool.begin(),pool.end(),w.random);
+            const auto slots=cap>used()?cap-used():0;
+            for (size_t i=0;i<slots && !pool.empty();++i) b.hand.push_back(pool[i%pool.size()]);
         }
-        while (!pool.empty() && used() < cap) b.hand.push_back(pool[Pick(w, pool.size())]);
-        std::vector<std::string> owners;
-        CombineAdjacentCards(b.hand, Cards(), &owners);
-        tuning::Gain(data.at("tuning"),0,0,static_cast<int>(owners.size()));
-        const auto mergeStart=events.size();
-        for (const auto& id : owners) Gain(w,Unit(w,id),events);
-        Drain(w,events,mergeStart);
+        for (int pass=0;pass<2;++pass) {
+            const auto occupied=used();
+            for (size_t i=occupied;i<cap && !pool.empty();++i) {
+                auto* c=Draw(w,pool);
+                if (!c) break;
+                b.hand.push_back(*c);
+            }
+            std::vector<std::string> owners;
+            CombineAdjacentCards(b.hand,Cards(),&owners);
+            tuning::Gain(data.at("tuning"),0,0,static_cast<int>(owners.size()));
+            const auto mergeStart=events.size();
+            for (const auto& id:owners) Gain(w,Unit(w,id),events);
+            Drain(w,events,mergeStart);
+        }
         mechanics::RefreshSources(w,events,passive_);
         w.mechanics.erase("openingReplay");
         Modules::Deal(w,[&](const CardState& card) {
@@ -1559,6 +1657,7 @@ public:
         }
         else if (skill.at("effect")=="reroll")
         {
+            SyncDeck(w);
             std::map<int,std::vector<CardState>> pool;
             for (const auto& u:b.entities) if (u.team=="ally" && Active(u))
                 for (int first:units_.at(u.characterId).ordinary)
@@ -1570,7 +1669,7 @@ public:
                         if (!info || info->isBigSkill || !info->playable) break;
                         CardState c;
                         c.uid=u.entityId;
-                        c.skillId=next;
+                        c.skillId=next; c.stockRoot=first;
                         pool[info->skillLevel].push_back(c);
                         next=info->nextSkillId;
                     }
@@ -1584,7 +1683,9 @@ public:
                     !c.extraInfos.empty()) continue;
                 const auto& choices=pool[info->skillLevel];
                 if (choices.empty()) continue;
-                c=choices[Pick(w,choices.size())];
+                auto* replacement=Draw(w,choices);
+                if (!replacement) continue;
+                c=*replacement;
                 eligible=true;
             }
             if (!eligible) throw std::runtime_error("NO_REROLL_TARGET");
@@ -2223,10 +2324,39 @@ public:
                         rank+=mark.at("rankShift").get<int>();
                 rank=std::clamp(rank,1,3);
             }
+            if (base>0 && base<3 && card->nextSkillId>0 && dst.contains("handPosition") &&
+                !dst.value("extra",false) && !dst.value("extraAction",false) && !dst.value("replayed",false)) {
+                for (const auto& mark:w.mechanics.at("timed"))
+                    if (mark.contains("handArea") && mark.at("target")==id &&
+                        dst.at("handPosition").at("right")<=mark.at("handArea").at("width"))
+                        rank=std::min(3,rank+mark.at("handArea").value("rightRank",0));
+            }
             dst["baseRank"]=base;
             dst["rank"]=dst["effectiveRank"]=rank;
         };
         assign(action.payload,action.actor,static_cast<int>(action.skill),action.ultimate);
+        if (action.played && action.payload.contains("handPosition") && !action.ultimate &&
+            !action.payload.value("extraAction",false) && !action.payload.value("replayed",false)) {
+            int steps=0;
+            for (const auto& mark:w.mechanics.at("timed")) {
+                if (!mark.contains("handArea") || mark.at("target")!=action.actor) continue;
+                const auto& area=mark.at("handArea");
+                const auto& pos=action.payload.at("handPosition");
+                if (pos.at("right")<=area.at("width")) steps+=area.value("rightRank",0);
+                if (pos.at("left")<=area.at("width") && area.contains("categories")) {
+                    for (const auto& category:area.at("categories")) {
+                        auto& turns=action.payload["areaDuration"][category.get<std::string>()];
+                        turns=(turns.is_number_integer()?turns.get<int>():0)+area.value("leftTurns",0);
+                    }
+                }
+            }
+            while (steps-->0) {
+                const auto* card=Cards().Find(static_cast<int>(action.skill));
+                if (!card || !card->nextSkillId || card->skillLevel<1 || card->skillLevel>=3 ||
+                    !Cards().Find(card->nextSkillId) || !rates_.contains(card->nextSkillId)) break;
+                action.skill=card->nextSkillId;
+            }
+        }
         if (!w.mechanics.contains("actionArea")) return;
         auto& area=w.mechanics.at("actionArea");
         if (!area.contains("actions")) return;
@@ -2302,6 +2432,9 @@ public:
             if (std::find(legal.begin(),legal.end(),a.target)==legal.end()) basic.target=legal[Pick(w,legal.size())];
             ActionCriticals criticals{1.0};
             Attack(w,basic,events,criticals,anyCritical);
+            const auto observedStart=events.size();
+            ObserveOpponent(w,events,actor,basic);
+            Drain(w,events,observedStart);
             mechanics::Buffs::Trigger({w,events},a.actor,"afterAttack");
             expireOwnerMarks();
             recipes_.Notify({w,events},a.actor,"afterAction",{{"baseRank",a.payload.at("baseRank")},{"effectiveRank",a.payload.at("effectiveRank")},{"anyCritical",anyCritical},{"ultimate",a.ultimate},{"skill",a.skill},{"target",basic.target},{"extra",a.payload.value("extraAction",false)}});
@@ -2311,7 +2444,8 @@ public:
         mechanics::RefreshSources(w,events,passive_);
         const bool contracted=a.ultimate && a.payload.contains("contractSource") && a.payload.value("extraAction",false) &&
             units_.at(actor.characterId).Ritual(static_cast<int>(a.skill)) && !Controlled(w,a);
-        const bool waive=specialCard || (contracted && a.payload.value("waiveCost",false));
+        const bool delegated=a.ultimate && a.payload.value("delegatedRitual",false) && data.at("ritualInfo").at(a.actor).at("skill")==a.skill;
+        const bool waive=specialCard || delegated || (contracted && a.payload.value("waiveCost",false));
         if (!specialCard && a.ultimate && actor.team=="ally" && ((!contracted && Policy(w,actor).blockUse) ||
             (!waive && !units_.at(actor.characterId).CanDeal(static_cast<int>(a.skill),actor.exPoint)))) {
             events.push_back({{"type","cancelled"},{"actor",a.actor},{"skill",a.skill}});
@@ -2330,16 +2464,18 @@ public:
         }
         if (a.payload.value("extraAction",false)) events.push_back({{"type","actionExecuting"},{"actor",a.actor},{"skill",a.skill},{"target",a.target}});
         Modules::Cast({w,events},actor,a);
-        if (a.ultimate && !waive)
+        std::int64_t refund=0;
+        if (a.ultimate && (!waive || delegated))
         {
             const int cost = units_.at(actor.characterId).Cost(static_cast<int>(a.skill));
-            if (actor.exPoint < cost)
+            if (!delegated && actor.exPoint < cost)
             {
                 events.push_back({{"type","cancelled"},{"actor",a.actor},{"skill",a.skill}});
                 return true;
             }
             const auto before=actor.exPoint;
-            if (units_.at(actor.characterId).reset.contains(static_cast<int>(a.skill))) actor.exPoint=0;
+            if (delegated) { refund=std::min<std::int64_t>(before,cost); actor.exPoint=0; }
+            else if (units_.at(actor.characterId).reset.contains(static_cast<int>(a.skill))) actor.exPoint=0;
             else actor.exPoint -= cost;
             events.push_back({{"type","resourceChanged"},{"actor",a.actor},{"resource","gauge"},{"before",before},{"after",actor.exPoint},{"reason","ritual"},{"skill",a.skill},{"spent",before-actor.exPoint},{"extra",a.payload.value("extraAction",false)}});
         }
@@ -2353,6 +2489,13 @@ public:
             auto losses=std::move(data.at("paymentLosses"));
             data.erase("paymentLosses");
             for (const auto& item:losses) ApplyLoss(w,events,item);
+        }
+        if (!a.ultimate && a.played && a.played->stockRoot && !a.payload.value("extraAction",false) &&
+            !a.payload.value("replayed",false) && data.contains("deck") && data.at("deck").contains(a.actor)) {
+            auto& stock=data.at("deck").at(a.actor);
+            const auto key=std::to_string(a.played->stockRoot);
+            if (stock.value(key,0)>0) stock[key]=stock.at(key).get<int>()-1;
+            SyncDeck(w);
         }
         auto support=SupportFor(a.skill);
         const int skill=static_cast<int>(a.skill);
@@ -2400,7 +2543,13 @@ public:
             for (const auto* key:{"attackTargets","attackPrimary","hitCount"}) completed.payload[key]=entry.at(key);
             break;
         }
+        if (refund && Active(actor)) {
+            const auto before=actor.exPoint;
+            actor.exPoint=std::min<std::int64_t>(before+refund,data.at("moxieLimits").at(a.actor).get<int>());
+            events.push_back({{"type","resourceChanged"},{"actor",a.actor},{"resource","gauge"},{"before",before},{"after",actor.exPoint},{"reason","refund"},{"skill",a.skill}});
+        }
         recipes_.Run("afterAction",{w,events},actor,completed);
+        ObserveOpponent(w,events,actor,completed);
         for (auto& peer:w.battle.entities)
             if (peer.team==actor.team && peer.entityId!=actor.entityId && Active(peer))
                 recipes_.Run("allyAction",{w,events},peer,completed);
@@ -2446,6 +2595,7 @@ public:
             for (auto it=links.begin();it!=links.end();)
                 if (it.key()==lost.entityId || it.value()==lost.entityId) it=links.erase(it);else ++it;
         }
+        SyncDeck(w);
         const Action departure{lost.entityId,0,lost.entityId};
         if (lost.dead) {
             recipes_.Notify({w,events},lost.entityId,"death");
@@ -2505,7 +2655,7 @@ public:
             const auto& pool=units_.at(u.characterId).ordinary;
             CardState c;
             c.uid=u.entityId;
-            c.skillId=pool.at(Pick(w,pool.size()));
+            c.skillId=c.stockRoot=pool.at(Pick(w,pool.size()));
             hand.push_back(c);
             events.push_back({{"type","cardCreated"},{"actor",c.uid},{"skill",c.skillId}});
         }

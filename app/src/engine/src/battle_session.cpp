@@ -152,7 +152,7 @@ void ScheduleFollowUps(Frame& frame, const Rules& rules, bool ally, const Action
     for (auto& reaction:frame.world.reactions)
     {
         if (!Present(frame.world,reaction.actor,"")) continue;
-        reaction.payload["extraAction"]=true;
+        reaction.payload["extraAction"]=!reaction.payload.value("delegatedRitual",false);
         extra.push_back(std::move(reaction));
     }
     frame.world.reactions.clear();
@@ -238,6 +238,7 @@ void PublishActionArea(Frame& frame)
         if (item.played)
         {
             const auto& card=*item.played;
+            if (card.fromLeft) entry["handPosition"]={{"left",card.fromLeft},{"right",card.handCount+1-card.fromLeft},{"total",card.handCount}};
             entry["card"]={{"tempCard",card.tempCard},{"cardType",card.cardType},{"energy",card.energy},
                            {"enchants",card.enchants},{"extraInfos",card.extraInfos}};
         }
@@ -402,6 +403,27 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
         if (resolved) ScheduleFollowUps(frame,rules,ally,action);
         if (frame.cursor < queue.size()) return;
     }
+    if (!ally && !world.mechanics.value("enemyTailDone",false)) {
+        if (CheckElimination(frame,events)) return;
+        world.mechanics["enemyTailDone"]=true;
+        const auto start=events.size();
+        rules.AfterEnemies(world,events);
+        if (events.size()>start) {
+            ResetLedger(world);
+            RecordDamage(frame,events,start,0);
+            ReportKills(world,rules,events);
+            Settle(frame,rules,events);
+        }
+        if (CheckElimination(frame,events)) return;
+        for (auto& reaction:world.reactions) if (Present(world,reaction.actor,"")) {
+            Require(frame.insertedThisRound<64,"ACTION_CHAIN_LIMIT");
+            ++frame.insertedThisRound;
+            reaction.payload["extraAction"]=true;
+            queue.push_back(std::move(reaction));
+        }
+        world.reactions.clear();
+        if (frame.cursor<queue.size()) return;
+    }
     if (ally && frame.suspended && !FullTurn(frame)) {
         if (CheckElimination(frame,events)) return;
         auto& saved=*frame.suspended;
@@ -491,17 +513,26 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
     Require((frame.phase == Phase::Select) == operations.has_value(), "WRONG_PHASE");
     switch (frame.phase)
     {
-    case Phase::Start:
+    case Phase::Start: {
         if (world.battle.round > world.limit)
         {
             Finish(frame, events, "round-limit");
             return;
         }
+        world.mechanics.erase("enemyTailDone");
         frame.insertedThisRound=0;
         ResetLedger(world);
         rules.Initialize(world,events);
-        rules.Begin(world, events);
-        RecordDamage(frame,events,0,0);
+        std::size_t recorded=0;
+        rules.StartRound(world,events,[&] {
+            recorded=events.size();
+            RecordDamage(frame,events,0,0);
+            ReportKills(world,rules,events);
+            Settle(frame,rules,events);
+            return !CheckElimination(frame,events);
+        });
+        if (frame.phase==Phase::Finished) return;
+        RecordDamage(frame,events,recorded,0);
         ReportKills(world,rules,events);
         Settle(frame, rules, events);
         if (CheckElimination(frame, events)) return;
@@ -524,6 +555,7 @@ void Step(Frame& frame, const Rules& rules, const std::optional<Json>& operation
         if (!FullTurn(frame)) PlanEnemies(frame, rules);
         frame.phase = Phase::Select;
         break;
+    }
     case Phase::Select:
     {
         auto draft = BuildDraft(world, rules, *operations);
@@ -670,6 +702,9 @@ Draft PlanCards(World& world, const Json& operations, const CardRuleTable& cards
                  operations.at(i)});
             result.actions.back().selected=op.selected;
             result.actions.back().played=op.played;
+            auto& payload=result.actions.back().payload;
+            for (auto key:{"delegatedRitual","handPosition","sharedHit","areaDuration","areaCategories","sharedOptions"}) payload.erase(key);
+            if (op.played && op.played->fromLeft) payload["handPosition"]={{"left",op.played->fromLeft},{"right",op.played->handCount+1-op.played->fromLeft},{"total",op.played->handCount}};
             result.actions.back().payload.erase("extraAction");
             result.actions.back().payload.erase("replayed");
             for (auto key:{"ignoreTaunt","immediateChoice","contractSource","waiveCost","targetGroup","contractFinish"}) result.actions.back().payload.erase(key);

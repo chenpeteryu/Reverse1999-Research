@@ -1,6 +1,7 @@
 #pragma once
 #include "re1999/battle_replay.hpp"
 #include <random>
+#include <functional>
 
 namespace re1999::battle::local
 {
@@ -120,6 +121,7 @@ struct Rules
     virtual void InitializeBattle(World&, Events&) const {}
     virtual void Reinforcements(World&, Events&) const;
     virtual void Begin(World&, Events&) const = 0;
+    virtual void StartRound(World& w,Events& e,const std::function<bool()>&) const { Begin(w,e); }
     virtual void ResumeHand(World&,Events&) const {}
     virtual void DescribeArea(World&) const {}
     virtual std::vector<Action> CommittedActions(World&,Events&) const { return {}; }
@@ -139,6 +141,7 @@ struct Rules
     // Native providers only. No UI-supplied action or mid-segment interruption.
     virtual std::vector<Action> FollowUps(const World&, const Action&, bool /*ally*/) const { return {}; }
     virtual void AfterAllies(World&, Events&) const {}
+    virtual void AfterEnemies(World&, Events&) const {}
     virtual void End(World&, Events&) const = 0;
 };
 
