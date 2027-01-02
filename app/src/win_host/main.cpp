@@ -32,6 +32,8 @@
 #include <thread>
 #include <vector>
 
+#include "re1999/psychubes.hpp"
+
 namespace
 {
 using Microsoft::WRL::Callback;
@@ -424,7 +426,7 @@ void StartupError(HWND window,const wchar_t* message,const wchar_t* title,UINT f
 
 class App
 {
-    re1999::Json psychubes_=re1999::Json::object();
+    re1999::battle::local::psychubes::Catalog psychubes_;
     bool background_=false;
 public:
     bool Initialize(HINSTANCE instance, int showCommand)
@@ -944,12 +946,9 @@ private:
         {
             Progress(94,L"准备角色、关卡和特效索引");
             re1999::Json catalog = engine_.BuildCatalogMessage();
-            std::ifstream equipment(appRoot_/"data"/"psychubes.json");
-            if (equipment) {
-                auto data=re1999::Json::parse(equipment,nullptr,false);
-                if (data.is_object()) psychubes_=std::move(data);
-            }
-            catalog["psychubes"]=psychubes_;
+            psychubes_.Load(appRoot_);
+            catalog["psychubes"]=psychubes_.items;
+            catalog["psychubeErrors"]=psychubes_.errors;
             catalog["extensions"]=extensions_.entries;
             catalog["extensionErrors"]=extensions_.errors;
             catalog["localFixture"] = fixtureMode_;
@@ -1434,13 +1433,7 @@ private:
                 else
                 {
                     const auto loadout=message.value("psychubes",re1999::Json::object());
-                    for (const auto& unit:built.world.battle.entities) {
-                        if (unit.team!="ally" || !loadout.contains(unit.characterId)) continue;
-                        const auto item=loadout.at(unit.characterId).get<std::string>();
-                        if (!psychubes_.contains(item)) throw std::runtime_error("UNKNOWN_PSYCHUBE");
-                        built.world.mechanics["psychubes"][unit.entityId]=item;
-                        built.world.mechanics["psychubeBase"][unit.entityId]=psychubes_.at(item).at("base");
-                    }
+                    psychubes_.Equip(built,engine_.Content(),loadout);
                     auto rules = CreateLocalRules(built);
                     if (rules == nullptr)
                     {

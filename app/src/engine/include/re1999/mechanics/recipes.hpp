@@ -125,6 +125,7 @@ public:
     }
     void Definitions(const Json& catalog) { definitions_=catalog; }
     void Shared(const Json& catalog) { shared_=catalog; }
+    void Equip(const std::string& uid,const Json& program) { programs_["equipment/"+uid]=program; }
     void Attach(const CharacterDef& c)
     {
         if (c.definition.contains("program")) programs_["unit/"+c.id]=c.definition.at("program");
@@ -1734,6 +1735,8 @@ public:
                 if (shared_.contains(key))
                     ran=Dispatch(key,"",signal,ctx,owner,action,power,chance,outgoing,received,spentKey,damage) || ran;
             }
+        if (programs_.contains("equipment/"+owner.entityId))
+            ran=Dispatch("","",signal,ctx,owner,action,power,chance,outgoing,received,spentKey,damage,true) || ran;
         if (programs_.contains("unit/"+owner.characterId))
             ran=Dispatch("","",signal,ctx,owner,action,power,chance,outgoing,received,spentKey,damage) || ran;
         return ran;
@@ -1743,15 +1746,15 @@ private:
     bool Dispatch(const std::string& module,const std::string& method,const std::string& signal,Context ctx,
                   EntityRuntime& owner,const Action& action,double power,double chance,double outgoing,
                   const std::function<double(const std::string&)>& received,const std::string& spentKey,
-                  const DamageResult* damage) const
+                  const DamageResult* damage,bool equipment=false) const
     {
         auto& w=ctx.world;
         auto& data=w.mechanics;
         const bool shared=!module.empty();
         if (shared && (owner.team!="ally" || !shared_.contains(module) || !data.contains("teamModules") ||
                        !data.at("teamModules").contains(module))) return false;
-        const auto cacheKey=shared?module:"unit/"+owner.characterId;
-        const auto key=shared?"shared/"+module:"entity/"+owner.entityId;
+        const auto cacheKey=equipment?"equipment/"+owner.entityId:shared?module:"unit/"+owner.characterId;
+        const auto key=equipment?cacheKey:shared?"shared/"+module:"entity/"+owner.entityId;
         if (data.contains("scriptFaults") && data.at("scriptFaults").contains(key)) return false;
         try {
             Json rows=Json::array();
@@ -1847,6 +1850,11 @@ private:
                 for (const auto* field:{"circle","contracts","charges","timed","actionArea","objects","extraSelection","moxieLimits","layerLimits"})
                     if (data.contains(field)) context[field]=data.at(field);
                 if (data.contains("payments") && data.at("payments").contains(key)) context["lastPayment"]=data.at("payments").at(key);
+                if (equipment) {
+                    context["psychube"]=data.at("psychubes").at(owner.entityId);
+                    context["bonus"]=data.at("psychubeBonus").at(owner.entityId);
+                    context["base"]=data.at("psychubeBase").at(owner.entityId);
+                }
                 const auto result=packages::Execute(program,context,state);
                 if (result.contains("payment")) {
                     const auto& spec=result.at("payment");
@@ -1919,7 +1927,7 @@ private:
                 ctx.events.push_back(payment);
             }
             if (invoke) {
-                if (!shared) {
+                if (!shared && !equipment) {
                     const auto& stored=data["packageState"][key];
                     const Json oldPanel=stored.contains("hudPanel")?stored.at("hudPanel"):Json(nullptr);
                     const Json panel=state.contains("hudPanel")?state.at("hudPanel"):Json(nullptr);

@@ -17,6 +17,7 @@ struct WorldBuildResult
     // Client card-rule metadata composed from the same content catalog
     // (active/unique/passive skills for both teams), ready for PlanCards.
     CardRuleTable cards;
+    Json psychubePanels=Json::object(), psychubePrograms=Json::object();
 };
 
 // Compose a complete local battle roster from the formal character/stage

@@ -131,11 +131,26 @@
     return state.catalog?.characters?.find((item) => item.id === id) || null;
   }
 
+  function psychubeBonus(item) {
+    const labels={hp:"生命",attack:"攻击力",defense:"现实防御",mdefense:"精神防御",crit:"暴击率",
+      critDamage:"暴击创伤",damage:"创伤加成",reduction:"受创减免",spellPower:"术法威力",ritualPower:"仪式威力",
+      healing:"治疗率",healingReceived:"受治疗率",revive:"受创回复",critResist:"抗暴率",critDefense:"暴击防御",penetration:"穿透率"};
+    const [key,value]=Object.entries(item.bonus)[0];
+    return (labels[key]||key)+" +"+Number((value*100).toFixed(4))+"%";
+  }
+  function psychubeIcon(item) {
+    return item.icon ? `<i><img src="${esc(item.icon)}" alt=""></i>` : "<i></i>";
+  }
   function choosePsychube(character) {
     const dialog=document.createElement("dialog");
     dialog.className="portray-dialog psychube-dialog";
     dialog.innerHTML=`<form method="dialog"><button>关闭</button></form>
       <h2>选择心相</h2><p>${esc(character.name)}</p>`;
+    for (const issue of state.catalog.psychubeErrors||[]) {
+      const warning=document.createElement("small");
+      warning.textContent="心相加载失败 · "+issue;
+      dialog.append(warning);
+    }
     const current=state.psychubes[character.id];
     function equip(id) {
       if (id) state.psychubes[character.id]=id;
@@ -148,9 +163,10 @@
       const button=document.createElement("button");
       button.className="psy-item";
       button.setAttribute("aria-pressed",String(current===id));
-      button.innerHTML=`<i></i><span><strong>${esc(item.name)}</strong>
-        <small>基础属性均为 0　·　无特殊效果</small>
-        <small>特殊词条　攻击力 +${Number(item.bonus.attack)*100}%</small></span>
+      button.innerHTML=`${psychubeIcon(item)}<span><strong>${esc(item.name)}</strong>
+        <small>攻击 ${item.base.attack}　生命 ${item.base.hp}　现实防御 ${item.base.defense}　精神防御 ${item.base.mdefense}</small>
+        <small>特殊词条　${esc(psychubeBonus(item))}</small>
+        <small>${esc(item.description || (item.script?"已配置被动":"无特殊效果"))}</small></span>
         <b>${current===id?"已装备":"装备"}</b>`;
       button.querySelector("i").style.backgroundColor=item.color;
       button.onclick=()=>equip(id);
@@ -362,6 +378,7 @@
       localEventLog: (state.local.eventLog || []).map((event) => ({ ...event })),
       localFinalRows: panels.get("statistics")?.rows(state.local.state) || [],
       localPsychubes: state.local.state?.mechanics?.psychubes || {},
+      localPsychubeState: state.local.state?.mechanics?.packageState || {},
       localPsychubeBase: state.local.state?.mechanics?.psychubeBase || {},
       localPortrays: state.local.state?.mechanics?.portrays || {},
       localEntities: (state.local.state?.battle?.entities || []).map((entity) => ({
@@ -970,12 +987,12 @@
         </button>`;
       }
       const psy=state.catalog.psychubes?.[state.psychubes[character.id]];
-      const psyTitle=psy?"心相 · "+psy.name+" · 攻击力 +"+Number(psy.bonus.attack)*100+"%":"选择心相";
+      const psyTitle=psy?"心相 · "+psy.name+" · "+psychubeBonus(psy):"选择心相";
       return `<div class="ally-slot occupied" data-slot="${index}" role="button" tabindex="0" title="点击移到下一个空位">
         <span class="slot-number">${label}</span>
         <button class="slot-remove" data-remove-slot="${index}" type="button" title="移出编队" aria-label="移出编队">×</button>
         ${squadFace(character)}
-        <button type="button" class="psy-empty" data-psy-id="${esc(character.id)}" title="${esc(psyTitle)}" aria-label="${esc(psyTitle)}">${psy?'<i></i>':'<span>＋</span>'}</button>
+        <button type="button" class="psy-empty" data-psy-id="${esc(character.id)}" title="${esc(psyTitle)}" aria-label="${esc(psyTitle)}">${psy?psychubeIcon(psy):'<span>＋</span>'}</button>
         ${character.portrayLevels?.length === 5 ?
           `<button type="button" class="slot-portray" data-portray-id="${esc(character.id)}" title="选择塑造等级">塑造 ${state.portrays[character.id] || 0} / 5 ▾</button>` :
           `<span class="slot-sub">塑造 —</span>`}

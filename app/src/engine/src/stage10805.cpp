@@ -567,7 +567,9 @@ public:
             {
                 if (skill.raw.value("circle",0)) recipes_.RequireFeature(c.id,"field");
             }
-            Profile profile{c.stats};
+            Profile profile{built.psychubePanels.contains(u.entityId)?built.psychubePanels.at(u.entityId):c.stats};
+            if (built.psychubePrograms.contains(u.entityId))
+                recipes_.Equip(u.entityId,built.psychubePrograms.at(u.entityId));
             CriticalStats::Prepare(profile.stats);
             const auto& def=c.definition;
             for (const auto& skill:c.skills)
