@@ -969,3 +969,8 @@ button { font: inherit; color: inherit; }
 #turn-choices button:disabled {opacity:.55;cursor:default}
 #turn-choices strong {color:#a8e2d8}
 #turn-choices.turn-active {bottom:4%;text-align:center;letter-spacing:.12em}
+
+/* Rankless incantations have neither the star rail nor the ritual crop. */
+.hand-card .hc-frame.rankless .hc-art { top:0; height:92%; }
+.hc-frame.rankless:not(:has(.hc-shell)) .hc-art { outline:1px solid #ae996b; background:#15191a; }
+.hc-rankless-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }

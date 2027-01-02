@@ -1383,17 +1383,18 @@
     if (!window.ASFD && card.energy>0) flags.push("启示 ×"+card.energy);
     const marks=flags.map(label=>`<span title="${esc(label)}">${esc(label)}</span>`).join("");
     const ultimate=card.group?.startsWith("unique");
-    const rank=ultimate ? 0 : Math.min(3,Math.max(0,Number(card.rank)||0));
+    const rankless=art?.rankless===true;
+    const rank=ultimate || rankless ? 0 : Math.min(3,Math.max(0,Number(card.rank)||0));
     const stars=rank ? [1,2,3].map(level=>{
       const lit=level<=rank;
       const sprite=cardArt.shell?.[lit?"xx1":"xx2"];
       return cardImage(sprite,lit?"hc-star lit":"hc-star") ||
         `<span class="hc-star${lit?" lit":""}">✦</span>`;
     }).join("") : "";
-    return `<span class="hc-frame${art?" illustrated":""}${card.lock?" sealed":""}" data-skill="${esc(String(card.skillId))}">
-      ${cardImage(art?.frame,"hc-shell")}
+    return `<span class="hc-frame${rankless?" rankless":""}${art?" illustrated":""}${card.lock?" sealed":""}" data-skill="${esc(String(card.skillId))}">
+      ${cardImage(rankless ? cardArt.shell?.rankless : art?.frame,"hc-shell")}
       ${ultimate && !art ? '<span class="hc-ultimate">仪式</span>' : ""}
-      <span class="hc-stars" aria-label="${ultimate?"至终仪式":rank+"阶"}">${stars}</span>
+      ${rankless ? '<span class="hc-rankless-label">无阶次</span>' : `<span class="hc-stars" aria-label="${ultimate?"至终仪式":rank+"阶"}">${stars}</span>`}
       <span class="hc-art"><span class="hc-glyph" aria-hidden="true">${esc(card.glyph)}</span>${cardImage(art?.icon,"hc-icon")}
       <span class="hc-marks">${marks}</span></span>
       <span class="hc-name">${esc(card.name)}</span>
@@ -1451,7 +1452,7 @@
         : "";
       const tip = auth
         ? `当前手牌 #${currentIndex + 1}（原始 hand[${card.index}]） · 拥有者 ${card.uid} · ${card.name}（技能 ${card.skillId}）\n${card.description}${ruleTip}\n来源：BattleState.hand；点击选入出牌槽（不播动作），悬停可用 ◀/▶ 记录 MoveCard；提交后生成 opers 意图（不结算）。${blockReason ? `\n不可选/限制：${blockReason}` : ""}`
-        : `${card.name} · ${battleGroupBanner(card.group)}${card.rank ? ` ${roman(card.rank)}` : ""}\n${card.description}\n点击：选入出牌槽（不播放角色动作；提交后播放表现层演示）`;
+        : `${card.name} · ${battleGroupBanner(card.group)}${card.rank && cardArt[card.skillId]?.rankless!==true ? ` ${roman(card.rank)}` : ""}\n${card.description}\n点击：选入出牌槽（不播放角色动作；提交后播放表现层演示）`;
       const moveTools = auth
         ? `<span class="hand-move-tools" role="group" aria-label="移动 ${esc(card.name)}">${[-1, 1].map((direction) => {
           const reason = moveBlockReason(card, direction);
