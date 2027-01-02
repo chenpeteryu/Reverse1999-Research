@@ -190,9 +190,9 @@ public:
 
     void Bind(const std::string& key,const Json& rows,const Passives& passives)
     {
-        static const std::set<std::string> signals={"allyDebuffApplied","receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","beforeReceiveHit","sourceHitComplete","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
+        static const std::set<std::string> signals={"allyDebuffApplied","receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","positionChanged","positionsSampled","beforeReceiveHit","sourceHitComplete","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","activeLoss","beforeSelect","choiceConfirmed","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction","afterPayment"};
-        static const std::set<std::string> ops={"skipHit","discardSkills","groupLimit","enablePoisonCrit","buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
+        static const std::set<std::string> ops={"samplePositions","skipHit","discardSkills","groupLimit","enablePoisonCrit","buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
             "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","primaryHit","fieldPolicy","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
         for (const auto& row:rows)
         {
@@ -253,7 +253,11 @@ public:
                     throw std::runtime_error("INVALID_TEMPORARY_ENTITY");
                 for (const auto& v:row.at("modifiers")) if (!v.is_number()) throw std::runtime_error("INVALID_MODIFIER");
             }
-            if (op=="move" && (row.value("target","self")=="team" || row.value("target","self")=="enemies" || !row.at("position").is_number_integer() || row.at("position")<1 || row.at("position")>5))
+            if (op=="samplePositions" && (row.at("on")=="positionsSampled" || !row.at("count").is_number_integer() ||
+                row.at("count")<1 || row.at("count")>5)) throw std::runtime_error("INVALID_POSITION_SAMPLE");
+            if (op=="move" && row.contains("entityId") && (!row.at("entityId").is_string() || row.at("entityId")==""))
+                throw std::runtime_error("INVALID_MOVE_ENTITY");
+            if (op=="move" && ((row.value("target","self")=="team" && !row.contains("entityId")) || row.value("target","self")=="enemies" || !row.at("position").is_number_integer() || row.at("position")<1 || row.at("position")>5))
                 throw std::runtime_error("INVALID_POSITION");
             if (op=="adjustDuration" && ((!row.contains("instance") && !row.contains("buffId") && !row.contains("group") && !row.contains("tags") && !row.contains("anyTags") && !row.contains("excludeTags")) ||
                 !row.at("delta").is_number_integer() || row.at("delta")==0 || row.at("delta")>100000 || row.at("delta")< -100000))
@@ -1328,6 +1332,15 @@ public:
                 data["eye"]=after;
                 ctx.events.push_back({{"type","resourceChanged"},{"actor",id},{"resource","eye"},{"before",before},{"after",after}});
             }
+            else if (op=="samplePositions") {
+                const int capacity=owner.team=="ally"?w.allyCapacity:w.enemyCapacity;
+                std::vector<int> slots;
+                for (int pos=1;pos<=capacity;++pos)
+                    if (!row.value("excludeSelf",false) || pos!=owner.position) slots.push_back(pos);
+                std::shuffle(slots.begin(),slots.end(),w.random);
+                if (slots.size()>row.at("count").get<size_t>()) slots.resize(row.at("count").get<size_t>());
+                ctx.events.push_back({{"type","positionsSampled"},{"actor",id},{"positions",slots}});
+            }
             else if (op=="skipHit") {
                 if (id==action.target) ctx.events.push_back({{"type","hitSkipped"},{"actor",action.actor},
                     {"target",id},{"skill",action.skill}});
@@ -1468,6 +1481,8 @@ public:
                     for (const auto& [attribute,val]:row.at("modifiers").items()) mods[attribute]=mods.value(attribute,0.0)+val.get<double>();
                 }
                 if (op=="move" && Active(target)) {
+                    if (row.contains("entityId") && row.at("entityId")!=to) continue;
+                    const auto originSlot=target.position;
                     const int dest=row.at("position").get<int>();
                     if (dest>(target.team=="ally"?w.allyCapacity:w.enemyCapacity) || dest==target.position) continue;
                     auto slot=std::find_if(w.battle.entities.begin(),w.battle.entities.end(),[&](const auto& u){
@@ -1475,11 +1490,11 @@ public:
                     });
                     if (slot==w.battle.entities.end()) {
                         target.position=dest;
-                        ctx.events.push_back({{"type","positionMove"},{"actor",to},{"position",dest}});
+                        ctx.events.push_back({{"type","positionMove"},{"from",originSlot},{"actor",to},{"position",dest}});
                     } else if (Active(*slot) && row.value("swap",true)) {
                         auto& other=*slot;
                         std::swap(target.position,other.position);
-                        ctx.events.push_back({{"type","positionSwap"},{"actor",to},{"other",other.entityId},{"position",target.position}});
+                        ctx.events.push_back({{"type","positionSwap"},{"from",originSlot},{"actor",to},{"other",other.entityId},{"position",target.position}});
                     }
                 }
                 if (op=="consume" && data.contains("timed")) {
@@ -1671,6 +1686,9 @@ private:
                     context["sourceType"]=action.payload.value("sourceType",damage?damage->kind:std::string("skill"));
                 if (signal=="afterAction") context["removedCards"]=action.payload.value("removedCards",Json::array());
                 context["replayed"]=action.payload.value("replayed",false);
+                context["capacity"]=owner.team=="ally"?w.allyCapacity:w.enemyCapacity;
+                if (signal=="positionChanged") context["movement"]=action.payload.at("movement");
+                if (signal=="positionsSampled") context["positions"]=action.payload.at("positions");
                 if (signal=="choiceConfirmed") context["choice"]=action.payload.at("choice");
                 if (signal=="activeLoss") context["loss"]=action.payload.at("loss");
                 if (signal=="allyDebuffApplied") context["application"]=action.payload.at("application");

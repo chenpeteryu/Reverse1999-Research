@@ -217,6 +217,7 @@
       if (el) style(el, "transform", el.style.transform);
     function enter(event,elapsed) {
       const {type,params:p,startMs} = event;
+      if(type===42 && event.params?.[11])ctx.impact?.(event,elapsed);
       if(type===3){ctx.impact?.(event,elapsed);return;}
       if(type===57) {
         const canvases=ctx.buff?.(event)||[];

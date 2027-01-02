@@ -893,6 +893,21 @@ public:
                     ev["resource"]="power";
                 }
                 const auto kind=ev.value("type","");
+                if (kind=="positionsSampled" && ev.contains("positions")) {
+                    auto& source=Unit(w,ev.at("actor").get<std::string>());
+                    recipes_.Run(kind,{w,events},source,{source.entityId,0,source.entityId,false,{{"positions",ev.at("positions")}}});
+                }
+                if ((kind=="positionMove" || kind=="positionSwap") && ev.contains("from")) {
+                    const auto moved=[&](const std::string& uid,int from,int to) {
+                        auto& unit=Unit(w,uid);
+                        Json path=Json::array();
+                        for (int i=from;i!=to;) {i+=from<to?1:-1;path.push_back(i);}
+                        const Json movement={{"from",from},{"to",to},{"path",path},{"initiator",ev.at("actor")}};
+                        recipes_.Run("positionChanged",{w,events},unit,{uid,0,uid,false,{{"movement",movement}}});
+                    };
+                    moved(ev.at("actor").get<std::string>(),ev.at("from"),ev.at("position"));
+                    if (kind=="positionSwap") moved(ev.at("other").get<std::string>(),ev.at("position"),ev.at("from"));
+                }
                 if (kind=="fieldReplaced" && ev.contains("field") && ev.at("field").contains("policy") &&
                     ev.at("field").at("policy").value("shiftPoison",false)) {
                     FieldTick(w,events,ev.at("field"));

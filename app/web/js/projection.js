@@ -309,12 +309,56 @@
   const homes={ally:[[3.47,0,-1.67],[6.32,0,.08],[6.42,0,-2.98]],
                enemy:[[-3.47,0,-1.67],[-6.35,0,.08],[-6.89,0,-2.98]]};
   const xyz=s=>String(s||"").split(",").map(Number).concat([0,0,0]).slice(0,3);
+  // Type 7 uses a global Unity position, or a displacement from a side's outermost units.
+  const views=new WeakMap();
+  function globalPoint(stage,caster,p,binding){
+    const view=views.get(stage), team=stage?.field?.get(caster)?.team;
+    if(!view || !["ally","enemy"].includes(team) || binding?.plane==="back" ||
+       binding?.matte || p[9] || !p[1])return null;
+    const [x,y,z]=xyz(p[1]);
+    if(![x,y,z].every(Number.isFinite))return null;
+    const pos=[team==="enemy" && p[4]!=="1"?-x:x,y,z];
+    const opposite=team==="ally"?"enemy":"ally";
+    for(const [raw,side] of [[p[5],team],[p[6],opposite]]){
+      if(!raw || stage.levelId==null || stage.stanceIds?.[side]==null)continue;
+      for(const item of raw.split("|")){
+        const [level,stance,...d]=item.split("#").map(Number);
+        if(level===Number(stage.levelId) && stance===Number(stage.stanceIds[side]) && vector(d,3))
+          d.forEach((v,i)=>pos[i]+=v);
+      }
+    }
+    if(p[14]){
+      const side=p[14]==="1"?team:opposite;
+      const units=[];
+      for(const [key,e] of stage.field){
+        const point=view.units.get(key);
+        if(point && e.team===side && !e.dead && !e.isSub && !e.isNpc &&
+           !stage.actors.find(a=>a.key===key)?.hitRetired)units.push(point);
+      }
+      if(!units.length)return null;
+      units.sort((a,b)=>a[0]-b[0]);
+      if(side==="enemy")pos[0]*=-1;
+      for(let i=0;i<3;++i)pos[i]+=(units[0][i]+units.at(-1)[i])/2;
+    }
+    const {m,aspect}=view,viewport=stage.width/stage.height;
+    if(p[12]==="1"){
+      // Local camera space, positive forward. Near-zero overlays need their baked binding.
+      if(!(pos[2]>1e-6))return null;
+      return {x:.5+.5*pos[0]*Math.hypot(...m.slice(0,3))*aspect/viewport/pos[2],
+              y:.5-.5*pos[1]*Math.hypot(...m.slice(4,7))/pos[2],xyz:pos,space:"camera"};
+    }
+    const point=project(m,pos,aspect,viewport);
+    return point?{x:point[0],y:point[1],xyz:pos,space:"world"}:{hidden:true};
+  }
+
+
   function worldCamera({event,stage,caster,target,defenders,position,skill},track) {
     const team=stage.field.get(caster)?.team;
     const side=team==="ally"?"r":"l";
     const n=Math.min(4,slot(stage,caster));
     const row=track.variants[side+n] || track.variants[side+"1"];
     const frames=row.frames;
+    const units=new Map();
     const touched=new Set();
     const base=new Map();
     let idx=0;
@@ -377,10 +421,12 @@
         const a=frames[idx],b=frames[idx+1],u=Math.min(1,ms>a[0]?(ms-a[0])/(b[0]-a[0]):0);
         const m=a.slice(1).map((v,i)=>v+(b[i+1]-v)*u);
         const viewport=stage.width/stage.height;
+        units.clear();views.set(stage,{m,aspect:track.aspect,units});
         for(const actor of stage.actors) {
           const p=world(actor,event.startMs+ms);
           if(!p) continue;
           touched.add(actor);
+          if(!actor.trackExtra)units.set(actor.key,p);
           const scale=Number(actor.trackExtra?.[4])||1;
           const h=(worldHeights.get(actor.characterId)||2.6403)*scale;
           // Unity row-major world-to-clip -> WebGL column-major Spine plane.
@@ -408,6 +454,7 @@
         }
       },
       exit() {
+        if(views.get(stage)?.units===units)views.delete(stage);
         delete stage.cameraMotion;
         for(const a of touched) {delete a.shotPlacement;delete a.shotClipped;}
         touched.clear();
@@ -423,6 +470,7 @@
     if (!track) return;
     if(track.variants) return worldCamera(ctx,track);
     const {frames,aspect}=track;
+    const units=new Map();
     const roles=Object.keys(frames[0].points);
     const keys=new Map([["caster",caster],["target",target]]);
     [...defenders].forEach((key,i)=>keys.set("defender"+i,key));
@@ -441,6 +489,7 @@
         const mix=(v,u)=>v.map((n,i)=>n+(u[i]-n)*t);
         const m=mix(a.matrix,b.matrix);
         const viewport=stage.width/stage.height;
+        units.clear();views.set(stage,{m,aspect,units});
         for (const role of roles) {
           const key=role.startsWith("extra/") ? caster+"/"+role : keys.get(role);
           if (role!=="caster" && key===caster) continue;
@@ -448,6 +497,7 @@
           if (!actor) continue;
           touched.add(actor);
           const p=mix(a.points[role],b.points[role]);
+          units.set(key,p);
           const feet=project(m,p,aspect,viewport);
           const head=project(m,[p[0],p[1]+p[3],p[2]],aspect,viewport);
           const height=feet && head && feet[1]-head[1];
@@ -455,9 +505,9 @@
           if (!actor.shotClipped) position(key,feet[0],feet[1],height,p[3]);
         }
       },
-      exit(){touched.forEach(clear);}
+      exit(){if(views.get(stage)?.units===units)views.delete(stage);touched.forEach(clear);}
     };
   }
-  window.BattleProjection={resolve,feedback,buffTargets,buffFx:e=>assetsByEvent.get(e),beginMaterial,bindMaterial,eventId:e=>eventIds.get(e),registerMaterial,applyMaterials,video:e=>videos.get(e),scene:e=>scenes.has(e),extra:e=>extras.get(e),attachment,calibration:fx=>calibration.get(fx),load,project,validate,has:event=>tracks.has(event),worldHeight:id=>worldHeights.get(id)};
+  window.BattleProjection={globalPoint,resolve,feedback,buffTargets,buffFx:e=>assetsByEvent.get(e),beginMaterial,bindMaterial,eventId:e=>eventIds.get(e),registerMaterial,applyMaterials,video:e=>videos.get(e),scene:e=>scenes.has(e),extra:e=>extras.get(e),attachment,calibration:fx=>calibration.get(fx),load,project,validate,has:event=>tracks.has(event),worldHeight:id=>worldHeights.get(id)};
   window.BattlePresentation.register(30,begin);
 })();

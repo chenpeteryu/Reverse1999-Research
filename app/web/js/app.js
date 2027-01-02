@@ -2501,7 +2501,7 @@
     const exits=new Map(), protectedHits=new Set();
     const lastDamage=new Map();
     for(const e of events){
-      if(e.type==="damage")lastDamage.set(e.recipient||e.target,e);
+      if(e.type==="damage" || e.type==="hpLoss")lastDamage.set(e.recipient||e.target,e);
       if(e.type==="lethalPrevented")protectedHits.add(lastDamage.get(e.actor));
     }
     for(const u of before?.battle?.entities||[]) {
@@ -2516,7 +2516,7 @@
         v.hp=Math.min(v.max,v.hp+Number(e.rawEffective??e.gross??0));return;
       }
       const absorbed=Number(e.rawAbsorbed??e.absorbed??0);
-      const loss=Number(e.rawLoss??Math.max(0,(e.gross||0)-absorbed-(e.excess||0)));
+      const loss=e.type==="hpLoss"?Number(e.amount):Number(e.rawLoss??Math.max(0,(e.gross||0)-absorbed-(e.excess||0)));
       v.shield=Math.max(0,v.shield-absorbed*share);
       v.hp=Math.max(0,v.hp-loss*share);
       const authoritative=end.get(key);
@@ -2544,15 +2544,30 @@
       actor.currentAnimation=die;
       track.listener={complete:finish,interrupt:finish};
     }
-    function bind(skill,rows) {
+    function bind(skill,rows,cast={}) {
       const nodes=(skill.presentationEvents||[]).filter(e=>e.type===3 && Number(e.params?.[3])>0)
         .sort((a,b)=>a.startMs-b.startMs);
       const plan=new Map();
-      if(!nodes.length)return;
+      // Match only explicit loss rows. Never infer amounts from hit weights.
+      const ids=[skill.id,cast.skill,cast.variant].filter(x=>x!=null).map(String);
+      const markers=skill.presentationEvents||[];
+      for(const e of rows){
+        if(e.type!=="hpLoss" || displayed.has(e) || !ids.includes(String(e.skill)) ||
+           e.source!==cast.actor || !vitals.has(e.target) || !(Number(e.amount)>0))continue;
+        const choices=markers.filter(n=>n.type===42 && n.params?.[11]);
+        const self=markers.filter(n=>n.type===3 && !Number(n.params?.[3]) &&
+          String(n.params?.[8]||"").split("#").includes(String(e.skill)));
+        const candidates=e.target===cast.actor && self.length?self:choices;
+        if(candidates.length!==1)continue;
+        const node=candidates[0];
+        if(!plan.has(node))plan.set(node,[]);
+        plan.get(node).push({key:e.target,e,num:Math.round(e.amount),share:1,final:true});
+      }
+      if(!nodes.length && !plan.size)return;
       const byTarget=new Map(), extras=[];
       for(const e of rows){
         if(e.type!=="damage"||e.periodic||e.category==="periodic"||e.kind && !["primary","extra","segment"].includes(e.kind) ||
-            e.skill!=null && String(e.skill)!==String(skill.id))continue;
+            e.skill!=null && !ids.includes(String(e.skill)))continue;
         const key=e.recipient||e.target;
         if(!vitals.has(key))continue;
         if(e.kind==="extra" || e.kind==="segment"){
@@ -2588,6 +2603,18 @@
           shown=total;
         });
       }
+      // An attached segment shares the final display point of its own indexed hit.
+      for(const e of rows){
+        if(e.type!=="damage" || e.kind!=="segment" || e.attackPhase!=="primary" ||
+           e.periodic || e.category==="periodic" || e.hitIndex==null || e.phaseIndex==null)continue;
+        const key=e.recipient||e.target;
+        const matches=(byTarget.get(key)||[]).filter(h=>h.attackPhase===e.attackPhase &&
+          h.hitIndex===e.hitIndex && h.phaseIndex===e.phaseIndex && h.source===e.source &&
+          String(h.skill)===String(e.skill) && h.castId===e.castId);
+        if(matches.length!==1)continue;
+        const parts=[...plan.values()].find(group=>group.some(p=>p.e===matches[0] && p.final));
+        if(parts)parts.push({key,e,num:Number(e.gross)||0,share:1,final:true});
+      }
       // Extra damage and a declared finishing wave belong to the final marker only.
       const last=nodes.filter(n=>n.params[5]==="1").at(-1);
       if(last && extras.length){
@@ -2605,9 +2632,9 @@
           const actor=spineStage?.actors.find(a=>a.key===key);
           const action=(e.critical&&node.params[1])||node.params[0]||"hit";
           if(v.dead)retire(actor,key);
-          else if(actor && num!==0 && !spineStage.playOneShot(key,action))spineStage.playOneShot(key,"hit");
+          else if(e.type!=="hpLoss" && actor && num!==0 && !spineStage.playOneShot(key,action))spineStage.playOneShot(key,"hit");
           if(num || !e.gross)showLocalFloat(key,(e.critical?"✦ ":"")+(e.advantage?"↑ ":"")+"-"+num,damageStyle(e),true);
-          window.dispatchEvent(new CustomEvent("timeline-impact",{detail:{skill:skill.id,key,ms:node.startMs,elapsed,num,hp,shield,dead:v.dead,final}}));
+          window.dispatchEvent(new CustomEvent("timeline-impact",{detail:{type:e.type,skill:skill.id??cast.skill,key,ms:node.startMs,elapsed,num,hp,shield,dead:v.dead,final}}));
         }
       };
     }
@@ -2646,6 +2673,7 @@
           renderEntityPanel(host,event.panel,snap.battle.round);
         continue;
       }
+      if(type==="hpLoss")continue;
       if (type === "improvised") {
         if (!local.skipPresentation) {
           artPlayback = await window.ASFD?.playImprovised?.({
@@ -2745,11 +2773,15 @@
           hitByTimeline:Boolean(skill?.presentationEvents?.some(e=>e.type===8||e.type===28))};
         playedActions.add(`${event.actor}:${event.skill}`);
         const defenders = new Set(), damageRows=[], actionEvents=[event];
+        // Pre-action costs may precede the cast. Stop at other actions and settlements.
+        for(let i=eventIndex-1;i>=0 && !["cast","extraCast","presentation","hiddenCast","damage","healing","unitExit","finished","cancelled","replacement"].includes(list[i].type);--i)
+          if(list[i].type==="hpLoss" && list[i].source===event.actor)damageRows.unshift(list[i]);
         for(let i=eventIndex+1;i<list.length && !["cast","extraCast","hiddenCast","presentation","finished","cancelled"].includes(list[i].type);++i){
           const source=list[i].mark?.source||list[i].source;
           if(!event.actEffect && (!source || source===event.actor))effects.push(list[i]);
           const hit = list[i];
           actionEvents.push(hit);
+          if(hit.type==="hpLoss" && hit.castId!=null && hit.castId===event.castId)damageRows.push(hit);
           const recipient = hit.recipient || hit.target;
           if (recipient && hit.type==="damage" && (!hit.source || hit.source===event.actor))
             { defenders.add(recipient);damageRows.push(hit); }
@@ -2759,7 +2791,7 @@
         if (target && !defenders.size) defenders.add(target);
         if (skill?.presentationEvents?.length && spineStage && window.BattlePresentation) {
           const completed=await playSequence(character,skill,event.actor,target,defenders,effects,event.followUps,
-            ()=>!local.skipPresentation && local.generation===state.local.generation,ledger.bind(skill,damageRows),
+            ()=>!local.skipPresentation && local.generation===state.local.generation,ledger.bind(skill,damageRows,event),
             {events:actionEvents,actEffect:event.actEffect||[]});
           if(!completed)break;
         } else {
@@ -4357,7 +4389,12 @@
             return;
           }
           const shot = anchor?.shotPlacement || anchor?.placement || place;
-          const point = binding && window.BattleProjection.attachment(binding, anchor, shot,
+          const globalPos=event?.type===7 && window.BattleProjection.globalPoint(spineStage,actorKey,p,binding);
+          if(globalPos?.xyz){
+            img.dataset.xyz=globalPos.xyz.join(",");
+            img.dataset.space=globalPos.space;
+          }
+          const point = globalPos && !globalPos.hidden ? globalPos : binding && window.BattleProjection.attachment(binding, anchor, shot,
             spineStage?.width/spineStage?.height, spineStage, binding.space==="side" ? actorKey : key);
           // Scene effects retain their viewport-relative framing. Actor effects
           // use the same projected height as Spine, including camera motion.
@@ -4370,7 +4407,7 @@
               : effectiveHeight * 200 / ((2.5/.87)*worldHeight);
             img.style.width = width+"vh";
           }
-          img.style.opacity = binding?.space==="side" ? (point ? "1" : "0") :
+          img.style.opacity = globalPos?.hidden ? "0" : globalPos ? "1" : binding?.space==="side" ? (point ? "1" : "0") :
             !screen && anchor?.shotClipped ? "0" : "1";
           const age = now-start;
           if (binding) img.dataset.attached=String(Boolean(point));

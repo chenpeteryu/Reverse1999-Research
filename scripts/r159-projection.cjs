@@ -1,0 +1,27 @@
+const assert=require('node:assert/strict'),hooks={};
+global.window={BattlePresentation:{register:(k,f)=>hooks[k]=f}};
+require('../app/web/js/projection.js');
+const api=window.BattleProjection;
+const event={type:30,params:['fixture'],durationMs:100};
+const skill={presentationEvents:[event]};
+const A=[.1,0,0,0,0,.2,0,-.4,0,0,1,0,0,0,.1,1];
+const points={caster:[4,0,0,2],target:[-5,0,0,2],defender1:[-1,0,-2,2]};
+const data={format:'world-camera-v1',tracks:{fixture:{aspect:2,frames:[0,100].map(ms=>({ms,matrix:A,points}))}}};
+global.fetch=async()=>({ok:true,json:async()=>data});
+(async()=>{
+await api.load({cameraFile:'test',skills:[skill]});
+const stage={actors:['a','b','c'].map(key=>({key})),width:200,height:100,field:new Map([['a',{team:'ally'}],['b',{team:'enemy'}],['c',{team:'enemy'}]])};
+const h=hooks[30]({stage,event,caster:'a',target:'b',defenders:['b','c'],position(){}});
+const p=['test','-4,0,0'],f=(caster='a',b={})=>api.globalPoint(stage,caster,p,b);
+assert.equal(f(),null);h.sample(0);
+assert.equal(f().x,.3);assert.equal(f().y,.7);assert.equal(f('b').x,.7);
+p[4]='1';assert.equal(f('b').x,.3);
+stage.width=400;assert.equal(f().x,.4);
+p[14]='2';p[1]='1,0,2';assert.deepEqual(f().xyz,[-4,0,1]);
+p[14]='1';assert.deepEqual(f().xyz,[5,0,2]);
+assert.equal(f('a',{plane:'back'}),null);
+p[14]='';p[12]='1';assert.equal(f().space,'camera');
+p[12]='';p[1]='0,0,-11';assert.ok(f().hidden);
+p[1]='bad,0,0';assert.equal(f(),null);p[1]='0,0,0';h.exit();assert.equal(f(),null);
+console.log('PASS Type 7 projection, mirror, aspect, depth, both sides, camera, background, clipping and cleanup');
+})().catch(e=>{console.error(e);process.exitCode=1});
