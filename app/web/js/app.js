@@ -23,6 +23,7 @@
     detailCharacterId: null,
     partySlots: [],
     portrays: {},
+    psychubes: {},
     battle: null,
     hudEntries: [],
     actorPlacements: new Map(),
@@ -128,6 +129,43 @@
 
   function characterById(id) {
     return state.catalog?.characters?.find((item) => item.id === id) || null;
+  }
+
+  function choosePsychube(character) {
+    const dialog=document.createElement("dialog");
+    dialog.className="portray-dialog psychube-dialog";
+    dialog.innerHTML=`<form method="dialog"><button>关闭</button></form>
+      <h2>选择心相</h2><p>${esc(character.name)}</p>`;
+    const current=state.psychubes[character.id];
+    function equip(id) {
+      if (id) state.psychubes[character.id]=id;
+      else delete state.psychubes[character.id];
+      dialog.close();
+      renderFormationScreen();
+      dom.allySlots.querySelector(`[data-psy-id="${CSS.escape(character.id)}"]`)?.focus();
+    }
+    for (const [id,item] of Object.entries(state.catalog.psychubes || {})) {
+      const button=document.createElement("button");
+      button.className="psy-item";
+      button.setAttribute("aria-pressed",String(current===id));
+      button.innerHTML=`<i></i><span><strong>${esc(item.name)}</strong>
+        <small>基础属性均为 0　·　无特殊效果</small>
+        <small>特殊词条　攻击力 +${Number(item.bonus.attack)*100}%</small></span>
+        <b>${current===id?"已装备":"装备"}</b>`;
+      button.querySelector("i").style.backgroundColor=item.color;
+      button.onclick=()=>equip(id);
+      dialog.append(button);
+    }
+    if (current) {
+      const remove=document.createElement("button");
+      remove.className="psy-remove";
+      remove.textContent="卸下心相";
+      remove.onclick=()=>equip(null);
+      dialog.append(remove);
+    }
+    dialog.onclose=()=>dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
   }
 
   function choosePortray(character) {
@@ -323,6 +361,8 @@
       localLastEvents: state.local.lastEvents.map((event) => ({ ...event })),
       localEventLog: (state.local.eventLog || []).map((event) => ({ ...event })),
       localFinalRows: panels.get("statistics")?.rows(state.local.state) || [],
+      localPsychubes: state.local.state?.mechanics?.psychubes || {},
+      localPsychubeBase: state.local.state?.mechanics?.psychubeBase || {},
       localPortrays: state.local.state?.mechanics?.portrays || {},
       localEntities: (state.local.state?.battle?.entities || []).map((entity) => ({
         entityId: entity.entityId,
@@ -929,11 +969,13 @@
           <span class="slot-empty-text">选择角色</span>
         </button>`;
       }
+      const psy=state.catalog.psychubes?.[state.psychubes[character.id]];
+      const psyTitle=psy?"心相 · "+psy.name+" · 攻击力 +"+Number(psy.bonus.attack)*100+"%":"选择心相";
       return `<div class="ally-slot occupied" data-slot="${index}" role="button" tabindex="0" title="点击移到下一个空位">
         <span class="slot-number">${label}</span>
         <button class="slot-remove" data-remove-slot="${index}" type="button" title="移出编队" aria-label="移出编队">×</button>
         ${squadFace(character)}
-        <button type="button" class="psy-empty" title="心相暂未开放" aria-label="心相暂未开放" disabled><span>＋</span></button>
+        <button type="button" class="psy-empty" data-psy-id="${esc(character.id)}" title="${esc(psyTitle)}" aria-label="${esc(psyTitle)}">${psy?'<i></i>':'<span>＋</span>'}</button>
         ${character.portrayLevels?.length === 5 ?
           `<button type="button" class="slot-portray" data-portray-id="${esc(character.id)}" title="选择塑造等级">塑造 ${state.portrays[character.id] || 0} / 5 ▾</button>` :
           `<span class="slot-sub">塑造 —</span>`}
@@ -3621,7 +3663,8 @@
     state.lastAction = "local_start:requested";
     showGlobalLoading(true, "正在启动本地战斗…");
     const portrays = Object.fromEntries(party.filter(id => state.portrays[id]).map(id => [id, state.portrays[id]]));
-    const sent = send({ protocol: 1, type: "local_start", stageId: stage.id, party, portrays });
+    const psychubes=Object.fromEntries(party.filter(id=>state.psychubes[id]).map(id=>[id,state.psychubes[id]]));
+    const sent = send({ protocol: 1, type: "local_start", stageId: stage.id, party, portrays, psychubes });
     if (!sent) {
       local.active = false;
       local.starting = false;
@@ -4829,10 +4872,14 @@
   }
 
   const formations = window.createFormations({send,characterById,showToast,
-    snapshot:()=>state.partySlots.map(id=>id ? {id,portray:state.portrays[id] || 0} : null),
+    snapshot:()=>state.partySlots.map(id=>id ? {id,portray:state.portrays[id] || 0,psychube:state.psychubes[id]} : null),
     restore(slots) {
       state.partySlots=Array.from(state.partySlots,(_,i)=>slots[i]?.id || null);
-      for (const slot of slots) if (slot) state.portrays[slot.id]=slot.portray;
+      state.psychubes={};
+      for (const slot of slots) if (slot) {
+        state.portrays[slot.id]=slot.portray;
+        if (state.catalog.psychubes?.[slot.psychube]) state.psychubes[slot.id]=slot.psychube;
+      }
       state.detailCharacterId=state.partySlots.find(Boolean);
       document.getElementById("roster-search").value="";
       renderFormationScreen();
@@ -5168,6 +5215,8 @@
 
     document.getElementById("show-details").onclick=()=>document.getElementById("squad-profile").showModal();
     dom.allySlots.addEventListener("click", (event) => {
+      const psy=event.target.closest("[data-psy-id]");
+      if (psy) return choosePsychube(characterById(psy.dataset.psyId));
       const choice = event.target.closest("[data-portray-id]");
       if (choice) return choosePortray(characterById(choice.dataset.portrayId));
       const remove = event.target.closest("[data-remove-slot]");

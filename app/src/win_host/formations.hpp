@@ -32,6 +32,8 @@ inline re1999::Json FormationRequest(const std::filesystem::path& root,const re1
                 if (slot.is_null()) continue;
                 const auto id=slot.at("id").get<std::string>();
                 const auto& level=slot.at("portray");
+                if (slot.contains("psychube") && (!slot.at("psychube").is_string() ||
+                    slot.at("psychube").get<std::string>().size()>128)) throw std::runtime_error("psychube");
                 if (id.empty() || !ids.insert(id).second || !level.is_number_integer() || level<0 || level>5 ||
                     (saving && (!catalog.characters.contains(id) || catalog.characters.at(id).team!="ally")))
                     throw std::runtime_error("slot");

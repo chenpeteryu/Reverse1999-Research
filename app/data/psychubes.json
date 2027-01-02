@@ -1,0 +1,9 @@
+{
+  "psychube.00": {
+    "name": "!?00?!",
+    "color": "#ffffff",
+    "base": {"hp":0,"attack":0,"defense":0,"mdefense":0,"crit":0,"critDamage":0},
+    "bonus": {"attack":0},
+    "effects": []
+  }
+}
