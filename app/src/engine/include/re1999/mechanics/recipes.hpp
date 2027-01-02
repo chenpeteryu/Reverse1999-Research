@@ -369,6 +369,10 @@ public:
             }
             if (op=="settleBuffs" || op=="removeBuffs" || op=="consumeBuffs" || op=="convertBuffs" || op=="copyBuffs") {
                 Status::Validate(row,true);
+                if (row.contains("consumeUndispellable") && (!row.at("consumeUndispellable").is_boolean() ||
+                    (row.at("consumeUndispellable")==true && (op!="settleBuffs" || !row.value("consume",false) ||
+                    !row.contains("instance") || !row.at("instance").is_number_integer() || row.at("instance")<=0))))
+                    throw std::runtime_error("INVALID_SETTLE_INSTANCE");
                 if (row.value("limit",1)<1 || row.value("factor",1.0)<0) throw std::runtime_error("INVALID_BUFF_OPERATION");
             }
             if (op=="adjustDuration" && (row.contains("tags") || row.contains("anyTags") || row.contains("excludeTags")))
@@ -750,7 +754,20 @@ public:
             const bool settle=op=="settleBuffs";
             const bool remove=!settle || row.value("consume",false);
             if (op=="removeBuffs" && (native=="burn" || native=="halo") && LayeredDot::Rules(w,to,native).protectedLayers) continue;
-            if (remove && op!="copyBuffs" && !m.value("dispellable",true)) continue;
+            if (remove && op!="copyBuffs" && !m.value("dispellable",true)) {
+                // Explicit settlement consumes one timed instance. Never broaden dispel or tag selection.
+                if (!settle || !row.value("consumeUndispellable",false) || !native.empty() ||
+                    !m.contains("instance") || !row.contains("instance") || m.at("instance")!=row.at("instance")) continue;
+                if (!m.contains("poison")) {
+                    if (!m.contains("definitionId")) continue;
+                    const auto& def=definitions_.at(std::to_string(m.at("definitionId").get<int>()));
+                    const auto signals=def.value("program",Json::object()).value("signals",Json::array());
+                    bool supported=std::find(signals.begin(),signals.end(),"settle")!=signals.end();
+                    for (const auto& effect:def.value("effects",Json::array()))
+                        supported |= effect.at("trigger")=="settle" || effect.value("settle",effect.value("periodic",false));
+                    if (!supported) continue;
+                }
+            }
             if (op=="copyBuffs") {
                 if (native=="ammo") {
                     auto copy=d.at("ammo").at(to).at(m.at("ammoType").get<std::string>());
@@ -1838,7 +1855,10 @@ private:
                         {"boss",data.contains("bosses") && data.at("bosses").value(u.entityId,false)},
                         {"variants",data.contains("portraySkills") && data.at("portraySkills").contains(u.characterId)?
                             data.at("portraySkills").at(u.characterId).value("variants",Json::object()):Json::object()},
-                        {"psychubeBase",data.value("psychubeBase",Json::object()).value(u.entityId,Json::object())},{"career",u.career},{"rituals",data.contains("ritualIds")?data.at("ritualIds").value(u.entityId,Json::array()):Json::array()},
+                        {"psychubeBase",data.value("psychubeBase",Json::object()).value(u.entityId,Json::object())},
+                        {"psychubeBonus",data.contains("psychubeBonus") && data.at("psychubeBonus").contains(u.entityId)
+                            ? data.at("psychubeBonus").at(u.entityId) : Json::object()},
+                        {"career",u.career},{"rituals",data.contains("ritualIds")?data.at("ritualIds").value(u.entityId,Json::array()):Json::array()},
                         {"crit",stat?stat(w,u,"crit"):0},{"critDamage",stat?stat(w,u,"critDamage"):1},
                         {"attack",stat?stat(w,u,"attack"):0},{"defense",stat?stat(w,u,"defense"):0},{"mdefense",stat?stat(w,u,"mdefense"):0},
                         {"damageFamily",data.value("damageFamilies",Json::object()).value(u.entityId,0)},
