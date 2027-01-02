@@ -43,7 +43,8 @@ struct BuffTable
         if (!row.is_object() || !row.contains("modifiers") || !row.at("modifiers").is_object() ||
             (row.at("modifiers").empty() && !row.contains("receivedHealSteps") && !row.contains("lethalGuard") && !row.contains("rankShift") && !row.contains("layerPolicy") && !row.contains("tags") && !row.contains("immuneGroups") && !row.contains("immuneCategories") && !row.contains("roundHeal") && !row.contains("onHitGenesis") && !row.contains("featureTypes") && !row.contains("featureIds") &&
              !row.contains("typeId") && !row.contains("rebound"))) return false;
-        if (row.contains("clock") && row.at("clock")!="round" && row.at("clock")!="manual" && row.at("clock")!="event") return false;
+        if (row.contains("clock") && row.at("clock")!="round" && row.at("clock")!="manual" && row.at("clock")!="event" && row.at("clock")!="poison") return false;
+        if (row.value("clock","round")=="poison" && (!Status::Has(row,"poison") || row.contains("timers"))) return false;
         if (row.value("clock","round")=="event" && !row.contains("timers")) return false;
         if (row.contains("timers")) {
             const auto& timers=row.at("timers");

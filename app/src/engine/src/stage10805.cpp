@@ -881,38 +881,75 @@ public:
         TickPoison(w,events,batch,1,field.at("source").get<std::string>());
     }
 
+    std::pair<bool,double> PoisonCritical(World& w,const std::string& source,const std::string& to) const
+    {
+        double multiplier=1;
+        bool crit=false;
+        if (w.mechanics.contains("poisonCritProviders")) {
+            const auto& providers=w.mechanics.at("poisonCritProviders");
+            const auto& caster=Unit(w,source);
+            for (const auto& provider:w.battle.entities) {
+                if (!Active(provider) || provider.team!=caster.team || !providers.contains(provider.entityId)) continue;
+                const auto out=Effects(w,source);
+                const auto panel=CriticalStats::Panel(units_.at(caster.characterId).stats,out,TeamCrit(w,caster))
+                    .Against(units_.at(Unit(w,to).characterId).stats,Effects(w,to),0);
+                crit=std::generate_canonical<double,53>(w.random)<std::clamp(panel.chance,0.,1.);
+                if (crit) multiplier=std::max(0.,panel.Factor(out.Get("overflowToCritDamage")));
+                break;
+            }
+        }
+        return {crit,multiplier};
+    }
+
+    // The custom program owns its formula. Stamp only periodic rows it just queued.
+    void SettleCustomPoison(World& w,Events& events,const Json& mark,const Json& dot,double factor) const
+    {
+        const auto first=w.mechanics.contains("effectQueue")?w.mechanics.at("effectQueue").size():0;
+        recipes_.NotifyOne({w,events},mark,"settle",dot,factor);
+        if (!w.mechanics.contains("effectQueue")) return;
+        auto& queue=w.mechanics.at("effectQueue");
+        std::map<std::string,std::pair<bool,double>> rolls;
+        for (auto i=first;i<queue.size();++i) {
+            auto& item=queue.at(i);
+            if (!item.contains("rule") || item.at("rule").value("periodicInstance",0LL)!=mark.at("instance")) continue;
+            const auto target=item.at("target").get<std::string>();
+            if (!rolls.contains(target)) rolls[target]=PoisonCritical(w,mark.at("source").get<std::string>(),target);
+            const auto [critical,multiplier]=rolls.at(target);
+            item["poisonDot"]=dot;
+            item["poisonCritical"]=critical;
+            item["poisonMultiplier"]=multiplier;
+        }
+    }
+
     void TickPoison(World& w,Events& events,const Json& batch,double factor,const std::string& trigger={},std::int64_t skill=0) const
     {
         for (const auto& mark:batch) {
             const auto source=mark.at("source").get<std::string>();
             const auto to=mark.at("target").get<std::string>();
             const auto instance=mark.at("instance").get<std::int64_t>();
-            const auto& poison=mark.at("poison");
+            const bool native=mark.contains("poison");
             if (trigger.empty()) {
                 const auto& marks=w.mechanics.at("timed");
                 if (std::none_of(marks.begin(),marks.end(),[&](const Json& live){
-                    return live.contains("poison") && live.at("instance")==instance;
+                    return mechanics::Poison::UsesClock(live) && live.at("instance")==instance;
                 })) continue;
             }
+            if (!native) {
+                if (Active(Unit(w,to))) SettleCustomPoison(w,events,mark,
+                    {{"resource","poison"},{"instance",instance},{"automatic",trigger.empty()},
+                     {"trigger",trigger},{"triggerSkill",skill}},factor);
+                if (trigger.empty() && !w.mechanics.value("extraSelection",Json::object()).value("fullTurn",false))
+                    mechanics::Buffs::Adjust({w,events},instance,-1);
+                continue;
+            }
+            const auto& poison=mark.at("poison");
             if (Active(Unit(w,to))) {
                 auto hit=Periodic(w,source,to,poison.at("attack").get<double>(),poison.at("rate").get<double>()*factor);
                 Action strike{source,mark.at("sourceSkill").get<std::int64_t>(),to};
                 strike.payload["dot"]={{"resource","poison"},{"instance",instance},{"automatic",trigger.empty()},
                     {"trigger",trigger},{"triggerSkill",skill}};
-                bool crit=false;
-                if (w.mechanics.contains("poisonCritProviders")) {
-                    const auto& providers=w.mechanics.at("poisonCritProviders");
-                    const auto& caster=Unit(w,source);
-                    for (const auto& provider:w.battle.entities) {
-                        if (!Active(provider) || provider.team!=caster.team || !providers.contains(provider.entityId)) continue;
-                        const auto out=Effects(w,source);
-                        const auto panel=CriticalStats::Panel(units_.at(caster.characterId).stats,out,TeamCrit(w,caster))
-                            .Against(units_.at(Unit(w,to).characterId).stats,Effects(w,to),0);
-                        crit=std::generate_canonical<double,53>(w.random)<std::clamp(panel.chance,0.,1.);
-                        if (crit) hit.critical=std::max(0.,panel.Factor(out.Get("overflowToCritDamage")));
-                        break;
-                    }
-                }
+                const auto [crit,multiplier]=PoisonCritical(w,source,to);
+                hit.critical=multiplier;
                 Deal(w,events,strike,hit,"genesis","periodic",crit,false,false);
             }
             if (trigger.empty() && !w.mechanics.value("extraSelection",Json::object()).value("fullTurn",false) && !poison.at("locked").get<bool>()) mechanics::Buffs::Adjust({w,events},instance,-1);
@@ -1112,7 +1149,7 @@ public:
                 const auto factor=item.at("factor").get<double>();
                 const auto native=m.value("native","");
                 const auto to=m.at("target").get<std::string>();
-                if (m.contains("poison"))
+                if (mechanics::Poison::UsesClock(m))
                     TickPoison(w,events,Json::array({m}),factor,item.at("trigger").get<std::string>(),item.at("triggerSkill").get<std::int64_t>());
                 else if (native=="burn" || native=="halo") {
                     const auto from=m.at("source").get<std::string>();
@@ -1179,7 +1216,10 @@ public:
             } else if (op=="damage" && row.contains("periodicInstance")) {
                 Action periodic{from,item.at("skill").get<int>(),to};
                 periodic.payload["dot"]={{"resource","buff"},{"instance",row.at("periodicInstance")},{"automatic",row.at("automatic")}};
-                Deal(w,events,periodic,Periodic(w,from,to,amount,1),"genesis","periodic",false,false,false);
+                if (item.contains("poisonDot")) periodic.payload["dot"]=item.at("poisonDot");
+                auto hit=Periodic(w,from,to,amount,1);
+                hit.critical=item.value("poisonMultiplier",1.);
+                Deal(w,events,periodic,hit,"genesis","periodic",item.value("poisonCritical",false),false,false);
             } else if (op=="damage") {
                 Hit hit;
                 hit.attack=amount;

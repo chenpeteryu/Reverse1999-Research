@@ -4,10 +4,13 @@
 namespace re1999::battle::local::mechanics
 {
 struct Poison {
+    static bool UsesClock(const Json& m) {
+        return m.contains("poison") || (m.contains("definitionId") && m.value("clock","round")=="poison" && Status::Has(m,"poison"));
+    }
     static Json Collect(const World& w,const std::string& target,const std::string& source={}) {
         Json result=Json::array();
         if (w.mechanics.contains("timed")) for (const auto& m:w.mechanics.at("timed"))
-            if (m.contains("poison") && (target.empty() || m.at("target")==target) &&
+            if (UsesClock(m) && (target.empty() || m.at("target")==target) &&
                 (source.empty() || m.at("source")==source)) result.push_back(m);
         return result;
     }
@@ -43,6 +46,8 @@ struct Poison {
     static void Select(Context ctx,const Action& grant,const EntityRuntime& target,const Json& row) {
         const auto& id=target.entityId;
         auto batch=Collect(ctx.world,id,row.value("mine",false)?grant.actor:"");
+        // Conversion and locking operate on native poison storage only.
+        std::erase_if(batch.get_ref<Json::array_t&>(),[](const Json& mark){return !mark.contains("poison");});
         const auto op=row.at("op").get<std::string>();
         if (row.contains("layers") && batch.size()>row.at("layers").get<std::size_t>())
             batch.erase(batch.begin()+row.at("layers").get<int>(),batch.end());
