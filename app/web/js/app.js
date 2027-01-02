@@ -3377,6 +3377,7 @@
     if (flight.opers?.[0]?.tuning) {
       local.submitLocked=false;
       applyLocalState(nextState);
+      if (localPhaseNeedsStep(local.phase)) scheduleLocalStep();
       return;
     }
     local.lastSubmittedOpers = (flight.opers || []).map((op) => ({ ...op }));

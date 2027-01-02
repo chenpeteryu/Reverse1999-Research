@@ -37,7 +37,7 @@ struct BuffTable
         if (row.contains("tags")) Status::Validate(row);
         if (row.contains("definitionId") || row.contains("poison")) return false; // Internal instance data only.
         if (!row.is_object() || !row.contains("modifiers") || !row.at("modifiers").is_object() ||
-            (row.at("modifiers").empty() && !row.contains("receivedHealSteps") && !row.contains("lethalGuard") && !row.contains("layerPolicy") && !row.contains("tags") && !row.contains("immuneCategories") && !row.contains("roundHeal") && !row.contains("onHitGenesis") && !row.contains("featureTypes") && !row.contains("featureIds") &&
+            (row.at("modifiers").empty() && !row.contains("receivedHealSteps") && !row.contains("lethalGuard") && !row.contains("layerPolicy") && !row.contains("tags") && !row.contains("immuneGroups") && !row.contains("immuneCategories") && !row.contains("roundHeal") && !row.contains("onHitGenesis") && !row.contains("featureTypes") && !row.contains("featureIds") &&
              !row.contains("typeId") && !row.contains("rebound"))) return false;
         if (row.contains("clock") && row.at("clock")!="round" && row.at("clock")!="manual" && row.at("clock")!="event") return false;
         if (row.value("clock","round")=="event" && !row.contains("timers")) return false;
@@ -57,6 +57,11 @@ struct BuffTable
                     for (const auto& skill:v) if (!skill.is_number_integer() || skill<=0 || skill>2147483647) return false;
                 }
             }
+        }
+        if (row.contains("immuneGroups")) {
+            const auto& groups=row.at("immuneGroups");
+            if (!groups.is_array() || groups.empty()) return false;
+            for (const auto& n:groups) if (!n.is_number_integer() || n<=0) return false;
         }
         if (row.contains("immuneCategories")) {
             if (!row.at("immuneCategories").is_array() || row.at("immuneCategories").empty()) return false;
@@ -86,7 +91,9 @@ struct BuffTable
             if (!features.is_array() || features.empty()) return false;
             for (const auto& feature:features)
             {
-                if (feature=="CantSelect" || feature=="CantSelectEx" || feature=="ControlImmune") continue;
+                if (feature=="CantSelect" || feature=="CantSelectEx" || feature=="ControlImmune" ||
+                    feature=="Taunt" || feature=="GaugeLossImmune" || feature=="SkillNoUseActPoint" ||
+                    feature=="BigSkillNoUseActPoint" || feature=="NotBigSkillNoUseActPoint") continue;
                 if (row.value("category",Json())!="control" ||
                     (feature!="Dizzy" && feature!="Charm" && feature!="Petrified" &&
                      feature!="Sleep" && feature!="Frozen" && feature!="Freeze" &&
@@ -315,6 +322,13 @@ struct Buffs
         if (marks.is_null()) marks=Json::array();
         const bool negative=row.at("negative").get<bool>();
         const auto category=row.value("category",negative?"weakening":"enhancement");
+        for (const auto& mark:marks) {
+            if (mark.at("target")!=target.entityId || !mark.contains("immuneGroups")) continue;
+            const auto& groups=mark.at("immuneGroups");
+            if (std::find(groups.begin(),groups.end(),row.at("group"))==groups.end()) continue;
+            ctx.events.push_back({{"type","immune"},{"source",action.actor},{"target",target.entityId},{"id",row.at("id")},{"group",row.at("group")}});
+            return;
+        }
         if (negative) for (const auto& mark:marks) {
             if (mark.at("target")!=target.entityId || !mark.contains("immuneCategories")) continue;
             const auto& categories=mark.at("immuneCategories");
@@ -387,7 +401,7 @@ struct Buffs
             {"category",category},{"dispellable",row.value("dispellable",true)},
             {"featureIds",row.value("featureIds",Json::array())},{"featureTypes",row.value("featureTypes",Json::array())},{"typeId",row.value("typeId",Json())},{"rebound",row.value("rebound",0.0)},
             {"negative",negative},{"modifiers",row.at("modifiers")}});
-        for (const auto* key:{"receivedHealSteps","removeOnSourceExit","removeOnHolderExit","lethalGuard","layerPolicy","definitionId","params","refreshDuration","iconId","description","snapshotAttack","buffRate","tags","poison","clock","timers","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
+        for (const auto* key:{"receivedHealSteps","removeOnSourceExit","removeOnHolderExit","lethalGuard","layerPolicy","definitionId","params","refreshDuration","iconId","description","snapshotAttack","buffRate","tags","poison","clock","timers","immuneGroups","immuneCategories","roundHeal","onHitGenesis","reboundSource","onePerHit"})
             if (row.contains(key)) marks.back()[key]=row.at(key);
         Status::Describe(marks.back());
         marks.back()["targetMaxHpAtApply"]=target.maxHp;

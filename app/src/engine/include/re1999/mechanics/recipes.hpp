@@ -245,7 +245,7 @@ public:
         static const std::set<std::string> signals={"allyDebuffApplied","receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","positionChanged","positionsSampled","beforeReceiveHit","sourceHitComplete","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","activeLoss","beforeSelect","choiceConfirmed","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction","afterPayment"};
         static const std::set<std::string> ops={"samplePositions","skipHit","discardSkills","groupLimit","enablePoisonCrit","buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
-            "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","primaryHit","fieldPolicy","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","focusAilments","upgradeHand","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
+            "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","primaryHit","fieldPolicy","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","forceAdvantage","focusAilments","upgradeHand","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
         for (const auto& row:rows)
         {
             if (row.contains("passive") && !passives.contains(row.at("passive").get<int>())) continue;
@@ -1162,6 +1162,12 @@ public:
                     continue;
                 }
                 auto& original=row.value("target","self")=="target" && !action.target.empty()?Unit(w,action.target):owner;
+                const bool steal=key=="gauge" && delta<0 && row.value("steal",false);
+                if (steal && (&original==&owner || original.team==owner.team)) continue;
+                if (key=="gauge" && delta<0 && &original!=&owner && Buffs::Has(w,original,"GaugeLossImmune")) {
+                    ctx.events.push_back({{"type","immune"},{"resource","gauge"},{"source",id},{"target",original.entityId}});
+                    continue;
+                }
                 if (key=="gauge" && delta>0 && Moxie::Blocked(w,original)) continue;
                 auto& recipient=key=="gauge" && delta>0?Moxie::Receiver(w,original):original;
                 const auto& recipientId=recipient.entityId;
@@ -1173,7 +1179,7 @@ public:
                 const int before=key=="gauge"?static_cast<int>(recipient.exPoint):bank.value(key,0);
                 const int cap=key=="gauge"?data.at("moxieLimits").at(recipientId).get<int>():row.at("cap").get<int>();
                 const auto requested=static_cast<std::int64_t>(before)+delta;
-                if (requested<0 && !row.value("upTo",false)) continue;
+                if (requested<0 && !steal && !row.value("upTo",false)) continue;
                 const int after=static_cast<int>(std::clamp<std::int64_t>(requested,0,cap));
                 if (delta<0 && before==after) continue;
                 if (key=="gauge" && &original!=&recipient && requested>cap && data.contains("bankLimit") &&
@@ -1187,6 +1193,7 @@ public:
                 ctx.events.push_back({{"type","resourceChanged"},{"actor",recipientId},{"pool",pool},{"resource",key},
                     {"before",before},{"after",after},{"reason",row.value("reason",delta<0?"reduction":"grant")},
                     {"spent",std::max(0,before-after)},{"overflow",std::max<std::int64_t>(requested-cap,0)}});
+                if (steal && before>after) Moxie::Award(w,owner,data.at("moxieLimits").at(id).get<int>(),before-after,ctx.events,"steal");
             }
             else if (op=="summon" || op=="device" || op=="field" || op=="tool" || op=="removeObject")
             {
@@ -1234,7 +1241,8 @@ public:
                     w.reactions.push_back({id,row.at("cast").get<int>(),row.value("counterTarget",false)?action.actor:row.value("sameTarget",false)?action.target:"",
                     row.value("ultimate",false),{{"extraAction",true},{"autoTarget",true},{"origin",row.value("origin",op=="react"?"followUp":"direct")},
                         {"source",key},{"fee",row.value("fee","")},{"feeAmount",row.value("feeAmount",1)},
-                        {"contractFinish",finish},{"targetGroup",row.value("targetGroup",0)},{"priority",row.value("priority","")},{"layerKey",row.value("layerKey","")},{"buffId",row.value("buffId",0)},{"priorityMark",row.value("priorityMark",0)}}});
+                        {"immediateChoice",data.value("resolvingChoice",false) && row.value("immediate",false)},
+                        {"ignoreTaunt",row.value("ignoreTaunt",false)},{"contractFinish",finish},{"targetGroup",row.value("targetGroup",0)},{"priority",row.value("priority","")},{"layerKey",row.value("layerKey","")},{"buffId",row.value("buffId",0)},{"priorityMark",row.value("priorityMark",0)}}});
                     ctx.events.push_back({{"type","actionQueued"},{"actor",id},{"skill",row.at("cast")},{"extra",true}});
                 }
             }
@@ -1337,6 +1345,10 @@ public:
                     return true;
                 });
                 if (!removed.empty()) ctx.events.push_back({{"type","handDiscarded"},{"actor",id},{"cards",removed}});
+            }
+            else if (op=="forceAdvantage") {
+                if (signal!="cast") throw std::runtime_error("INVALID_ADVANTAGE_PHASE");
+                data["forceAdvantage"]=id;
             }
             else if (op=="focusAilments") {
                 const auto dest=row.value("entityId",action.target);
@@ -1808,7 +1820,7 @@ private:
                         {"boss",data.contains("bosses") && data.at("bosses").value(u.entityId,false)},
                         {"variants",data.contains("portraySkills") && data.at("portraySkills").contains(u.characterId)?
                             data.at("portraySkills").at(u.characterId).value("variants",Json::object()):Json::object()},
-                        {"career",u.career},{"rituals",data.contains("ritualIds")?data.at("ritualIds").value(u.entityId,Json::array()):Json::array()},
+                        {"psychubeBase",data.value("psychubeBase",Json::object()).value(u.entityId,Json::object())},{"career",u.career},{"rituals",data.contains("ritualIds")?data.at("ritualIds").value(u.entityId,Json::array()):Json::array()},
                         {"crit",stat?stat(w,u,"crit"):0},{"critDamage",stat?stat(w,u,"critDamage"):1},
                         {"attack",stat?stat(w,u,"attack"):0},{"defense",stat?stat(w,u,"defense"):0},{"mdefense",stat?stat(w,u,"mdefense"):0},
                         {"damageFamily",data.value("damageFamilies",Json::object()).value(u.entityId,0)},

@@ -431,7 +431,10 @@ void Execute(Frame& frame, const Rules& rules, Events& events)
         world.actionCards.clear();
         world.mechanics.erase("actionArea");
         if (CheckElimination(frame,events)) return;
-        PlanEnemies(frame,rules);
+        if (frame.resumeSelection) {
+            frame.resumeSelection=false;
+            world.reactions=std::move(frame.deferredReactions);
+        } else PlanEnemies(frame,rules);
         frame.phase=Phase::Select;
         return;
     }
@@ -560,7 +563,17 @@ void Amount::Emit(Events& events) const
 Draft PlanCards(World& world, const Json& operations, const CardRuleTable& cards,
                 std::vector<std::string>* moxieGains)
 {
-    auto checked = ValidateCardOpers(world.battle, cards, operations);
+    // Overlay live cost switches on validation only. Card instances never acquire a persistent exemption.
+    auto projected=world.battle;
+    if (world.mechanics.contains("timed")) for (const auto& mark:world.mechanics.at("timed")) {
+        if (!mark.contains("featureTypes") || (mark.value("left",1)<=0 && mark.value("count",-1)<0)) continue;
+        for (const auto& feature:mark.at("featureTypes")) {
+            if (feature!="SkillNoUseActPoint" && feature!="BigSkillNoUseActPoint" && feature!="NotBigSkillNoUseActPoint") continue;
+            for (auto& u:projected.entities) if (u.entityId==mark.at("target").get<std::string>())
+                u.buffs["ap/"+feature.get<std::string>()]={{"featureTypes",Json::array({feature})}};
+        }
+    }
+    auto checked = ValidateCardOpers(projected, cards, operations);
     if (!checked.ok)
     {
         const auto& issue = checked.errors.at(0);
@@ -583,7 +596,7 @@ Draft PlanCards(World& world, const Json& operations, const CardRuleTable& cards
             result.actions.back().played=op.played;
             result.actions.back().payload.erase("extraAction");
             result.actions.back().payload.erase("replayed");
-            for (auto key:{"contractSource","waiveCost","targetGroup","contractFinish"}) result.actions.back().payload.erase(key);
+            for (auto key:{"ignoreTaunt","immediateChoice","contractSource","waiveCost","targetGroup","contractFinish"}) result.actions.back().payload.erase(key);
             result.actions.back().payload.erase("autoTarget");
             result.actions.back().payload.erase("inspiration");
             if (op.inspiration>0 && world.mechanics.value("inspire",false))
@@ -629,6 +642,21 @@ Result Session::Advance(const Rules& rules, std::uint64_t expectedRevision, cons
         {
             Require(work.phase==Phase::Select && operations->at(0).size()==1,"INVALID_TUNING_PHASE");
             rules.Tune(work.world,operations->at(0).at("tuning"),events);
+            auto& queue=work.world.reactions;
+            if (std::any_of(queue.begin(),queue.end(),[](const Action& a){return a.payload.value("immediateChoice",false);})) {
+                Require(!work.world.mechanics.contains("extraSelection"),"NESTED_SELECTION");
+                work.allies.clear();
+                work.cursor=0;
+                for (auto& a:queue) {
+                    if (!a.payload.value("immediateChoice",false)) work.deferredReactions.push_back(std::move(a));
+                    else if (Present(work.world,a.actor,"ally")) work.allies.push_back(std::move(a));
+                }
+                queue.clear();
+                Require(!work.allies.empty() && work.insertedThisRound+work.allies.size()<=64,"INVALID_CHOICE_ACTION");
+                work.insertedThisRound+=static_cast<unsigned>(work.allies.size());
+                work.opening=work.resumeSelection=true;
+                work.phase=Phase::Allies;
+            }
         }
         else Step(work, rules, operations, events);
         if (work.phase==Phase::Allies || work.phase==Phase::Enemies)

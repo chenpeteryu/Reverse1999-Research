@@ -59,6 +59,8 @@ struct Frame
     unsigned insertedThisRound = 0;
     bool pendingFollowUps = false;
     bool opening = false;
+    bool resumeSelection = false;
+    std::vector<Action> deferredReactions;
     bool closing = false;
     Json cardStartHp=Json::object();
 };

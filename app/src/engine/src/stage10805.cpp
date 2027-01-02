@@ -496,7 +496,7 @@ public:
                     ranks[i]=rank;
                 }
                 if (candidates.empty()) break;
-                const auto index=candidates[Pick(world,candidates.size())];
+                const auto index=config.value("rightmost",false)?candidates.back():candidates[Pick(world,candidates.size())];
                 const int cost=costs[ranks.at(index)-1];
                 if (cost && !ChangeEureka(world,caster,-cost,log,"upgradeHand")) break;
                 auto& card=hand[index];
@@ -1598,6 +1598,17 @@ public:
                 return !w.mechanics.contains("timed") || std::none_of(w.mechanics.at("timed").begin(),w.mechanics.at("timed").end(),
                     [&](const Json& mark){return mark.value("target","")==candidate && mark.value("buffGroup",0)==group;});
             });
+        const auto skill=static_cast<int>(action.skill);
+        if (!group && !action.payload.value("ignoreTaunt",false) && !action.payload.contains("contractSource") &&
+            !RandomTarget(action) && !all_.contains(skill) && !dual_.contains(skill) &&
+            (!targeting_.contains(skill) || targeting_.at(skill).value("mode","")!="group") &&
+            (units_.at(actor->characterId).basicOnly || (rates_.contains(skill) && rates_.at(skill)>0))) {
+            std::vector<std::string> preferred;
+            for (const auto& unit:w.battle.entities)
+                if (std::find(result.begin(),result.end(),unit.entityId)!=result.end() &&
+                    mechanics::Buffs::Has(w,unit,"Taunt")) preferred.push_back(unit.entityId);
+            if (!preferred.empty()) return preferred;
+        }
         return result;
     }
 
@@ -1829,7 +1840,7 @@ public:
                 if (values.contains(target)) in.Add(values.at(target));
                 data.erase("hitAttributes");
             }
-            const bool advantage=!shared && Attributes::Advantage(actor.career,victim.career);
+            const bool advantage=!shared && (data.value("forceAdvantage","")==a.actor || Attributes::Advantage(actor.career,victim.career));
             const auto criticalPanel=CriticalStats::Panel(atk,out,TeamCrit(w,actor))
                 .Against(def,in,shared?0:Modules::ActionCrit(data,a));
             const bool crit=(shared || !units_.at(actor.characterId).basicOnly) && roll<std::clamp(criticalPanel.chance,0.0,1.0);
@@ -2018,7 +2029,7 @@ public:
         if (specialCard) a.ultimate=true;
         struct ScopedAction {
             Json& state;
-            ~ScopedAction() { state.erase("groupLimits"); state.erase("segments"); state.erase("hitBasis"); state.erase("actionAttributes"); state.erase("actionTags"); state.erase("additionalScale"); state.erase("hitScale"); }
+            ~ScopedAction() { state.erase("forceAdvantage"); state.erase("groupLimits"); state.erase("segments"); state.erase("hitBasis"); state.erase("actionAttributes"); state.erase("actionTags"); state.erase("additionalScale"); state.erase("hitScale"); }
         } cleanup{w.mechanics};
         const auto signalStart=events.size();
         const auto lastInstance=w.mechanics.value("nextBuffInstance",std::int64_t{0});
@@ -2046,7 +2057,7 @@ public:
             Attack(w,basic,events,1.0);
             mechanics::Buffs::Trigger({w,events},a.actor,"afterAttack");
             expireOwnerMarks();
-            recipes_.Notify({w,events},a.actor,"afterAction",{{"skill",a.skill},{"target",basic.target},{"extra",a.payload.value("extraAction",false)}});
+            recipes_.Notify({w,events},a.actor,"afterAction",{{"ultimate",a.ultimate},{"skill",a.skill},{"target",basic.target},{"extra",a.payload.value("extraAction",false)}});
             return true;
         }
         auto& data = w.mechanics;
@@ -2123,7 +2134,7 @@ public:
         const auto afterStart=events.size();
         if (attack) mechanics::Buffs::Trigger({w,events},a.actor,"afterAttack");
         expireOwnerMarks();
-        recipes_.Notify({w,events},a.actor,"afterAction",{{"extra",a.payload.value("extraAction",false)},{"skill",a.skill},{"target",a.target}});
+        recipes_.Notify({w,events},a.actor,"afterAction",{{"ultimate",a.ultimate},{"extra",a.payload.value("extraAction",false)},{"skill",a.skill},{"target",a.target}});
         auto completed=a;
         completed.payload.erase("placedCircle");
         completed.payload["removedCards"]=Json::array();
@@ -2164,7 +2175,7 @@ public:
         w.mechanics.erase("hitScale");
         const auto start=events.size();
         auto& actor=Unit(w,action.actor);
-        recipes_.Notify({w,events},actor.entityId,"beforeAction",{{"extra",action.payload.value("extraAction",false)},{"skill",action.skill},{"target",action.target}});
+        recipes_.Notify({w,events},actor.entityId,"beforeAction",{{"ultimate",action.ultimate},{"extra",action.payload.value("extraAction",false)},{"skill",action.skill},{"target",action.target}});
         recipes_.Run("beforeAction",{w,events},actor,action);
         for (auto& peer:w.battle.entities)
             if (Active(peer) && peer.team==actor.team && peer.entityId!=actor.entityId)
