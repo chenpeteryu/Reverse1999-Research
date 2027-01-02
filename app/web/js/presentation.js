@@ -43,7 +43,9 @@
       el.style[key] = value;
       restore.push(() => { el.style[key] = old; });
     }
-    if (tracks.some(e=>window.BattleProjection?.scene?.(e))) {
+    const cinematic=tracks.some(e=>window.BattleProjection?.scene?.(e));
+    const hasMovie=tracks.some(e=>e.type===16 && window.BattleProjection?.video?.(e));
+    if (cinematic || hasMovie) {
       const scene=document.createElement("div");
       scene.className="btl-effect-layer ritual-scene";
       scene.style.cssText="z-index:1;isolation:isolate";
@@ -152,18 +154,24 @@
     }
     for (const el of [document.getElementById("spine-canvas"), layer, backdrop])
       if (el) style(el, "transform", el.style.transform);
-    function enter(event) {
+    function enter(event,elapsed) {
       const {type,params:p,startMs} = event;
+      if(type===3){ctx.impact?.(event,elapsed);return;}
+      if(type===57) {
+        const canvases=ctx.buff?.(event)||[];
+        return {exit(){for(const el of canvases)el.remove()}};
+      }
       if (type===16) {
         const path=window.BattleProjection?.video?.(event);
         if (!path) return;
         const video=document.createElement("video");
         video.muted=true;
+        video.dataset.timelineClip=p[0];
         video.playsInline=true;
         video.style.cssText="position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:black;z-index:20";
         video.src="/resources/"+path;
         layer.appendChild(video);
-        video.play().catch(err=>console.warn("Timeline video",err));
+        video.play().catch(err=>{if(video.isConnected)console.warn("Timeline video",err)});
         return {exit(){video.pause(); video.removeAttribute("src"); video.load(); video.remove();}};
       }
       if (type === 10) return; // Audio intentionally ignored.
@@ -173,7 +181,8 @@
       if (type === 8 || type === 28) {
         if (!ctx.hit) return;
         const targets = defenders && defenders.size ? [...defenders] : (target ? [target] : []);
-        for (const key of targets) ctx.hit(key);
+        const index=Number(p[5]);
+        for (const [i,key] of targets.entries()) if(!(index>0)||i===index-1) ctx.hit(key,event);
         return;
       }
       if (type === 9) stage.playOneShot(caster,p[0]);
@@ -214,6 +223,7 @@
         const extra = {...owner, key:caster+"/extra/"+(p[5] || startMs), skeleton,state,
           currentAnimation:p[1],shotAlpha:1};
         const pose=spec?.placements?.[p[5]];
+        extra.data=source.data; extra.available=source.available; extra.bounds=source.bounds || owner.bounds;
         if (pose) {
           delete extra.shotPlacement;
           delete extra.shotClipped;
@@ -235,7 +245,7 @@
     function release(handler) {
       try { handler?.exit?.(); } catch (err) { console.warn(err); }
     }
-    function stop() {
+    function stop(completed=false) {
       if (stopped) return;
       stopped = true;
       cancelAnimationFrame(frame);
@@ -254,13 +264,13 @@
         owner.currentAnimation = owner.idle;
       }
       active = null;
-      resolve();
+      resolve(completed);
     }
     function tick(now) {
       if (stopped) return;
       try {
         const ms = now-start;
-        if (ms >= end) return stop();
+
         for (const [event,handler] of running) {
           if (ms >= event.startMs+event.durationMs) {
             release(handler);
@@ -269,10 +279,11 @@
         }
         while (index < tracks.length && tracks[index].startMs <= ms) {
           const event = tracks[index++];
-          const handler = enter(event);
+          const handler = enter(event,ms);
           if (ms >= event.startMs+event.durationMs) release(handler);
           else running.set(event,handler);
         }
+        if(ms>=end) return stop(true);
         // Entity tracks modify the local Spine transform before projection.
         for (const [e,h] of running) if(e.type!==30) h?.sample?.(ms-e.startMs);
         for (const [e,h] of running) if(e.type===30) h?.sample?.(ms-e.startMs);

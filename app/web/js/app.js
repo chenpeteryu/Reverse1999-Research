@@ -552,7 +552,7 @@
     }
 
     drawActor(actor) {
-      if (actor.shotClipped) return;
+      if (actor.shotClipped || actor.hitRetired) return;
       const width = this.width;
       const height = this.height;
       let placement = actor.shotPlacement || actor.placement;
@@ -582,7 +582,9 @@
       camera.position.x = boundsCenterX - (centerPxX - width / 2) * zoom;
       camera.position.y = bounds.centerY - (centerPxYFromBottom - height / 2) * zoom;
       camera.update();
+      const originalShader=window.BattleProjection.beginMaterial(actor,this.renderer);
       this.renderer.begin();
+      if(originalShader)window.BattleProjection.bindMaterial(actor,this.renderer,placement);
       if (placement.mvp) this.renderer.batcherShader.setUniform4x4f(window.spine.Shader.MVP_MATRIX,placement.mvp);
       const color = actor.skeleton.color;
       const {r,g,b,a}=color;
@@ -605,8 +607,10 @@
         restore=window.BattleProjection.applyMaterials(actor,this.renderer);
         this.renderer.drawSkeleton(actor.skeleton, false);
       }
-      finally { Object.assign(color,{r,g,b,a}); restore?.(); }
-      this.renderer.end();
+      finally {
+        try {Object.assign(color,{r,g,b,a});restore?.();this.renderer.end();}
+        finally {if(originalShader)this.renderer.batcherShader=originalShader;}
+      }
     }
 
     frame(now) {
@@ -618,7 +622,7 @@
       this.gl.clear(this.gl.COLOR_BUFFER_BIT);
       const order = this.actors.some(a => a.shotOrder != null)
         ? [...this.actors].sort((a,b) => (a.shotOrder ?? 0)-(b.shotOrder ?? 0)) : this.actors;
-      for (const actor of order) {
+      for (const actor of this.transients?.size ? [...order,...this.transients] : order) {
         if (delta > 0) {
           actor.state.update(delta);
           actor.state.apply(actor.skeleton);
@@ -1970,6 +1974,7 @@
     },id=>characterById(id)?.identity?.skinId);
     if (dom.skipPresentation) dom.skipPresentation.hidden = !local.presenting;
     syncAsfdEnergy(local.state);
+    if(!local.presenting)window.ASFD?.syncQueue?.(local.state,spineStage,state.assets,dom.battleEffectLayer).catch(console.warn);
     if (dom.battleStats) {
       dom.battleStats.disabled = !local.active || !local.matchId;
       dom.battleStats.classList.toggle("stats-on", Boolean(local.statsOpen));
@@ -2014,6 +2019,11 @@
     for (const entry of state.hudEntries) {
       const entity = entities.get(entry.entityId);
       if (!entity) continue;
+      const revived=spineStage?.actors.find(a=>a.key===entry.entityId && a.hitRetired);
+      if(revived && !entity.dead && entity.currentHp>0){
+        delete revived.hitRetired;entry.element.style.removeProperty("display");
+        if(revived.idle)revived.state.setAnimation(0,revived.idle,true);
+      }
       const element = entry.element;
       const maxHp = Number(entity.maxHp) || 0;
       const hp = Number(entity.currentHp) || 0;
@@ -2278,12 +2288,27 @@
     return "damage " + kind + (event.critical ? " critical" : "");
   }
 
-  function showLocalFloat(entityId, text, kind = "") {
+  function showLocalFloat(entityId, text, kind = "", timeline=false) {
     if (!dom.battleEffectLayer) return;
-    const placement = state.actorPlacements instanceof Map ? state.actorPlacements.get(entityId) : null;
+    let placement = state.actorPlacements instanceof Map ? state.actorPlacements.get(entityId) : null;
     const element = document.createElement("div");
     element.className = `local-float ${kind}`;
     element.textContent = text;
+    if(timeline){
+      const actor=spineStage?.actors.find(a=>a.key===entityId);
+      const shot=actor?.shotPlacement;
+      if(shot && Number.isFinite(shot.baseline))placement=shot;
+      element.dataset.impact=entityId;
+      const active=[...dom.battleEffectLayer.querySelectorAll("[data-impact]")].filter(n=>n.dataset.impact===entityId);
+      // Keep the newest figure anchored; move older ones up without changing hit time.
+      element.style.fontSize=kind.includes("critical")?"clamp(18px,1.9vw,32px)":"clamp(16px,1.65vw,27px)";
+      element.style.whiteSpace="nowrap";
+      const gap=Math.max(24,Math.min(44,innerWidth*.026));
+      active.reverse().forEach((n,i)=>{
+        if(i>=2)n.remove();
+        else n.style.marginTop=(-(i+1)*gap)+"px";
+      });
+    }
     if (placement) {
       element.style.left = `${(placement.x * 100).toFixed(2)}%`;
       element.style.top = `${((placement.baseline - placement.height * 0.58) * 100).toFixed(2)}%`;
@@ -2369,15 +2394,210 @@
     return outcome;
   }
 
-  function playTrack(skill, caster, target, defenders) {
+  function playTrack(skill, caster, target, defenders, effects=[], impact=null) {
+    // Runtime exports can merge multiple source events sharing a flipbook.
+    const rows=skillEffectAssets(skill), events=skill.presentationEvents || [];
+    const id=e=>window.BattleProjection.eventId(e);
+    const castRows=rows.filter(f=>f.trigger==="cast");
+    const mapped=new Set(events.filter(e=>[1,5,6,7].includes(e.type)).map(id));
+
+    const single=(fx,event,key,epoch,targets)=>{
+      if(fx) playSkillEffect({effectAssets:[fx]},caster,fx.trigger,key,epoch,targets,event);
+    };
     return window.BattlePresentation.play({
-      skill, caster, target, defenders, stage:spineStage, hud:state.hudEntries,
-      skin:Math.floor(Number(skill.id)/100), backdrop:dom.backdropImage, layer:dom.battleEffectLayer,
-      cast:epoch => playSkillEffect(skill,caster,"cast",target,epoch,defenders),
-      hit:targetKey => playSkillEffect(skill,caster,"hit",targetKey),
+      skill, caster, target, defenders, impact, stage:spineStage, hud:state.hudEntries,
+      skin:Number(characterById(spineStage.actors.find(a=>a.key===caster)?.characterId)?.identity?.skinId)||Math.floor(Number(skill.id)/100), backdrop:dom.backdropImage, layer:dom.battleEffectLayer,
+      buff:e=>{
+        const character=characterById(spineStage.actors.find(a=>a.key===caster)?.characterId);
+        const api=window.BattleProjection,fx=api.buffFx(e);
+        const added=[];
+        for(const key of api.buffTargets(character,e,effects)){
+          const before=new Set(dom.battleEffectLayer.querySelectorAll(".skill-frame"));
+          const ok=fx && playSkillEffect({effectAssets:[fx]},caster,"cast",key,performance.now(),null,e);
+          added.push(...[...dom.battleEffectLayer.querySelectorAll(".skill-frame")].filter(el=>!before.has(el)));
+          window.dispatchEvent(new CustomEvent("presentation-buff",{detail:{key,ref:e.params[1],rendered:!!ok}}));
+        }
+        return added;
+      },
+      cast:epoch => {
+        const zero=epoch-(events.find(e=>e.type===9)?.startMs||0);
+        for(const fx of castRows) if(!mapped.has(fx.assetId)) single(fx,null,target,epoch,defenders);
+        for(const e of events) if([1,5,6,7].includes(e.type)&&id(e)) {
+          const fx=castRows.find(x=>x.assetId===id(e));
+          single(fx,e,target,zero+e.startMs,defenders);
+        }
+      },
+      hit:(key,e) => {
+        if(id(e)===undefined) return playSkillEffect(skill,caster,"hit",key);
+        const fx=rows.find(x=>x.trigger==="hit"&&x.assetId===id(e));
+        single(fx,e,key,performance.now());
+      },
       positionHud:positionHudEntries
     });
   }
+
+  async function playSequence(character,skill,caster,target,defenders,effects=[],followUps=[],canPlay=()=>true,impact=null) {
+    const api=window.BattleProjection;
+    const queue=[{skill,target,defenders,effects,impact}];
+    for(const s of api.feedback(character,effects))queue.push({skill:s,target,defenders});
+    for(const row of followUps||[]){
+      const next=api.resolve(character,row.skill,row.variant,row.timeline);
+      if(!next?.presentationEvents?.length)continue;
+      const key=row.target||target;
+      queue.push({skill:next,target:key,defenders:new Set(row.targets?.length?row.targets:[key]),effects:row.actEffect});
+    }
+    for(const row of queue){
+      if(!canPlay()||!await playTrack(row.skill,caster,row.target,row.defenders,row.effects,row.impact))return false;
+    }
+    return true;
+  }
+
+  // A wave ends at a repeat recipient, another action/segment, or a different flight time.
+  function continuesImpactWave(event, next, recipients, playback, cast) {
+    const id = e => e?.recipient ?? e?.target;
+    recipients.add(id(event));
+    // The engine increments hitIndex AND phaseIndex for each recipient.
+    // A bounce is sequential, even when the next recipient differs.
+    const phase=event.attackPhase;
+    const targets=cast?.attackTargets;
+    const commonFlight=playback?.fission && playback.due(event)>0;
+    const parallel=commonFlight || phase==="finishAll" ||
+      (phase==="primary" && Array.isArray(targets) && targets.includes(id(event)) && targets.includes(id(next)));
+    const same = next && phase!=="bounce" && event.type===next.type
+      && (parallel || (event.hitIndex===next.hitIndex && event.phaseIndex===next.phaseIndex)) && id(event) && id(next) && !recipients.has(id(next))
+      && !event.periodic && event.kind!=="periodic" && event.category!=="periodic"
+      && ["source","actor","skill","castId","flowId","stepId","attackPhase","segmentId","waveId","impactMs",
+          "segment","segmentIndex","hitGroupId","kind","category","periodic"].every(key=>event[key]===next[key])
+      && playback?.due?.(event)===playback?.due?.(next);
+    if (!same) recipients.clear();
+    return same;
+  }
+
+  // Presentation-only ledger. No writes to authoritative battle state or damage recipes.
+  function timelineLedger(before, after, events) {
+    const vitals=new Map(), displayed=new Set(), retiring=new Set();
+    const end=new Map((after?.battle?.entities||[]).map(u=>[u.entityId,u]));
+    const deaths=new Set(events.filter(e=>e.type==="unitExit" && e.reason==="death").map(e=>e.actor));
+    const exits=new Map(), protectedHits=new Set();
+    const lastDamage=new Map();
+    for(const e of events){
+      if(e.type==="damage")lastDamage.set(e.recipient||e.target,e);
+      if(e.type==="lethalPrevented")protectedHits.add(lastDamage.get(e.actor));
+    }
+    for(const u of before?.battle?.entities||[]) {
+      const key=u.entityId;
+      vitals.set(key,{hp:Number(before.mechanics?.hp?.[key]??u.currentHp),max:u.maxHp,
+        shield:Number(u.shieldValue)||0,guard:u.guard,dead:!!u.dead});
+    }
+    function advance(e,share=1,final=true) {
+      const key=e.recipient||e.target, v=vitals.get(key);
+      if(!v)return;
+      if(e.type==="healing"){
+        v.hp=Math.min(v.max,v.hp+Number(e.rawEffective??e.gross??0));return;
+      }
+      const absorbed=Number(e.rawAbsorbed??e.absorbed??0);
+      const loss=Number(e.rawLoss??Math.max(0,(e.gross||0)-absorbed-(e.excess||0)));
+      v.shield=Math.max(0,v.shield-absorbed*share);
+      v.hp=Math.max(0,v.hp-loss*share);
+      const authoritative=end.get(key);
+      if(final && lastDamage.get(key)===e && !protectedHits.has(e) &&
+          (authoritative?.dead || deaths.has(key))){
+        v.dead=true;v.hp=0;v.shield=0;
+      }
+    }
+    function retire(actor,key) {
+      if(!actor||actor.hitRetired||retiring.has(actor))return;
+      retiring.add(actor);
+      let release;
+      exits.set(key,new Promise(r=>{release=r;}));
+      const die=["die","death","dead"].find(name=>actor.available.includes(name));
+      const finish=()=>{
+        if(!retiring.delete(actor))return;
+        actor.hitRetired=true;
+        release();
+        const hud=state.hudEntries.find(h=>h.entityId===key)?.element;
+        if(hud)hud.style.display="none";
+        window.dispatchEvent(new CustomEvent("timeline-retire",{detail:{key}}));
+      };
+      if(!die){finish();return;}
+      const track=actor.state.setAnimation(0,die,false);
+      actor.currentAnimation=die;
+      track.listener={complete:finish,interrupt:finish};
+    }
+    function bind(skill,rows) {
+      const nodes=(skill.presentationEvents||[]).filter(e=>e.type===3 && Number(e.params?.[3])>0)
+        .sort((a,b)=>a.startMs-b.startMs);
+      const plan=new Map();
+      if(!nodes.length)return;
+      const byTarget=new Map(), extras=[];
+      for(const e of rows){
+        if(e.type!=="damage"||e.periodic||e.category==="periodic"||e.kind && !["primary","extra","segment"].includes(e.kind) ||
+            e.skill!=null && String(e.skill)!==String(skill.id))continue;
+        const key=e.recipient||e.target;
+        if(!vitals.has(key))continue;
+        if(e.kind==="extra" || e.kind==="segment"){
+          if(e.kind==="extra" || e.attackPhase==="finishAll")extras.push(e);
+          continue;
+        }
+        if(!byTarget.has(key))byTarget.set(key,[]);
+        byTarget.get(key).push(e);
+      }
+      const targets=[...byTarget.keys()];
+      for(const [key,lines] of byTarget){
+        const weight=node=>{
+          const [count,index]=String(node.params[9]||"").split("#").map(Number);
+          const parts=index && index>=targets.length && count>targets.length?count-targets.length+1:1;
+          return Number(node.params[3])/parts;
+        };
+        const selected=nodes.filter(node=>{
+          const [count,index]=String(node.params[9]||"").split("#").map(Number);
+          if(!index)return true;
+          return key===targets[Math.min(index,targets.length)-1] && (!count||index<=count);
+        });
+        // Consume an explicit sequence only when the source rows have an unambiguous mapping.
+        const direct=lines.length===selected.length && lines.length>1;
+        if(!direct && (lines.length!==1 || Math.abs(selected.reduce((n,e)=>n+weight(e),0)-1)>0.0001))continue;
+        let ratio=0,shown=0;
+        selected.forEach((node,i)=>{
+          const e=lines[direct?i:0], final=direct||i===selected.length-1;
+          const prev=direct?0:ratio;
+          ratio=final?1:Math.min(1,prev+weight(node));
+          const total=Math.round(Number(e.gross||0)*ratio);
+          if(!plan.has(node))plan.set(node,[]);
+          plan.get(node).push({key,e,num:total-(direct?0:shown),share:ratio-prev,final});
+          shown=total;
+        });
+      }
+      // Extra damage and a declared finishing wave belong to the final marker only.
+      const last=nodes.filter(n=>n.params[5]==="1").at(-1);
+      if(last && extras.length){
+        if(!plan.has(last))plan.set(last,[]);
+        for(const e of extras)plan.get(last).push({key:e.recipient||e.target,e,num:Number(e.gross)||0,share:1,final:true});
+      }
+      return (node,elapsed)=>{
+        for(const part of plan.get(node)||[]){
+          const {key,e,num,share,final}=part;
+          advance(e,share,final);
+          if(final)displayed.add(e);
+          const v=vitals.get(key), hp=Math.floor(v.hp+1e-7), shield=Math.floor(v.shield+1e-7);
+          const hud=state.hudEntries.find(h=>h.entityId===key)?.element;
+          if(hud)renderVitality(hud,hp,v.max,shield,v.guard,v.dead);
+          const actor=spineStage?.actors.find(a=>a.key===key);
+          const action=(e.critical&&node.params[1])||node.params[0]||"hit";
+          if(v.dead)retire(actor,key);
+          else if(actor && num!==0 && !spineStage.playOneShot(key,action))spineStage.playOneShot(key,"hit");
+          if(num || !e.gross)showLocalFloat(key,(e.critical?"✦ ":"")+(e.advantage?"↑ ":"")+"-"+num,damageStyle(e),true);
+          window.dispatchEvent(new CustomEvent("timeline-impact",{detail:{skill:skill.id,key,ms:node.startMs,elapsed,num,hp,shield,dead:v.dead,final}}));
+        }
+      };
+    }
+    function refresh(key){
+      const v=vitals.get(key), h=state.hudEntries.find(h=>h.entityId===key)?.element;
+      if(v && h)renderVitality(h,Math.floor(v.hp+1e-7),v.max,Math.floor(v.shield+1e-7),v.guard,v.dead);
+    }
+    return {bind,displayed,advance,refresh,exits};
+  }
+
 
   async function playLocalEvents(events, previousState, newState) {
     const local = state.local;
@@ -2386,9 +2606,13 @@
       await localDelay(local.skipPresentation ? 0 : 110);
       return;
     }
+    const ledger=timelineLedger(previousState,newState,list);
     const playedActions = new Set();
     let currentCast = null, artPlayback=null;
-    for (const event of list) {
+    const recipients=new Set();
+    let castEvent=null, waveThrough=-1;
+    const passive=new Set(["status","powerChange","resourceChanged","buffCapped"]);
+    for (const [eventIndex,event] of list.entries()) {
       if (local.skipPresentation || local.generation !== state.local.generation) break;
       const type = String(event?.type || "");
       recordLocalEvent(event);
@@ -2397,7 +2621,7 @@
           artPlayback = await window.ASFD?.playImprovised?.({
             event,
             events: list,
-            index: list.indexOf(event),
+            index: eventIndex,
             localState: newState,
             previousState,
             skinResolver: (id) => characterById("character."+id)?.identity?.skinId,
@@ -2448,6 +2672,7 @@
         const detail={event:{...event}, actor:spineStage?.actors.find(a=>a.key===event.actor),
           layer:dom.battleEffectLayer, signal:controller.signal,
           waitUntil(task){pending.push(Promise.resolve(task));}};
+        if(event.reason==="death" && ledger.exits.has(event.actor))detail.waitUntil(ledger.exits.get(event.actor));
         window.dispatchEvent(new CustomEvent("battle:unit-exit",{detail}));
         if(pending.length){
           let done=false;
@@ -2470,7 +2695,8 @@
         await localDelay(local.skipPresentation ? 0 : 140);
         continue;
       }
-      if (type === "cast") {
+      if(["cast","extraCast","hiddenCast","presentation"].includes(type)) {
+        castEvent=event;
         if (window.ASFD?.isAsfdSkill?.(event.skill) || window.ASFD?.isLocalImprovSkill?.(event.skill)) {
           currentCast = {
             actor: event.actor,
@@ -2481,22 +2707,29 @@
           continue;
         }
         const actor = localEntityForEvent(previousState,newState,event.actor);
-        const skill = characterById(actor?.characterId)?.skills?.find(s=>s.id===event.skill);
+        const character=characterById(actor?.characterId);
+        const skill=window.BattleProjection.resolve(character,event.skill,event.variant??action?.variant,event.timeline);
+        const effects=Array.isArray(event.actEffect)?event.actEffect.slice():[];
+        if(type!=="cast" && !skill)continue;
         currentCast = {actor:event.actor, skill,
           hitByTimeline:Boolean(skill?.presentationEvents?.some(e=>e.type===8||e.type===28))};
         playedActions.add(`${event.actor}:${event.skill}`);
-        const defenders = new Set();
-        for (let i=list.indexOf(event)+1; i<list.length && list[i].type!=="cast"; ++i) {
+        const defenders = new Set(), damageRows=[];
+        for(let i=eventIndex+1;i<list.length && !["cast","extraCast","hiddenCast","presentation","finished","cancelled"].includes(list[i].type);++i){
+          const source=list[i].mark?.source||list[i].source;
+          if(!event.actEffect && (!source || source===event.actor))effects.push(list[i]);
           const hit = list[i];
           const recipient = hit.recipient || hit.target;
           if (recipient && hit.type==="damage" && (!hit.source || hit.source===event.actor))
-            defenders.add(recipient);
+            { defenders.add(recipient);damageRows.push(hit); }
         }
         const requested = event.target || action?.target;
         const target = defenders.size && !defenders.has(requested) ? defenders.values().next().value : requested;
         if (target && !defenders.size) defenders.add(target);
         if (skill?.presentationEvents?.length && spineStage && window.BattlePresentation) {
-          await playTrack(skill,event.actor,target,defenders);
+          const completed=await playSequence(character,skill,event.actor,target,defenders,effects,event.followUps,
+            ()=>!local.skipPresentation && local.generation===state.local.generation,ledger.bind(skill,damageRows));
+          if(!completed)break;
         } else {
           playSkillEffect(skill,event.actor,"cast",target,performance.now(),defenders);
           await playLocalAction(previousState,newState,event.actor,event.skill);
@@ -2506,7 +2739,19 @@
         continue;
       }
       if (type === "damage" || type === "healing") {
+        if(ledger.displayed.has(event)){
+          localLog("伤害 "+event.source+" → "+(event.recipient||event.target)+" · "+event.gross);
+          continue;
+        }
+        ledger.advance(event);
+        if(type==="healing")ledger.refresh(event.recipient||event.target);
+        // Keep intervening bookkeeping in log order without inserting a visual pause.
+        let nextIndex=eventIndex+1;
+        while(passive.has(list[nextIndex]?.type) && !list[nextIndex].retarget)++nextIndex;
+        const more=continuesImpactWave(event,list[nextIndex],recipients,artPlayback,castEvent);
+        if(more)waveThrough=nextIndex;
         const due=artPlayback?.due?.(event);
+        if (due && artPlayback.impact) await artPlayback.impact;
         while(due>performance.now() && !local.skipPresentation && local.generation===state.local.generation)
           await localDelay(Math.min(40,due-performance.now()));
         if(local.skipPresentation || local.generation!==state.local.generation) break;
@@ -2532,18 +2777,18 @@
             const hit = characterById(targetEntity.characterId)?.animations?.hit || "";
             if (hit && spineStage.actors.some((actor) => actor.key === recipient)) spineStage.playOneShot(recipient, hit);
           }
-          await localDelay(local.skipPresentation ? 0 : 150);
+          if (!more) await localDelay(local.skipPresentation ? 0 : 150);
         } else {
           const recipient = event.recipient || event.target || actorId || "?";
           const gross = event.gross ?? "";
           localLog(`治疗 ${recipient}：gross=${gross}${event.excess !== undefined ? `，溢出 ${event.excess}` : ""}`);
           showLocalFloat(recipient, `${event.critical?"✦ ":""}+${Math.floor(event.rawEffective ?? gross)}`, event.critical ? "heal critical" : "heal");
-          await localDelay(local.skipPresentation ? 0 : 120);
+          if (!more) await localDelay(local.skipPresentation ? 0 : 120);
         }
         continue;
       }
       localLog(`事件 ${type || "unknown"}${event.actor ? ` · ${event.actor}` : ""}${event.target ? ` → ${event.target}` : ""}`);
-      await localDelay(local.skipPresentation ? 0 : 80);
+      if(eventIndex>=waveThrough)await localDelay(local.skipPresentation ? 0 : 80);
     }
     if (!local.skipPresentation) await localDelay(90);
   }
@@ -3313,6 +3558,7 @@
     const local = state.local;
     if (!local.presenting) return;
     local.skipPresentation = true;
+    dom.battleEffectLayer?.querySelectorAll("[data-impact]").forEach(el=>el.remove());
     window.BattlePresentation?.cancel();
     window.ASFD?.cancelAll();
     dom.battleEffectLayer?.querySelectorAll(".skill-frame").forEach(el=>el.remove());
@@ -3996,16 +4242,18 @@
 
   // Bake calibration: clip.scale = ortho * (2.5 / .87), visible span = 2 * ortho.
   const legacyWorldHeight = 1.2591644196221103;
-  function playSkillEffect(skill, actorKey, trigger = "cast", targetKey = null, epoch = performance.now(), recipients = null) {
+  function playSkillEffect(skill, actorKey, trigger = "cast", targetKey = null, epoch = performance.now(), recipients = null, event = null) {
     if (!dom.battleEffectLayer) return false;
     let played = false;
     for (const fx of skillEffectAssets(skill)) {
       if ((fx.trigger || "cast") !== trigger) continue;
       const asset = state.assets[fx.assetId];
       if (!asset || !["vfx","image"].includes(asset.type)) continue;
-      if (fx.flightMs && recipients?.size) {
+      const p=event?.params || [];
+        const fly=event?.type===6, mode=Number(p[1])||2;
+        if (fx.flightMs && recipients?.size && (!fly || mode===2) && p[18]!=="1") {
         for (const recipient of recipients)
-          played = playSkillEffect({effectAssets:[fx]},actorKey,trigger,recipient,epoch) || played;
+          if(!(Number(p[14])>0)||[...recipients][Number(p[14])-1]===recipient) played = playSkillEffect({effectAssets:[fx]},actorKey,trigger,recipient,epoch,null,event) || played;
         continue;
       }
       const key = fx.anchor === "target" ? targetKey : actorKey;
@@ -4035,7 +4283,16 @@
         };
         source.onerror = () => { pending = false; };
         const calibration = asset.type==="vfx" && window.BattleProjection.calibration(fx);
-        const binding = !fx.flightMs && calibration?.binding;
+        let binding = !fx.flightMs && calibration?.binding;
+          if([1,5,8,28].includes(event?.type) && p[1] && (!binding || ["bone","root"].includes(binding.space)))
+            binding={...binding,space:p[1]==="mountroot"?"root":"bone",bone:p[1]};
+          if(event) img.dataset.eventStart=event.startMs;
+          if(binding?.bone) img.dataset.mount=binding.bone;
+          if(binding?.mask && /^interfaces\/[a-zA-Z0-9_./-]+\.png$/.test(binding.mask)&&!binding.mask.includes("..")){
+            img.style.maskImage='url("/resources/'+binding.mask+'")';
+            img.style.maskSize="100% 100%";
+          }
+          if(Number.isFinite(binding?.order))img.style.zIndex=String(binding.order);
         const screen = binding?.space==="screen";
         if (binding) img.dataset.space=binding.space;
         const bakedScale = calibration?.ortho ? calibration.ortho*(2.5/.87) : Number(fx.scale)||1;
@@ -4053,13 +4310,21 @@
         const scene=binding?.plane==="back" && document.querySelector(".ritual-scene");
         (scene || dom.battleEffectLayer).appendChild(img);
         const fps = asset.fps || 1;
-        const start = epoch + Math.max(0,Number(fx.delayMs)||0) + Math.max(0,Number(layer.delayMs)||0);
+        const start = epoch + (event?0:Math.max(0,Number(fx.delayMs)||0)) + Math.max(0,Number(layer.delayMs)||0);
         const ttl = Math.min(30000,Math.max(1,Number(fx.durationMs)||Number(asset.durationMs)||1000*layer.frames.length/fps));
         let last = -1;
         const update = now => {
           if (!img.isConnected) return;
-          const anchor = spineStage?.actors.find(a => a.key === key) || null;
-          const shot = anchor?.shotPlacement || place;
+          const temp=event?.type===5 && p[5] && p[5]!=="1";
+          const entity=temp?actorKey+"/extra/"+p[5]:key;
+          const anchor=spineStage?.actors.find(a=>a.key===entity);
+          if(temp) img.dataset.entity=entity;
+          if(temp&&!anchor) {
+            img.style.opacity="0";
+            if(now>=start+ttl) img.remove(); else requestAnimationFrame(update);
+            return;
+          }
+          const shot = anchor?.shotPlacement || anchor?.placement || place;
           const point = binding && window.BattleProjection.attachment(binding, anchor, shot,
             spineStage?.width/spineStage?.height, spineStage, binding.space==="side" ? actorKey : key);
           // Scene effects retain their viewport-relative framing. Actor effects
@@ -4077,8 +4342,30 @@
             !screen && anchor?.shotClipped ? "0" : "1";
           const age = now-start;
           if (binding) img.dataset.attached=String(Boolean(point));
-          if (point) {
-            img.style.left=(point.x*100)+"%";
+          if(fly && shot) {
+              const stage=spineStage, aspect=stage.width/stage.height;
+              const pick=k=>stage.actors.find(a=>a.key===k)?.shotPlacement||state.actorPlacements.get(k);
+              const src=pick(actorKey)||shot;
+              const side=which=>BattleProjection.attachment({space:"side",side:which},null,null,aspect,stage,actorKey);
+              const dst=[7,8].includes(mode)?side(mode===7?"caster":"opposite"):null;
+              function offset(a,str) {
+                const [dx,dy]=String(str||"").split(",").map(Number);
+                const unit=a.height/(a.worldHeight||calibration?.worldHeight||2.64);
+                const flip=stage.field.get(actorKey)?.team==="enemy"?-1:1;
+                return [a.x+flip*(dx||0)*unit/aspect,(a.baseline??a.y)-(dy||0)*unit];
+              }
+              const a=offset(src,p[3]),b=offset(dst||shot,p[4]);
+              const u=Math.max(0,Math.min(1,age/(event.durationMs||fx.flightMs||1)));
+              const t=/inquad/i.test(p[5])?u*u:/incubic/i.test(p[5])?u**3:u;
+              img.style.left=(100*(a[0]+(b[0]-a[0])*t))+"%";
+              img.style.top=(100*(a[1]+(b[1]-a[1])*t-4*t*(1-t)*(Number(p[6])||0)*src.height/(src.worldHeight||2.64)))+"%";
+            } else if (point) {
+              if(event?.type===57 && shot){
+                const unit=shot.height/(shot.worldHeight||calibration.worldHeight||2.64);
+                point.x+=binding.dx*unit*spineStage.height/spineStage.width;
+                point.y-=binding.dy*unit+shot.height*({"2":.5,"3":1}[binding.globalMount]||0);
+              }
+              img.style.left=(point.x*100)+"%";
             img.style.top=(point.y*100)+"%";
           } else if (shot) {
             const origin = fx.flightMs && (spineStage?.actors.find(a=>a.key===actorKey)?.shotPlacement ||
@@ -5044,10 +5331,22 @@
       const skill=characterById(actor?.characterId)?.skills?.find(s=>s.id===id);
       return !!skill && playSkillEffect(skill,key,trigger,target);
     },
-    debugPresentation: (key, id, target) => {
-      const skill = findSkillAnywhere(id)?.skill;
+    debugSequence:(key,id,target,opts={})=>{
+      const ch=characterById(spineStage?.actors.find(a=>a.key===key)?.characterId);
+      const skill=window.BattleProjection.resolve(ch,id,opts.variant,opts.timeline);
+      if(!skill?.presentationEvents?.length)return false;
+      return playSequence(ch,skill,key,target,new Set([target]),opts.effects,opts.followUps);
+    },
+    debugRoutes:(key,id,variant,effects=[])=>{
+      const character=characterById(spineStage?.actors.find(a=>a.key===key)?.characterId);
+      const api=window.BattleProjection,s=api.resolve(character,id,variant);
+      return {id:s?.id,feedback:api.feedback(character,effects).map(t=>t.timeline)};
+    },
+    debugPresentation: (key, id, target, targets, options={}) => {
+      const character=characterById(spineStage?.actors.find(a=>a.key===key)?.characterId);
+      const skill=window.BattleProjection.resolve(character,id,options.variant,options.timeline);
       if (!skill?.presentationEvents?.length || !spineStage?.actors.some(a => a.key===key)) return false;
-      playTrack(skill,key,target,new Set([target]));
+      playTrack(skill,key,target,new Set(targets?.length?targets:[target]),options.effects);
       return true;
     },
     debugPlay: (key, animation) => (spineStage ? spineStage.playOneShot(key, animation) : false),

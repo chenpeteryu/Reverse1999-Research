@@ -1,5 +1,6 @@
 // Row-major world-to-clip matrices, column vectors, positive w in front.
 (() => {
+  const eventIds=new WeakMap();
   const calibration = new WeakMap();
   const videos=new WeakMap();
   const extras = new WeakMap(), scenes=new WeakSet();
@@ -78,6 +79,101 @@
     return null;
   }
 
+  // Playback metadata lives in the character's camera file. Never invent battle results.
+  const routes=new WeakMap(), assetsByEvent=new WeakMap();
+  function initRoutes(character,data) {
+    const route=data.routing || {};
+    routes.set(character,route);
+    for(const [name,s] of Object.entries(route.timelines||{})) s.timeline=name;
+    for(const s of character.skills||[]) {
+      const choice=route.choices?.[s.id];
+      if(choice?.length && !s.variants?.length) s.variants=choice;
+    }
+    return [...(character.skills||[]),...Object.values(route.timelines||{})];
+  }
+  function resolve(character,id,variant,timeline) {
+    if(!character)return null;
+    const r=routes.get(character),base=character.skills?.find(x=>x.id===Number(id));
+    if(timeline) return Object.hasOwn(r?.timelines||{},timeline)?r.timelines[timeline]:null;
+    const allowed=r?.choices?.[id]||base?.variants;
+    if(allowed?.length) {
+      if(!allowed.map(Number).includes(Number(variant)))return null;
+      id=Number(variant);
+    }
+    const actual=character.skills?.find(x=>x.id===Number(id));
+    const row=r?.timelines?.[r?.skills?.[id]];
+    if(actual?.presentationEvents?.length || !row)return actual;
+    return {...actual,...row,id:Number(id)};
+  }
+  function effectKind(x){
+    const code=String(x.effectType??x.type??"").replace(/[_-]/g,"").toUpperCase();
+    return ({5:"BUFFADD",6:"BUFFDEL",7:"BUFFUPDATE",215:"ADDUSECARD"})[code]||code;
+  }
+  function buffTargets(character,event,effects) {
+    const table=routes.get(character)?.buffActs,ids=event.params[0].split("|"),keys=new Set();
+    for(const x of effects||[]) {
+      if(effectKind(x)==="STATUS" && x.mark){
+        if(table?.[x.mark.id]?.some(id=>ids.includes(String(id))) && x.mark.target)keys.add(x.mark.target);
+        continue;
+      }
+      if(!["BUFFADD","BUFFDEL","BUFFUPDATE","BUFFREMOVE"].includes(effectKind(x)))continue;
+      const key=x.targetId||x.recipient||x.target;
+      const feats=x.buffActIds||x.buff?.actIds||table?.[x.buff?.buffId??x.buff?.id??x.buffId??x.buff]||[];
+      if(key&&[].concat(feats).some(v=>ids.includes(String(v))))keys.add(key);
+    }
+    return [...keys];
+  }
+  function feedback(character,effects) {
+    const r=routes.get(character),out=[];
+    for(const rule of r?.rules||[]) {
+      const count=(effects||[]).filter(e=>effectKind(e)===rule.event&&rule.skills.includes(Number(e.effectNum1??e.skillId))).length;
+      const index=rule.ranges.findIndex(([lo,hi])=>count>=lo&&count<=hi);
+      const row=r.timelines[rule.timelines[index]];
+      if(row)out.push(row);
+    }
+    return out;
+  }
+  // Variant profiles are optional. A disabled component bypasses the pass, not the actor.
+  const shaders=new WeakMap(),profiles=new WeakMap();
+  function beginMaterial(actor,renderer) {
+    const values=actor.entityMotion?.values;
+    if(!values||!(values.variantID>0)||values.m_Enabled===0)return;
+    const profile=actor.entityMotion.profiles?.[Math.round(values.variantID)];
+    if(profile?.enabled===false)return;
+    const stock=renderer.batcherShader;
+    let shader=shaders.get(stock);
+    if(!shader) {
+      const fs=stock.fsSource.replace(/void main\s*\(\s*\)/,`uniform vec4 u_wipe;
+        uniform vec4 u_noiseST;
+        uniform vec4 u_region;
+        void main()`).replace(/}\s*$/,`
+        vec2 pos=(gl_FragCoord.xy-u_region.xy)/max(u_region.zw,vec2(1.0));
+        vec2 cell=floor((pos*u_noiseST.xy+u_noiseST.zw)*90.0);
+        float grain=fract(sin(dot(cell,vec2(12.9898,78.233)))*4375.0);
+        float dist=pos.y+grain*0.07-u_wipe.x;
+        float rim=1.0-smoothstep(0.0,0.08,abs(dist));
+        gl_FragColor.a*=mix(1.0,smoothstep(-0.03,0.04,dist),u_wipe.y);
+        gl_FragColor.rgb+=vec3(0.55,0.76,0.87)*rim*u_wipe.y+
+          vec3(0.16,0.08,0.04)*max(0.0,1.0-abs(pos.y-u_wipe.z)*6.0)*u_wipe.w;
+      }`);
+      shader=new window.spine.Shader(renderer.context,stock.vsSource,fs);
+      shaders.set(stock,shader);
+    }
+    renderer.batcherShader=shader;
+    return stock;
+  }
+  function bindMaterial(actor,renderer,placement) {
+    const v=actor.entityMotion.values;
+    const shader=renderer.batcherShader,gl=renderer.context.gl,w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
+    const profile=actor.entityMotion.profiles?.[Math.round(v.variantID)]||{};
+    const num=(k,alt)=>v["material._"+k]??alt;
+    const threshold=num("DissolveOffset.x",0)*(profile.scale??1)+(profile.bias??0);
+    shader.setUniform4f("u_region",placement.x*w,(1-placement.baseline)*h,placement.height*h,placement.height*h);
+    shader.setUniform4f("u_noiseST",...Array.from("xyzw",(k,i)=>num("NoiseMap_ST."+k,i<2?1:0)));
+    shader.setUniform4f("u_wipe",threshold,Number("material._DissolveOffset.x" in v),num("TempOffset.x",0),Number("material._TempOffset.x" in v));
+  }
+
+
   async function load(character) {
     if (!character.cameraFile) return;
     const response = await fetch("/"+character.cameraFile,{cache:"no-store"});
@@ -86,7 +182,7 @@
     if (data.format!=="world-camera-v1") throw Error("camera format");
     const worldHeight=Object.values(data.tracks)[0]?.frames?.[0]?.points?.caster?.[3];
     if (character?.id && Number.isFinite(worldHeight) && worldHeight>0) worldHeights.set(character.id,worldHeight);
-    for (const skill of character.skills || []) {
+    for (const skill of initRoutes(character,data)) {
       for (const fx of skill.effectAssets || []) {
         const width=data.vfxRootWidthVh?.[fx.assetId];
         const rootWidth=Number.isFinite(width) && width>0 && width<=500 ? width : null;
@@ -96,12 +192,24 @@
           rootWidth:binding ? null : rootWidth,ortho:Number.isFinite(ortho) && ortho>0 ? ortho : null});
       }
       for (const e of skill.presentationEvents || []) {
+        if(e.type===57) {
+          const ref=e.params[1],assetId=data.eventAssets?.[ref];
+          if(assetId){
+            const fx={assetId,trigger:"cast",anchor:"target",durationMs:e.durationMs};
+            assetsByEvent.set(e,fx);
+            const [, ,mode,mount,offset]=e.params;
+            const [x,y]=String(offset||"").split(",").map(Number);
+            const binding=mode==="2"?{space:"root",globalMount:mount}:mount==="mountroot"?{space:"root"}:{space:"bone",bone:mount};
+            calibration.set(fx,{binding:{...data.vfxBindings?.[assetId],...binding,dx:x||0,dy:y||0},worldHeight,ortho:data.vfxOrthoSize?.[assetId]});
+          }
+        }
+        if ([1,5,6,7,8,28].includes(e.type) && data.eventAssets) eventIds.set(e,data.eventAssets[e.params[0]] || null);
         if (e.type===16 && data.videos?.[e.params[0]]) videos.set(e,data.videos[e.params[0]]);
         if (e.type===30 && data.sceneTracks?.includes(e.params[0])) scenes.add(e);
         if (e.type===11 && data.extraRigs?.[e.params[0]]) extras.set(e,data.extraRigs[e.params[0]]);
-        if(e.type===31 && data.motion?.animations) entityTracks.set(e,data.motion.animations);
+        if(e.type===31 && data.motion?.animations) {entityTracks.set(e,data.motion.animations);profiles.set(e,data.materialVariants||{});}
         if(e.type!==30) continue;
-        const variants=data.motion?.cameras?.[e.params[0]];
+        const variants=data.motion?.cameras?.[e.params[0]+"@"+e.durationMs]||data.motion?.cameras?.[e.params[0]];
         if(variants?.r1 && variants?.l1 && Object.values(variants).every(row=>{
           const f=row.frames;
           return Array.isArray(f)&&f.length>=2&&f[0][0]===0&&f.at(-1)[0]===e.durationMs&&
@@ -135,10 +243,21 @@
   }
   function applyMaterials(actor,renderer) {
     const state=actor.entityMotion;
-    if(!state||!materials.size) return;
+    if(!state)return;
     const undo=[];
     const restore=()=>{for(const f of undo.reverse()) f();};
     try {
+      const v=state.values;
+      const bindings=state.profiles?.[Math.round(v.variantID)]?.attachments;
+      if(v.m_Enabled!==0 && bindings)for(const [slotName,name] of Object.entries(bindings)){
+        const slot=actor.skeleton.findSlot(slotName);
+        if(!slot)continue;
+        const attachment=actor.skeleton.getAttachment(slot.data.index,name);
+        if(!attachment)continue;
+        const old=slot.getAttachment(),deform=slot.deform.slice();
+        undo.push(()=>{slot.setAttachment(old);slot.deform.length=0;for(const v of deform)slot.deform.push(v)});
+        slot.setAttachment(attachment);
+      }
       for(const [key,fn] of materials) if(Object.hasOwn(state.values,key)) {
         const release=fn(actor,renderer,state.values);
         if(typeof release==="function") undo.push(release);
@@ -166,7 +285,7 @@
           if(!clip) continue;
           let state=owned.get(a);
           if(!state) {
-            state={name,values:{}};
+            state={name,values:{},profiles:profiles.get(event)};
             owned.set(a,state);
             a.entityMotion=state;
           }
@@ -339,6 +458,6 @@
       exit(){touched.forEach(clear);}
     };
   }
-  window.BattleProjection={registerMaterial,applyMaterials,video:e=>videos.get(e),scene:e=>scenes.has(e),extra:e=>extras.get(e),attachment,calibration:fx=>calibration.get(fx),load,project,validate,has:event=>tracks.has(event),worldHeight:id=>worldHeights.get(id)};
+  window.BattleProjection={resolve,feedback,buffTargets,buffFx:e=>assetsByEvent.get(e),beginMaterial,bindMaterial,eventId:e=>eventIds.get(e),registerMaterial,applyMaterials,video:e=>videos.get(e),scene:e=>scenes.has(e),extra:e=>extras.get(e),attachment,calibration:fx=>calibration.get(fx),load,project,validate,has:event=>tracks.has(event),worldHeight:id=>worldHeights.get(id)};
   window.BattlePresentation.register(30,begin);
 })();

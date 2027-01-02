@@ -14,14 +14,93 @@
     3: { x: 6.8, y: 4.63 },
     4: { x: 6.8, y: 4.63 },
   };
+  // onAddUseCard creates Born before the cast flow. The local engine exposes only
+  // the cast-time `improvised` event, so use the 0.60 s lead observed in the
+  // 2027-01 test recording as a documented approximation.
+  const BORN_LEAD_MS = 600;
+  const FISSION_FLY_MS = 200; // fight_asfd_fly_path_config row 3
+  const FISSION_SCALE = 0.8; // fight_asfd_const_config row 13
+  const FISSION_STEPS = [
+  {
+    "duration": 50,
+    "missileDelay": 350,
+    "action": "jump",
+    "spawn": [
+      6.27,
+      3.98
+    ],
+    "origin": [
+      6.47,
+      5.68
+    ],
+    "scale": 0.003
+  },
+  {
+    "duration": 50,
+    "missileDelay": 330,
+    "action": "jump",
+    "spawn": [
+      7.46,
+      4.43
+    ],
+    "origin": [
+      7.66,
+      6.13
+    ],
+    "scale": 0.003
+  },
+  {
+    "duration": 150,
+    "missileDelay": 270,
+    "action": "jump",
+    "spawn": [
+      5.73,
+      4.18
+    ],
+    "origin": [
+      5.93,
+      5.88
+    ],
+    "scale": 0.003
+  },
+  {
+    "duration": 150,
+    "missileDelay": 350,
+    "action": "jump",
+    "spawn": [
+      6.17,
+      4.91
+    ],
+    "origin": [
+      6.37,
+      6.61
+    ],
+    "scale": 0.0042
+  },
+  {
+    "duration": 0,
+    "missileDelay": 350,
+    "action": "jump",
+    "spawn": [
+      7.75,
+      4.94
+    ],
+    "origin": [
+      7.95,
+      6.64
+    ],
+    "scale": 0.0042
+  }
+];
+  const FISSION_RIG = {"type": "spine", "atlas": "presentation/fission/314101_lsj_z.atlas", "skeleton": "presentation/fission/314101_lsj_z_fight.skel", "pages": {"314101_lsj_z.png":"presentation/fission/314101_lsj_z.png"}};
   const VARIANTS = {
-    default: { name: "default", emitter: "asfd_fz", endEmitter: "asfd_fz_end", missiles: ["asfd_fx"], hits: ["asfd_hit"], sceneEmitter: 1, flyPath: 1, priority: 1 },
-    bkle: { name: "asfd_bkle（芭卡洛儿）", emitter: "asfd_bkle_fz", endEmitter: "asfd_bkle_fz_end", missiles: ["asfd_bkle_fx"], hits: ["asfd_bkle_hit"], sceneEmitter: 1, flyPath: 1, priority: 10 },
-    bklepf1: { name: "asfd_bklepf1（芭卡洛儿310803）", emitter: "asfd_bklepf1_fz", endEmitter: "asfd_bklepf1_fz_end", missiles: ["asfd_bklepf1_fx"], hits: ["asfd_bklepf1_hit"], sceneEmitter: 3, flyPath: 1, priority: 10 },
-    alf: { name: "asfd_alf（阿莱夫）", emitter: "asfd_alf_fz", endEmitter: "asfd_alf_fz_end", missiles: ["asfd_alf_fx_1", "asfd_alf_fx_2", "asfd_alf_fx_3"], hits: ["asfd_alf_hit"], sceneEmitter: 2, flyPath: 2, priority: 11 },
-    v3a1: { name: "v3a1_asfd_alf（阿莱夫311303）", emitter: "v3a1_asfd_alf_fz", endEmitter: "v3a1_asfd_alf_fz_end", missiles: ["v3a1_asfd_alf_fx_1", "v3a1_asfd_alf_fx_2", "v3a1_asfd_alf_fx_3"], hits: ["v3a1_asfd_alf_hit"], sceneEmitter: 2, flyPath: 2, priority: 11 },
-    v4a1: { name: "v4a1_asfd_alf（阿莱夫311304）", emitter: "v4a1_asfd_alf_fz", endEmitter: "v4a1_asfd_alf_fz_end", missiles: ["v4a1_asfd_alf_fx_1", "v4a1_asfd_alf_fx_2", "v4a1_asfd_alf_fx_3"], hits: ["v4a1_asfd_alf_fx_hit"], sceneEmitter: 2, flyPath: 2, priority: 11 },
-    lsj: { name: "v3a4_asfd_lsj（鹭鸶剪）", emitter: "v3a4_asfd_lsj_fz", endEmitter: "v3a4_asfd_lsj_fz_end", missiles: ["v3a4_asfd_lsj_feijian_2", "v3a4_asfd_lsj_feijian_1"], hits: ["v3a4_asfd_lsj_feijian_2_hit", "v3a4_asfd_lsj_feijian_1_hit"], sceneEmitter: 4, flyPath: 3, priority: 15 },
+    default: { name: "default", emitter: "asfd_fz", born: "asfd_fz_xl", endEmitter: "asfd_fz_end", missiles: ["asfd_fx"], hits: ["asfd_hit"], sceneEmitter: 1, flyPath: 1, priority: 1 },
+    bkle: { name: "asfd_bkle（芭卡洛儿）", emitter: "asfd_bkle_fz", born: "asfd_bkle_fz_xl", endEmitter: "asfd_bkle_fz_end", missiles: ["asfd_bkle_fx"], hits: ["asfd_bkle_hit"], sceneEmitter: 1, flyPath: 1, priority: 10 },
+    bklepf1: { name: "asfd_bklepf1（芭卡洛儿310803）", emitter: "asfd_bklepf1_fz", born: "asfd_bklepf1_fz_xl", endEmitter: "asfd_bklepf1_fz_end", missiles: ["asfd_bklepf1_fx"], hits: ["asfd_bklepf1_hit"], sceneEmitter: 3, flyPath: 1, priority: 10 },
+    alf: { name: "asfd_alf（阿莱夫）", emitter: "asfd_alf_fz", born: "asfd_alf_fz_xl", endEmitter: "asfd_alf_fz_end", missiles: ["asfd_alf_fx_1", "asfd_alf_fx_2", "asfd_alf_fx_3"], hits: ["asfd_alf_hit"], sceneEmitter: 2, flyPath: 2, priority: 11 },
+    v3a1: { name: "v3a1_asfd_alf（阿莱夫311303）", emitter: "v3a1_asfd_alf_fz", born: "v3a1_asfd_alf_fz_xl", endEmitter: "v3a1_asfd_alf_fz_end", missiles: ["v3a1_asfd_alf_fx_1", "v3a1_asfd_alf_fx_2", "v3a1_asfd_alf_fx_3"], hits: ["v3a1_asfd_alf_hit"], sceneEmitter: 2, flyPath: 2, priority: 11 },
+    v4a1: { name: "v4a1_asfd_alf（阿莱夫311304）", emitter: "v4a1_asfd_alf_fz", born: "v4a1_asfd_alf_fz_xl", endEmitter: "v4a1_asfd_alf_fz_end", missiles: ["v4a1_asfd_alf_fx_1", "v4a1_asfd_alf_fx_2", "v4a1_asfd_alf_fx_3"], hits: ["v4a1_asfd_alf_fx_hit"], sceneEmitter: 2, flyPath: 2, priority: 11 },
+    lsj: { fission: {steps:FISSION_STEPS, rig:FISSION_RIG, flight:FISSION_FLY_MS, scale:FISSION_SCALE, switchAt:3, wait:600}, fieldIds:Array.from({length:24},(_,i)=>40001+Math.floor(i/4)*1000+i%4), name: "v3a4_asfd_lsj（鹭鸶剪）", emitter: "v3a4_asfd_lsj_fz", born: "v3a4_asfd_lsj_fz_xl", endEmitter: "v3a4_asfd_lsj_fz_end", missiles: ["v3a4_asfd_lsj_feijian_2", "v3a4_asfd_lsj_feijian_1"], hits: ["v3a4_asfd_lsj_feijian_2_hit", "v3a4_asfd_lsj_feijian_1_hit"], sceneEmitter: 4, flyPath: 3, priority: 15 },
   };
 
   let meta = null;
@@ -54,7 +133,9 @@
 
   function cardHtml(card) {
     const careerRaw = card.asfdCareer ?? card.career ?? 1;
-    const wood = String(careerRaw).toLowerCase() === "wood" || Number(careerRaw) === 2;
+    // 2 = 星, 3 = 木 in app.js's inspiration enum; accept names for fixtures.
+    const career = String(careerRaw ?? "").trim().toLowerCase();
+    const wood = ["wood", "plant", "木"].includes(career) || Number(careerRaw) === 3;
     const theme = wood ? "wood" : "star";
     const bg = wood ? "card_asfd2.png" : "card_asfd.png";
     const inner = wood ? "asfd_2_bg.png" : "asfd_bg.png";
@@ -120,9 +201,10 @@
     const circle=Number(field?.id ?? field?.key);
     const source=field?.source || field?.owner;
     const team=field?.team || teamEntities(localState).find(e=>e.entityId===source)?.team;
-    if (field && team!=="enemy" && field.left!==0 &&
-        (field.asfdVariant==="lsj" || (circle>=40001 && circle<=45004 && circle%1000>=1 && circle%1000<=4)))
-      return VARIANTS.lsj;
+    if (field && team!=="enemy" && field.left!==0) {
+      const match=Object.entries(VARIANTS).find(([key,v])=>field.asfdVariant ? key===field.asfdVariant : v.fieldIds?.includes(circle));
+      if(match)return match[1];
+    }
     if (has(3113)) {
       const skin = skinOf(3113);
       if (skin === 311304) return VARIANTS.v4a1;
@@ -286,66 +368,202 @@
     });
   }
 
+  const transientStops=new Set();
+  let playbackEpoch=0;
+  const flows=new Map();
+  let queued=null;
+  function clearBorn(){
+    queued?.token?.stop();
+    queued=null;
+  }
+  async function syncQueue(localState,stage,assets,layer){
+    const area=localState?.mechanics?.actionArea;
+    const item=area?.improvised;
+    if(!item?.points || area.side!=="ally" || !layer){clearBorn();return;}
+    const variant=pickVariant(localState,null);
+    if(!variant.fission || !variant.born){clearBorn();return;}
+    const key=JSON.stringify([item.queueId??item.id??null,variant.born]);
+    if(queued?.key===key)return;
+    clearBorn();
+    const request=queued={key};
+    await ensureMeta();
+    if(queued!==request)return;
+    const w=EMITTER_POS[variant.sceneEmitter];
+    request.token=playClip("asfd.vfx."+variant.born,{assets,layer,...projectWorld(w.x,w.y,stage),loop:true});
+  }
+  async function prepareRig(stage,asset) {
+    if (!stage || !asset) return null;
+    const key="effect:"+asset.skeleton;
+    stage.assets[key]=asset;
+    try {
+      return await Promise.race([stage.loadSpine(key),new Promise(r=>setTimeout(()=>r(null),1200))]);
+    } catch(e) {console.warn("Transient rig",e);return null;}
+  }
+  function placeRig(stage,rig,row) {
+    if (!rig) return null;
+    const S=window.spine, skeleton=new S.Skeleton(rig.data);
+    skeleton.setToSetupPose();
+    skeleton.updateWorldTransform(S.Physics.update);
+    const p=projectWorld(...row.spawn,stage);
+    const actor={skeleton,state:new S.AnimationState(new S.AnimationStateData(rig.data)),
+      bounds:rig.bounds,placement:{x:p.x,baseline:p.y,units:1,height:row.scale/(2*ORTHO_REF)}};
+    (stage.transients??=new Set()).add(actor);
+    const stop=()=>{stage.transients.delete(actor);transientStops.delete(stop);};
+    transientStops.add(stop);
+    return {stop,play(name){
+      if (!rig.available.includes(name)) {stop();return;}
+      const entry=actor.state.setAnimation(0,name,false);
+      addTimer(stop,entry.animation.duration*1000+50);
+    }};
+  }
+
   async function playImprovised(ctx = {}) {
+    clearBorn();
+    const epoch=playbackEpoch;
     await ensureMeta();
     const { event, events = [], index = -1, localState, assets = {}, placements, stage, layer, skip = false } = ctx;
     if (skip) return { ok: false, skipped: true };
     if (!meta || !Object.keys(meta).length) return { ok: false, reason: "missing vfx-meta" };
     const variant = pickVariant(localState, ctx.skinResolver || null);
+    const profile = variant.fission;
     const impacts = new Map();
     // Targets: following damage recipients until the next non-improv cast.
-    const targets = [];
+    const collected = [];
     for (let i = index + 1; i < events.length; i++) {
       const e = events[i];
       const ty = String(e?.type || "");
+      if (["improvised","extraCast","hiddenCast","presentation"].includes(ty)) break;
       if (ty === "cast") {
         const sk = Number(e.skill);
-        if (!LOCAL_IMPROV_SKILLS.has(String(sk))) break;
+        if (!LOCAL_IMPROV_SKILLS.has(String(sk)) && !ASFD_SKILLS.has(String(sk))) break;
         continue;
       }
       if (ty === "damage" && String(e.skill)===String(event.skill) && (!e.kind || e.kind==="primary")) {
         const t = e.recipient || e.target;
-        if (t && placements?.has(String(t))) { impacts.set(e,targets.length);targets.push(String(t)); }
+        if (t && placements?.has(String(t))) collected.push({ event: e, target: String(t) });
       }
       if (ty === "replay_end" || ty === "finished") break;
     }
+    let targets;
+    if (profile) {
+      // Fission is one cast step: emitterFissionMissile walks targetDict once and
+      // creates one scaled missile per unique target. Do not treat each target as
+      // a separate attack index.
+      targets = Array.from(new Set(collected.map((item) => item.target)));
+      const targetIndex = new Map(targets.map((target, i) => [target, i]));
+      collected.forEach(({ event: e, target }) => impacts.set(e, targetIndex.get(target)));
+    } else {
+      targets = collected.map((item) => item.target);
+      collected.forEach((item, i) => impacts.set(item.event, i));
+    }
     const hits=targets.length;
     if (!hits) return {ok:false};
+    const rig=profile ? await prepareRig(stage,profile.rig) : null;
+    if(epoch!==playbackEpoch)return {ok:false,skipped:true};
     const started=performance.now();
     const emitterWorld = EMITTER_POS[variant.sceneEmitter] || EMITTER_POS[1];
     const emitterStart = projectWorld(emitterWorld.x, emitterWorld.y, stage);
     const emitterAsset = "asfd.vfx." + variant.emitter;
-    const emitterToken = playClip(emitterAsset, { assets, layer, x: emitterStart.x, y: emitterStart.y, loop: true });
+    const bornAsset = variant.born ? "asfd.vfx." + variant.born : "";
+    const bornAvailable = Boolean(bornAsset && meta[bornAsset]);
+    const emitterAtMs = !profile && bornAvailable ? BORN_LEAD_MS : 0;
+    const bornToken = bornAvailable && !profile
+      ? playClip(bornAsset, { assets, layer, x: emitterStart.x, y: emitterStart.y, loop: true })
+      : null;
+
     // onEmitterEnergyChange: special ASFD cards play aggrandizement (0.6667s).
     // Allocated card badges play open (0.3333s) when allocation is done.
     animateCards(".hc-frame.asfd-special", "asfd-aggrandizing", 680);
     animateCards(".hc-asfd-badge", "asfd-badge-open", 360);
     const interval = (i) => Math.max(0.1, 0.4 - (i - 1) * 0.04);
     const flyDuration = (i) => Math.max(0.2, 0.5 - (i - 1) * 0.04);
-    let launchAt = 0.6; // emitterWaitTime
+    // Local engine has no server EMITTERFIGHTNOTIFY context. Accept an explicit
+    // index when present, otherwise use the first LSJ entry.
+    const attackIndex = Math.max(1, Math.min(profile?.steps.length || 1,
+      Math.trunc(Number(event?.emitterAttackNum ?? event?.attackIndex ?? 1)) || 1));
+    const stepConfig = profile?.steps[attackIndex - 1];
+    const flowKey=profile && event.flowId!=null ? JSON.stringify([variant.name,event.actor,event.flowId]) : null;
+    const previous=flowKey && flows.get(flowKey);
+    const lastStep=!flowKey || (event.isLastStep ?? !(attackIndex<Number(event.emitterAttackMaxNum)));
+    const waitMs=profile && !previous ? profile.wait : 0;
     const sequence = [];
-    for (let i = 1; i <= hits; i++) {
-      if (i > 1) launchAt += interval(i);
-      const targetKey = targets[i - 1];
-      const target = actorCenter(targetKey, placements);
-      const startJitter = { x: (Math.random() - 0.5) * 0.04, y: (Math.random() - 0.5) * 0.04 };
-      const start = { x: emitterStart.x + startJitter.x, y: emitterStart.y + startJitter.y };
-      const missileName = variant.name.startsWith("v3a4") ? variant.missiles[i >= 3 ? 1 : 0] : variant.missiles[Math.floor(Math.random() * variant.missiles.length)];
-      const hitName = variant.name.startsWith("v3a4") ? variant.hits[i >= 3 ? 1 : 0] : variant.hits[0];
-      const dur = flyDuration(i) * 1000;
-      const control = variant.flyPath === 1
-        ? { x: (start.x + target.x) / 2 + (Math.random() - 0.5) * 0.10, y: Math.min(start.y, target.y) - 0.04 - Math.random() * 0.04 }
-        : null;
-      sequence.push({ i, launchAtMs: launchAt * 1000, dur, start, target, missileName, hitName, control });
+    if (profile) {
+      const launchAtMs = emitterAtMs + waitMs + stepConfig.missileDelay; // emitterWaitTime + missileDelay
+      const missileName = attackIndex >= profile.switchAt ? variant.missiles[1] : variant.missiles[0];
+      const hitName = attackIndex >= profile.switchAt ? variant.hits[1] : variant.hits[0];
+      targets.forEach((targetKey, i) => {
+        sequence.push({
+          i: i + 1, targetKey, launchAtMs, dur: profile.flight,
+          start: projectWorld(...stepConfig.origin,stage),
+          target: actorCenter(targetKey, placements),
+          missileName, hitName, control: null, scale: profile.scale,
+        });
+      });
+    } else {
+      let launchAt = 0.6; // emitterWaitTime
+      for (let i = 1; i <= hits; i++) {
+        if (i > 1) launchAt += interval(i);
+        const targetKey = targets[i - 1];
+        const target = actorCenter(targetKey, placements);
+        const startJitter = { x: (Math.random() - 0.5) * 0.04, y: (Math.random() - 0.5) * 0.04 };
+        const start = { x: emitterStart.x + startJitter.x, y: emitterStart.y + startJitter.y };
+        const missileName = variant.missiles[Math.floor(Math.random() * variant.missiles.length)];
+        const hitName = variant.hits[0];
+        const dur = flyDuration(i) * 1000;
+        const control = variant.flyPath === 1
+          ? { x: (start.x + target.x) / 2 + (Math.random() - 0.5) * 0.10, y: Math.min(start.y, target.y) - 0.04 - Math.random() * 0.04 }
+          : null;
+        sequence.push({ i, targetKey, launchAtMs: emitterAtMs + launchAt * 1000, dur, start, target, missileName, hitName, control, scale: 1 });
+      }
     }
     const last = sequence[sequence.length - 1];
-    const endAtMs = last.launchAtMs + last.dur + 1200;
-    const veil = addVeil(layer, 0, endAtMs);
+    let emitterStopAtMs, veilEndAtMs;
+    if (profile) {
+      // The last-step LSJ work removes the emitter after co.duration, plays
+      // fz_end, then waits lsjLastASFDDelay (1 s) before flow cleanup.
+      emitterStopAtMs = last.launchAtMs + stepConfig.duration;
+      veilEndAtMs = emitterStopAtMs + 1000;
+    } else {
+      emitterStopAtMs = last.launchAtMs + last.dur + 1200;
+      veilEndAtMs = emitterStopAtMs;
+    }
+    const durationMs = Math.max(profile ? veilEndAtMs : emitterStopAtMs + 1000,
+      last.launchAtMs + last.dur + 1200);
+    let resolveImpact;
+    const impact=profile ? new Promise(resolve=>{
+      resolveImpact=()=>{transientStops.delete(resolveImpact);resolve();};
+      transientStops.add(resolveImpact);
+      addTimer(resolveImpact,last.launchAtMs+last.dur+150);
+    }) : null;
+    const flow=previous || {spares:new Map()};
+    if (flowKey) flows.set(flowKey,flow);
+    const dispose=()=>{
+      flow.emitter?.stop();
+      for(const spare of flow.spares.values())spare?.stop();
+      flow.spares.clear();
+      if(flowKey && flows.get(flowKey)===flow)flows.delete(flowKey);
+    };
+    if(flow.watchdog){clearTimeout(flow.watchdog);active.timers.delete(flow.watchdog);}
+    flow.watchdog=addTimer(dispose,Math.max(6000,durationMs+500));
+    addTimer(() => {
+      if (profile) {
+        const max=Math.min(profile.steps.length,Number(event.emitterAttackMaxNum)||attackIndex);
+        for(let n=attackIndex;n<=max;n++){
+          if(!flow.spares.has(n))flow.spares.set(n,placeRig(stage,rig,profile.steps[n-1]));
+        }
+        const current=flow.spares.get(attackIndex);
+        flow.spares.delete(attackIndex);
+        if(current)addTimer(()=>current.play(stepConfig.action),waitMs);
+      }
+      if (bornToken && !bornToken.stopped) bornToken.stop();
+      if(!previous)flow.emitter=playClip(emitterAsset,{assets,layer,x:emitterStart.x,y:emitterStart.y,loop:true});
+      addVeil(layer,0,Math.max(0,veilEndAtMs-emitterAtMs));
+    },emitterAtMs);
     let completed = 0;
     const total = sequence.length;
     sequence.forEach((step) => {
       addTimer(() => {
-        const missileToken = playClip("asfd.vfx." + step.missileName, { assets, layer, x: step.start.x, y: step.start.y });
+        const missileToken = playClip("asfd.vfx." + step.missileName, { assets, layer, x: step.start.x, y: step.start.y, scale: step.scale });
         const t0 = performance.now();
         let rafId = 0;
         const move = (now) => {
@@ -366,7 +584,7 @@
           if (t >= 1) {
             missileToken.stop();
             playClip("asfd.vfx." + step.hitName, { assets, layer, x: step.target.x, y: step.target.y, ttl: 1200 });
-            completed++;
+            if (++completed===total) resolveImpact?.();
             return;
           }
           rafId = requestAnimationFrame(move);
@@ -376,17 +594,31 @@
         active.raf.add(rafId);
       }, step.launchAtMs);
     });
-    addTimer(() => {
-      if (emitterToken && !emitterToken.stopped) emitterToken.stop();
+    if(lastStep)addTimer(() => {
+      for(const spare of flow.spares.values())spare?.play("die");
+      flow.spares.clear();
+      clearTimeout(flow.watchdog);
+      active.timers.delete(flow.watchdog);
+      dispose();
       const endToken = playClip("asfd.vfx." + variant.endEmitter, { assets, layer, x: emitterStart.x, y: emitterStart.y });
       // endToken self-terminates from its clip duration.
-    }, endAtMs);
-    return { ok:true,variant:variant.name,hits,targets,durationMs:endAtMs+1000,
+    }, emitterStopAtMs);
+    return { ok:true,impact,variant:variant.name,hits,targets,durationMs,
+      bornAsset: bornToken ? bornAsset : null, bornLeadMs: emitterAtMs,
+      emitterAtMs, emitterStopAtMs, fission: !!profile, attackIndex,
+      scale: profile ? profile.scale : 1,
+      steps: sequence.map((step) => ({
+        target: step.targetKey, launchAtMs: step.launchAtMs, durMs: step.dur,
+        missile: step.missileName, hit: step.hitName, scale: step.scale,
+      })),
       due(e){const step=sequence[impacts.get(e)];return step ? started+step.launchAtMs+step.dur : 0;}
     };
   }
 
   function cancelAll() {
+    ++playbackEpoch;
+    clearBorn();flows.clear();
+    for(const stop of [...transientStops])stop();
     for (const id of active.timers) clearTimeout(id);
     active.timers.clear();
     for (const id of active.raf) cancelAnimationFrame(id);
@@ -475,7 +707,7 @@
   }
 
   window.ASFD = {
-    isAsfdSkill, isLocalImprovSkill, badgeHtml, cardHtml, playImprovised, cancelAll, setEnergy,
+    syncQueue, isAsfdSkill, isLocalImprovSkill, badgeHtml, cardHtml, playImprovised, cancelAll, setEnergy,
     ensureEnergyBar, playBadgeRipple, pickVariant, variants: VARIANTS, sprites: SPRITE_BASE,
     metaReady: ensureMeta,
   };
