@@ -43,3 +43,32 @@ for(const suffix of ['','_1','_2']){
    assert.equal(ctx.withPrimaryTrack(skill,cast,[{...rows[0],...patch}],data),skill);
 }
 console.log('PASS',Object.keys(data.skills).length,'skills, integer totals, variants, shields, lethal and attached genesis');
+// A real type-3 marker can also carry buff/behavior metadata. Never edit its parameters.
+for(const [id,timeline] of Object.entries(data.skills)){
+ const track=data.timelines[timeline], cast={actor:'a',skill:Number(id)};
+ const markers=track.map(h=>({type:3,startMs:h.ms,params:['','','',h.ratio,'',h.last,'123','','1#2']}));
+ const skill={id:Number(id),timeline,presentationEvents:markers};
+ const hit={type:'damage',kind:'primary',category:'mental',attackPhase:'primary',source:'a',recipient:'b',skill:Number(id)};
+ const snapshot=JSON.stringify(markers);
+ assert.equal(ctx.withPrimaryTrack(skill,cast,[hit],data).primaryTrack,track);
+ assert.equal(JSON.stringify(markers),snapshot);
+ for(const index of [7,9,10,13,14]){
+   markers[0].params[index]='1';
+   assert.equal(ctx.withPrimaryTrack(skill,cast,[hit],data),skill);
+   markers[0].params[index]='';
+ }
+}
+console.log('PASS metadata isolation and special marker fallback');
+for(const id of Object.keys(data.primaryExclusion||{})){
+ const name=data.skills[id];
+ const skill={id,timeline:name,presentationEvents:data.timelines[name].map(h=>({
+   type:3,startMs:h.ms,params:['','','',h.ratio,'',h.last,'','','','','30006']}))};
+ const cast={actor:'a',skill:id};
+ const hit={type:'damage',kind:'primary',category:'reality',source:'a',recipient:'b',attackPhase:'primary',skill:id};
+ assert.ok(ctx.withPrimaryTrack(skill,cast,[hit],data).primaryTrack);
+ for(const patch of [{category:'genesis'},{kind:'extra'},{kind:'segment'},{attackPhase:'bounce'},{periodic:true}]){
+   assert.equal(ctx.withPrimaryTrack(skill,cast,[{...hit,...patch}],data),skill);
+ }
+ skill.presentationEvents[0].params[10]='30007';
+ assert.equal(ctx.withPrimaryTrack(skill,cast,[hit],data),skill);
+}

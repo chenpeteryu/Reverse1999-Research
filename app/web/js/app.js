@@ -2675,7 +2675,11 @@
     const markers=original.filter(e=>e.type===3 && Number(e.params?.[3])>0).sort((a,b)=>a.startMs-b.startMs);
     if (markers.length && (markers.length!==track.length || markers.some((m,i)=>
         m.startMs!==track[i].ms || Number(m.params[3])!==Number(track[i].ratio) ||
-        String(m.params[5])!==track[i].last || m.params.slice(6,10).some(p=>p && p!=="0")))) return skill;
+        // Buff and behavior metadata (7, 9) do not select damage recipients.
+        (String(m.params[5])==="1")!==(track[i].last==="1") ||
+        [7,9,13,14].some(j=>m.params[j] && m.params[j]!=="0") ||
+        (m.params[10] && m.params[10]!=="0" &&
+          !(tracks.skills[id]===name && tracks.primaryExclusion?.[id]===String(m.params[10])) )))) return skill;
     const events=markers.length ? original : original.concat(track.map(t=>({
       type:3,startMs:t.ms,durationMs:0,params:["hit","","",t.ratio,"",t.last]
     })));
