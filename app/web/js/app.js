@@ -885,13 +885,17 @@
   }
 
   let pickedSlot=null;
+  document.addEventListener("load",event=>{
+    if(event.target.matches?.(".affinity > img")) event.target.parentElement.classList.add("with-icon");
+  },true);
+
   function squadFace(c) {
     const k=Number(c.identity?.career), stars=Number(c.identity?.rare)+1;
     const career=["","岩","星","木","兽","灵","智","源"][k] || "·";
     const grade=profileLabel(c).replace("洞悉三 · 60级","Ⅲ  Lv.60").replace("洞悉二 · 50级","Ⅱ  Lv.50");
     const src=imageUrlForAsset(c.rosterAssetId)||imageUrlForAsset(c.portraitAssetId);
     return `<span class="squad-picture">${src?`<img loading="lazy" alt="" src="${esc(src)}">`:addonAvatar(c)}</span>
-      <span class="affinity affinity-${k}" title="灵感 · ${career}">${career}</span>
+      <span class="affinity affinity-${k}" title="灵感 · ${career}">${career}${Number.isInteger(k)&&k>=1&&k<=6?`<img alt="" src="./images/affinity/lssx_${k}.png">`:""}</span>
       <span class="squad-caption"><strong>${esc(c.name)}</strong><span>${esc(grade)}</span>
       <span class="squad-stars">${stars>=1 && stars<=6?"✦".repeat(stars):""}</span></span>`;
   }

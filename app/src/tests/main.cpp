@@ -1021,6 +1021,9 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 engine.Content().characters.contains("character.3020"))
             {
                 auto fixture=engine.Content();
+                // Isolated synthetic rules use held characters as test fixtures.
+                fixture.characters.at("character.3023").battleLogicStatus="partial";
+                fixture.characters.at("character.3020").battleLogicStatus="partial";
                 fixture.characters.at("character.3023").definition["battleRules"]=re1999::Json::parse(R"([
                   {"on":"cast","skill":30230121,"op":"grant","target":"team","buff":{"id":811,"group":811,"modifiers":{"damage":0.15},"turns":2,"negative":false}},
                   {"on":"cast","skill":30230121,"op":"grant","target":"self","buff":{"id":812,"group":812,"modifiers":{"penetration":0.1},"turns":2,"negative":false}},
@@ -1278,6 +1281,9 @@ void TestLocalWorld(const std::filesystem::path& appRoot)
                 engine.Content().characters.contains("character.3125"))
             {
                 auto catalog=engine.Content();
+                // Isolated synthetic rules use held characters as test fixtures.
+                catalog.characters.at("character.3030").battleLogicStatus="partial";
+                catalog.characters.at("character.3024").battleLogicStatus="partial";
                 {
                     auto model=catalog.characters.at("character.3030");
                     model.id="character.99100";

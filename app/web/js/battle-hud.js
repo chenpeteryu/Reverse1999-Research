@@ -11,6 +11,18 @@ window.BattleHud=(()=>{
   const fields={10002:"谶语之域",10004:"血红之域",10006:"坩埚军火库",22100003:"惊惧故事会"};
   const modules=new Map();
   const valid=/^[a-z0-9_-]+$/i;
+  function moduleNumbers(id,spec,m){
+    function number(obj,key){
+      if(typeof key!=="string" || !valid.test(key) || key.length>80 ||
+         !obj || !Object.hasOwn(obj,key) || !Number.isFinite(obj[key])) return;
+      return obj[key];
+    }
+    if(id.startsWith("ext_") && spec?.teamResourceKey){
+      return {value:number(m.charges?.ally,spec.teamResourceKey)??0,
+        remainder:number(m.packageState?.["shared/"+id],spec.sharedRemainderKey)};
+    }
+    return {value:number(m,spec?.valueKey)??({eye:m.eye,glow:m.glow,blood:m.bloodEarned,inspiration:m.pool})[id]};
+  }
   let tooltip,owner;
   function hide(){
     tooltip?.remove();
@@ -314,7 +326,8 @@ window.BattleHud=(()=>{
     let dock=document.getElementById("resource-dock");
     if(!dock){dock=el("div","resource-dock");dock.id="resource-dock";root.append(dock);}
     const keys=(m.moduleOrder||[]).filter(k=>valid.test(k) && (native[k]||k.startsWith("ext_")));
-    const idx=JSON.stringify([keys,m.bloodRemainder,m.resourceHud,m.mode,m.eye,m.glow,m.bloodEarned,m.pool,local.phase,local.revision,local.matchId]);
+    const shared=keys.filter(id=>id.startsWith("ext_")).map(id=>m.packageState?.["shared/"+id]);
+    const idx=JSON.stringify([keys,m.charges?.ally,shared,m.bloodRemainder,m.resourceHud,m.mode,m.eye,m.glow,m.bloodEarned,m.pool,local.phase,local.revision,local.matchId]);
     if(tray.signature===idx)return;
     tray.signature=idx;tray.replaceChildren();dock.replaceChildren();
     for(const id of keys){
@@ -322,12 +335,13 @@ window.BattleHud=(()=>{
       modules.get(id).then(spec=>{
         if(tray.signature!==idx||(!spec&&!native[id]))return;
         const name=spec?.label||native[id]||id;
-        const value=m[spec?.valueKey]??({eye:m.eye,glow:m.glow,blood:m.bloodEarned,inspiration:m.pool})[id];
+        const {value,remainder}=moduleNumbers(id,spec,m);
         if(resourceKeys.includes(id)&&spec?.resourceButton===id){
           dock.append(resourceButton(id,spec,m,local,value,name));
           return;
         }
         const btn=el("button","module-chip",name+(Number.isFinite(value)?" "+Math.floor(value):""));
+        if(Number.isFinite(remainder)) btn.append(document.createTextNode(" · 余 "+remainder));
         if(/^[\w-]+\.png$/i.test(spec?.icon)){
           const image=el("img","");
           image.src="/extensions/"+id+"/"+spec.icon;

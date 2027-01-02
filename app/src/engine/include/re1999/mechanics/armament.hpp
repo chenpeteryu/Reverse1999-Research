@@ -96,11 +96,13 @@ struct Armament {
         Json shots=Json::object();
         int serial=d.value("shotSerial",0)+1;
         d["shotSerial"]=serial;
+        const bool protect=d.contains("circle") && d.at("circle").at("team")==Unit(ctx.world,a.actor).team &&
+            d.at("circle").contains("policy") && d.at("circle").at("policy").value("protectLast",false);
         auto& bag=d.at("ammo").at(a.actor);
         for (const auto& [key,rounds]:snapshot.items()) {
             const auto match=rounds.value("match","any");
             if (match!="any" && match!=(a.ultimate?"ritual":"spell")) continue;
-            const int used=rounds.value("protectLast",false) && rounds.at("amount")==1?0:Take(bag,key,1);
+            const int used=(protect || rounds.value("protectLast",false)) && rounds.at("amount")==1?0:Take(bag,key,1);
             shots[key]={{"spent",used},{"remaining",rounds.at("amount").get<int>()-used}};
         }
         Json report={{"type","ammoAttack"},{"attackId",serial},{"actor",a.actor},{"skill",a.skill},

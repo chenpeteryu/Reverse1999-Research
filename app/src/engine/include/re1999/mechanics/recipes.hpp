@@ -188,7 +188,7 @@ public:
         static const std::set<std::string> signals={"receivedHeal","ammoStart","ammoEnd","transfer","allyTransfer","enemyDeath","allyBeforeAction","targetHitComplete","allyReceivedHit","bloodGained","beforeHit","allyHit","layersApplied","allyLayersApplied","allyResourceChanged","allyAction","afterHit","afterAction","death","exit","allyDeath","buffAdded","buffRemoved","buffRefreshed",
             "buffDispelled","resourceChanged","overflow","resourceSpent","objectTick","objectRemoved","initialize","afterDamage","receivedDamage","activeLoss","beforeSelect","choiceConfirmed","hit","entry","roundStart","roundEnd","cast","critical","teamAttacked","kill","spent","beforeAction","afterPayment"};
         static const std::set<std::string> ops={"buffStacks","addBuff","settleBuffs","removeBuffs","consumeBuffs","convertBuffs","copyBuffs","poison","lockPoison","convertPoison","bloodGain","ammo","stableGenesis","sturdy","layerLimit","transfer","segment","eye","adjustDuration","scaleHit","tag","move","equalize","temporary","convert","consume","pool","invoke","extraSelection","resource","lock","summon","device","field","tool","removeObject","directUse","enchant",
-            "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
+            "heal","damage","hpLoss","lifesteal","stripShield","settleDot","modifyHit","primaryHit","fieldPolicy","provider","halo","gain","restore","bank","nextAP","grant","cleanse","shield","refill","react","copy","create","editHand","replay","choice","burn","hitPower","fieldDuration","contract","contractRitual","endContract","passBuff"};
         for (const auto& row:rows)
         {
             if (row.contains("passive") && !passives.contains(row.at("passive").get<int>())) continue;
@@ -352,12 +352,33 @@ public:
                 if (row.at("resource")!=tiers.front().at("resource")) throw std::runtime_error("INVALID_FIRST_FIELD");
             }
             if (op=="resource" && row.value("target","")=="otherAllies" &&
-                (row.at("resource")!="gauge" || row.at("amount")<1 || row.at("amount")>1000))
+                ((row.at("resource")!="gauge" && row.at("resource")!="power") || row.at("amount")<1 || row.at("amount")>1000))
                 throw std::runtime_error("INVALID_ALLY_GAUGE");
             if (row.contains("chancePermille") && (op!="react" || !row.at("chancePermille").is_number_integer() ||
                 row.at("chancePermille")<0 || row.at("chancePermille")>1000)) throw std::runtime_error("INVALID_REACT_CHANCE");
             if (row.contains("targetGroup") && (op!="react" || !row.at("targetGroup").is_number_integer() ||
                 row.at("targetGroup")<1 || row.at("targetGroup")>2147483647)) throw std::runtime_error("INVALID_TARGET_GROUP");
+            if (op=="fieldPolicy") {
+                if (row.at("on")!="afterAction" || !row.at("policy").is_object()) throw std::runtime_error("INVALID_FIELD_POLICY");
+                const auto& policy=row.at("policy");
+                for (const auto& [k,v]:policy.items()) {
+                    if (k=="protectLast" || k=="shiftPoison") {
+                        if (!v.is_boolean()) throw std::runtime_error("INVALID_FIELD_FLAG");
+                    } else if (k=="family") {
+                        if (!v.is_number_integer()) throw std::runtime_error("INVALID_FIELD_FAMILY");
+                    } else {
+                        if ((k!="modifiers" && k!="familyModifiers" && k!="perMissingTenth") || !v.is_object())
+                            throw std::runtime_error("INVALID_FIELD_ATTRIBUTE");
+                        for (const auto& n:v) if (!n.is_number()) throw std::runtime_error("INVALID_FIELD_VALUE");
+                    }
+                }
+            }
+            if (op=="primaryHit") {
+                if (row.at("on")!="beforeHit") throw std::runtime_error("INVALID_PRIMARY_HIT");
+                for (auto k:{"rate","bonus","powerFactor"})
+                    if (row.contains(k) && (!row.at(k).is_number() || !std::isfinite(row.at(k).get<double>()) ||
+                        (std::string(k)=="powerFactor" && row.at(k)<0))) throw std::runtime_error("INVALID_PRIMARY_HIT");
+            }
             if (op=="hitPower" && (row.at("on")!="beforeHit" || !row.at("amount").is_number() ||
                 !std::isfinite(row.at("amount").get<double>()))) throw std::runtime_error("INVALID_HIT_POWER");
             if (op=="fieldDuration" && (row.at("on")!="afterAction" || !row.at("turns").is_number_integer() ||
@@ -1046,8 +1067,12 @@ public:
                 const int delta=row.at("amount").get<int>();
                 if (row.value("target","")=="otherAllies") {
                     for (auto& peer:w.battle.entities) {
-                        if (!Active(peer) || peer.team!=owner.team || peer.entityId==id ||
-                            (data.contains("alternateGauge") && data.at("alternateGauge").contains(peer.entityId))) continue;
+                        if (!Active(peer) || peer.team!=owner.team || peer.entityId==id) continue;
+                        if (key=="power") {
+                            if (peer.powerInfos.contains(1)) ChangeEureka(w,peer,delta,ctx.events,"rule");
+                            continue;
+                        }
+                        if (data.contains("alternateGauge") && data.at("alternateGauge").contains(peer.entityId)) continue;
                         if (Moxie::Blocked(w,peer)) continue;
                         auto& payee=Moxie::Receiver(w,peer);
                         if (Moxie::Blocked(w,payee)) continue;
@@ -1283,7 +1308,19 @@ public:
                 if (part!="additional") data["hitBasis"][id]["primary"]=row;
                 if (part!="primary") data["hitBasis"][id]["additional"]=row;
             }
+            else if (op=="primaryHit") {
+                auto& mod=data["primaryHit"];
+                if (mod.is_null()) mod=Json::object();
+                mod["rate"]=mod.value("rate",0.)+row.value("rate",0.);
+                mod["bonus"]=mod.value("bonus",0.)+row.value("bonus",0.);
+                mod["powerFactor"]=mod.value("powerFactor",1.)*row.value("powerFactor",1.);
+            }
             else if (op=="hitPower") data["hitPower"]=data.value("hitPower",0.0)+row.at("amount").get<double>();
+            else if (op=="fieldPolicy") {
+                if (data.contains("circle") && data.at("circle").at("source")==id &&
+                    action.payload.value("placedCircle",0)==data.at("circle").at("id"))
+                    data["circle"]["policy"]=row.at("policy");
+            }
             else if (op=="fieldDuration") {
                 if (data.contains("circle") && data.at("circle").at("source")==id &&
                     action.payload.value("placedCircle",0)==data.at("circle").at("id")) {
@@ -1345,7 +1382,10 @@ public:
             {
                 if (row.contains("rankByBuffs") && !chosen.contains(target.entityId)) continue;
                 const auto side=row.value("target","self");
-                if ((signal=="hit" && side!="selfOnly" && !row.value("spread",false)) || side=="target")
+                if (op=="heal" && (side=="lowestHp" || side=="lowestHpRatio")) {
+                    if (target.entityId!=id) continue; // defer selection until the queued heal resolves
+                }
+                else if ((signal=="hit" && side!="selfOnly" && !row.value("spread",false)) || side=="target")
                 {
                     if (target.entityId!=action.target) continue;
                 }

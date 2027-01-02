@@ -143,6 +143,19 @@ Attributes Effects(const World& w,const std::string& id)
     if (data.contains("actionAttributes") && data.at("actionAttributes").contains(id))
         result.Add(data.at("actionAttributes").at(id));
     mechanics::Buffs::Collect(data,id,result);
+    if (data.contains("circle") && data.at("circle").contains("policy")) {
+        const auto& field=data.at("circle");
+        const auto& policy=field.at("policy");
+        for (const auto& u:w.battle.entities) if (u.entityId==id && field.at("team")==u.team && Active(u)) {
+            if (policy.contains("modifiers")) result.Add(policy.at("modifiers"));
+            if (policy.contains("familyModifiers") && policy.contains("family") && data.contains("damageFamilies") &&
+                data.at("damageFamilies").value(id,0)==policy.at("family")) result.Add(policy.at("familyModifiers"));
+            if (policy.contains("perMissingTenth") && u.maxHp>0) {
+                const auto steps=std::clamp(static_cast<int>(std::floor(10.-10.*Hp(w,u)/static_cast<double>(u.maxHp))),0,10);
+                for (int i=0;i<steps;++i) result.Add(policy.at("perMissingTenth"));
+            }
+        }
+    }
     if (data.contains("timed")) for (const auto& mark:data.at("timed"))
         if (mark.contains("transferredAttack") && mark.at("source")==id)
             result.values["attackFlat"]=result.Get("attackFlat")+mark.at("transferredAttack").get<double>();
@@ -734,6 +747,20 @@ public:
         }
     }
 
+    static bool ShiftPoison(const Json& field,const EntityRuntime& target)
+    {
+        return field.contains("policy") && field.at("policy").value("shiftPoison",false) && field.at("team")!=target.team;
+    }
+
+    void FieldTick(World& w,Events& events,const Json& field) const
+    {
+        auto batch=mechanics::Poison::Collect(w,"");
+        std::erase_if(batch.get_ref<Json::array_t&>(),[&](const Json& m){
+            return !ShiftPoison(field,Unit(w,m.at("target").get<std::string>()));
+        });
+        TickPoison(w,events,batch,1,field.at("source").get<std::string>());
+    }
+
     void TickPoison(World& w,Events& events,const Json& batch,double factor,const std::string& trigger={},std::int64_t skill=0) const
     {
         for (const auto& mark:batch) {
@@ -813,6 +840,10 @@ public:
                     ev["resource"]="power";
                 }
                 const auto kind=ev.value("type","");
+                if (kind=="fieldReplaced" && ev.contains("field") && ev.at("field").contains("policy") &&
+                    ev.at("field").at("policy").value("shiftPoison",false)) {
+                    FieldTick(w,events,ev.at("field"));
+                }
                 if (kind=="hpLoss" || kind=="healing" || kind=="damage") {
                     const auto holder=ev.at(kind=="hpLoss"?"target":"recipient").get<std::string>();
                     recipes_.Notify({w,events},holder,kind=="hpLoss"?"hpLoss":kind=="healing"?"receivedHeal":"afterDamage",ev);
@@ -921,7 +952,19 @@ public:
             const auto& row=item.at("rule");
             const auto op=row.at("op").get<std::string>();
             auto& owner=Unit(w,item.at("owner").get<std::string>());
-            auto& target=Unit(w,item.at("target").get<std::string>());
+            auto toId=item.at("target").get<std::string>();
+            const auto selector=row.value("target","");
+            if (op=="heal" && (selector=="lowestHp" || selector=="lowestHpRatio")) {
+                toId.clear();
+                double best=0;
+                for (const auto& peer:w.battle.entities) {
+                    if (peer.team!=owner.team || !Active(peer) || Hp(w,peer)<=0) continue;
+                    const double score=Hp(w,peer)/(selector=="lowestHpRatio"?static_cast<double>(peer.maxHp):1.);
+                    if (toId.empty() || score<best) { best=score; toId=peer.entityId; }
+                }
+                if (toId.empty()) continue;
+            }
+            auto& target=Unit(w,toId);
             const auto& from=owner.entityId;
             const auto& to=target.entityId;
             const auto& stats=units_.at(owner.characterId).stats;
@@ -954,7 +997,7 @@ public:
                 const bool crit=canCrit && d.at("healRoll").get<double>()<criticalPanel.chance+out.Get("healCrit");
                 const auto healStart=events.size();
                 Heal(w,events,from,target,amount,crit?criticalPanel.multiplier:1,crit);
-                if (events.size()>healStart && events.back().value("type","")=="healing") events.back()["skill"]=item.at("skill");
+                if (events.size()>healStart && events.back().value("type","")=="healing") events.back()["skill"]=row.value("sourceSkill",item.at("skill").get<int>());
             } else if (op=="stableGenesis") {
                 StableGenesis(w,events,{from,item.at("skill").get<int>(),to},amount);
             } else if (op=="damage" && row.contains("periodicInstance")) {
@@ -1006,6 +1049,10 @@ public:
         auto& data=w.mechanics;
         SyncGauge(w);
         tuning::Gain(data.at("tuning"),0,0,0,true);
+        if (data.contains("circle") && data.at("circle").contains("policy") &&
+            data.at("circle").at("policy").value("shiftPoison",false)) {
+            FieldTick(w,events,data.at("circle"));
+        }
         mechanics::StartTeam(w,events,passive_);
         const auto existing=data.value("nextBuffInstance",0LL);
         // Let the last live turn reach the callback before its duration expires.
@@ -1551,6 +1598,7 @@ public:
             strike.payload["targetCount"]=finishing?targets.size()-primaryCount:primaryCount;
             strike.payload["hitFamily"]=mental?2:1;
             data.erase("hitPower");
+            data.erase("primaryHit");
             if (!shared) recipes_.Run("beforeHit",{w,events},actor,strike,out.Stat(atk,"attack"));
             const auto& def=units_.at(victim.characterId).stats;
             const auto in=Effects(w,target);
@@ -1608,7 +1656,17 @@ public:
                     recipes_.stat(w,Unit(w,mark.at("source").get<std::string>()),"attack"):in.Stat(def,"attack");
                 counters.emplace_back(mark.at("id").get<int>(),basis*mark.at("rebound").get<double>());
             }
-            if (!finishing) Deal(w,events,strike,hit,mental?"mental":"reality","primary",crit,shared!=nullptr,advantage);
+            if (!finishing) {
+                auto mainHit=hit;
+                if (data.contains("primaryHit")) {
+                    const auto& mod=data.at("primaryHit");
+                    mainHit.rate=std::max(0.,mainHit.rate+mod.at("rate").get<double>());
+                    mainHit.bonus+=mod.at("bonus").get<double>();
+                    mainHit.power*=mod.at("powerFactor").get<double>();
+                }
+                Deal(w,events,strike,mainHit,mental?"mental":"reality","primary",crit,shared!=nullptr,advantage);
+            }
+            data.erase("primaryHit");
             if (!shared && data.contains("segments") && data.at("segments").contains(a.actor)) {
                 const Json parts=data.at("segments").at(a.actor);
                 for (const auto& spec:parts) {
@@ -1890,7 +1948,10 @@ public:
             recipes_.Run("roundEnd",{w,events},u,{u.entityId,0});
         auto& d=w.mechanics;
         for (const auto& u:w.battle.entities) if (Active(u)) recipes_.Notify({w,events},u.entityId,"roundEnd");
-        const auto poisons=mechanics::Poison::Collect(w,"");
+        auto poisons=mechanics::Poison::Collect(w,"");
+        if (d.contains("circle")) std::erase_if(poisons.get_ref<Json::array_t&>(),[&](const Json& m){
+            return ShiftPoison(d.at("circle"),Unit(w,m.at("target").get<std::string>()));
+        });
         TickPoison(w,events,poisons,1);
         for (const auto key:{"burn","halo"})
         {

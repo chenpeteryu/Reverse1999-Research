@@ -1,0 +1,15 @@
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict");
+const js=fs.readFileSync("app/web/js/battle-hud.js","utf8");
+const read=vm.runInNewContext(js.slice(js.indexOf("  const valid="),js.indexOf("\n  }",js.indexOf("  function moduleNumbers"))+4)+";moduleNumbers");
+const spec={teamResourceKey:"bloodReserve",sharedRemainderKey:"remainder"};
+const state={charges:{ally:{bloodReserve:9,bloodIncome:9}},packageState:{"shared/ext_blood":{remainder:15}}};
+const value=()=>read("ext_blood",spec,state);
+assert.equal(value().value,9);
+state.charges.ally={bloodReserve:7,bloodIncome:15};
+assert.equal(value().value,7);
+assert.equal(value().remainder,15);
+assert.equal(read("ext_other",spec,state).remainder,undefined);
+spec.teamResourceKey="__proto__";
+assert.equal(value().value,0);
+assert.equal(read("blood",null,{bloodEarned:4}).value,4);
+console.log("module HUD OK");

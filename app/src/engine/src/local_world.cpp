@@ -84,7 +84,9 @@ bool MakeUnit(const CharacterDef& character, const std::string& entityId, const 
         if (identity.contains("powerMax") && identity.at("powerMax").is_string())
         {
             const auto spec=identity.at("powerMax").get<std::string>();
-            if (spec=="1#5" || spec=="1#6") unit.powerInfos[1]={1,0,spec.back()-'0'};
+            if (spec.starts_with("1#") && spec.size()>2 && spec.size()<=11 &&
+                spec[2]!='0' && spec.find_first_not_of("0123456789",2)==std::string::npos)
+                unit.powerInfos[1]={1,0,std::stoi(spec.substr(2))};
         }
     }
     unit.position = position;
